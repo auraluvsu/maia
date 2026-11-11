@@ -8,7 +8,7 @@ from pathlib import Path
 from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.widgets import Collapsible, Footer, Markdown, Static, TextArea
 from textual.worker import Worker, WorkerCancelled
@@ -40,6 +40,17 @@ class PromptArea(TextArea):
             self.insert("\n")
         else:
             await super()._on_key(event)
+
+
+class UserMessage(Horizontal):
+    """Your message: a bubble pushed to the right edge (plain text, not Markdown)."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(classes="user-row")
+        self._text = text
+
+    def compose(self) -> ComposeResult:
+        yield Static(self._text, markup=False, classes="bubble")
 
 
 class AssistantMessage(Vertical):
@@ -142,7 +153,7 @@ class AuroraApp(App):
             self.notify("Still generating (Ctrl+Q to stop)", severity="warning")
             return
         chat = self.query_one("#chat", VerticalScroll)
-        await chat.mount(Markdown(event.text, classes="msg user"))
+        await chat.mount(UserMessage(event.text))
         reply = AssistantMessage()
         await chat.mount(reply)
         chat.scroll_end(animate=False)

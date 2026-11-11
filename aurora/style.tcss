@@ -38,16 +38,31 @@ Screen {
     padding: 0 1;
 }
 
-.user {
-    border-left: thick ansi_blue;
+/* You: a bubble on the right.  Model: plain text on the left, like a chat app. */
+.user-row {
+    width: 100%;
+    height: auto;
+    align-horizontal: right;
+    margin: 0 0 1 0;
+}
+
+.bubble {
+    width: auto;
+    max-width: 70%;
+    padding: 0 2;
+    border: round ansi_blue;
+    background: ansi_default;
 }
 
 .assistant {
     height: auto;
-    border-left: thick ansi_magenta;
+    width: 90%;
+    max-width: 120;
+    padding: 0;
 }
 
 .error {
+    padding: 0 1;
     border-left: thick ansi_red;
     color: ansi_red;
 }
