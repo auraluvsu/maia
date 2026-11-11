@@ -1,0 +1,119 @@
+import stat
+import sys
+import textwrap
+
+import pytest
+
+from aurora.config import Config
+from aurora.engine import (
+    EngineError,
+    LlamaCli,
+    build_command,
+    encode_prompt,
+    split_reply,
+)
+
+
+def test_build_command_matches_llama_cli_usage():
+    cfg = Config(model_path="/m.gguf", system_prompt="be brief", temperature=0.5,
+                 cli_args=["-c", "4096"])
+    cmd = build_command(cfg)
+    assert cmd[:4] == ["llama", "cli", "-m", "/m.gguf"]
+    assert "--simple-io" in cmd
+    assert cmd[cmd.index("-sys") + 1] == "be brief"
+    assert cmd[cmd.index("--temp") + 1] == "0.5"
+    assert cmd[-2:] == ["-c", "4096"]
+
+
+def test_encode_prompt_continues_multiline_with_backslash():
+    assert encode_prompt("hi") == b"hi\n"
+    assert encode_prompt("a\nb") == b"a\\\nb\n"
+
+
+def test_split_reply():
+    assert split_reply("Hello.\n\n> ") == "Hello."
+    assert split_reply("Hello.\n> ") == "Hello."
+    assert split_reply("> ") == ""
+
+
+FAKE = textwrap.dedent(
+    """\
+    #!{py}
+    import sys, time
+    sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
+    for line in sys.stdin:
+        line = line.rstrip("\\n")
+        if line == "/clear":
+            sys.stdout.write("\\n> "); sys.stdout.flush(); continue
+        for word in ("You", " said:", " " + line, "\\n> quoted"):
+            sys.stdout.write(word); sys.stdout.flush(); time.sleep(0.02)
+        sys.stdout.write("\\n\\n> "); sys.stdout.flush()
+    """
+)
+
+
+@pytest.fixture
+def fake_cfg(tmp_path):
+    exe = tmp_path / "fakellama"
+    exe.write_text(FAKE.format(py=sys.executable))
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    model = tmp_path / "m.gguf"
+    model.write_text("x")
+    return Config(cli_bin=str(exe), cli_subcommand="", model_path=str(model))
+
+
+async def collect(engine, text):
+    return "".join([p async for p in engine.ask(text)])
+
+
+async def test_streams_reply_and_keeps_inner_blockquote(fake_cfg):
+    eng = LlamaCli(fake_cfg)
+    await eng.start()
+    try:
+        assert await collect(eng, "hi") == "You said: hi\n> quoted"
+        assert await collect(eng, "again") == "You said: again\n> quoted"
+        await eng.clear()
+        assert await collect(eng, "x") == "You said: x\n> quoted"
+    finally:
+        await eng.stop()
+
+
+async def test_missing_binary_is_reported(fake_cfg):
+    fake_cfg.cli_bin = "definitely-not-a-binary"
+    with pytest.raises(EngineError, match="not found"):
+        await LlamaCli(fake_cfg).start()
+
+
+async def test_abandoned_stream_is_interrupted_and_resynced(tmp_path, fake_cfg):
+    """Breaking out of ask() early must not leak the old reply into the next turn."""
+    slow = tmp_path / "slowllama"
+    slow.write_text(textwrap.dedent(f"""\
+        #!{sys.executable}
+        import sys, time, signal
+        stop = False
+        def h(*a):
+            global stop; stop = True
+        signal.signal(signal.SIGINT, h)
+        sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
+        for line in sys.stdin:
+            stop = False
+            if line.startswith("long"):
+                for i in range(500):
+                    if stop: break
+                    sys.stdout.write(f"w{{i}} "); sys.stdout.flush(); time.sleep(0.01)
+            else:
+                sys.stdout.write("fresh")
+            sys.stdout.write("\\n\\n> "); sys.stdout.flush()
+        """))
+    slow.chmod(slow.stat().st_mode | stat.S_IEXEC)
+    fake_cfg.cli_bin = str(slow)
+    eng = LlamaCli(fake_cfg)
+    await eng.start()
+    try:
+        agen = eng.ask("long please")
+        await agen.__anext__()  # reply started streaming
+        await eng.interrupt()  # what the app does when the user presses Ctrl+C
+        await agen.aclose()
+        assert await collect(eng, "next") == "fresh"
+    finally:
+        await eng.stop()

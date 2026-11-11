@@ -1,0 +1,52 @@
+Screen {
+    background: #11111b;
+}
+
+#chat {
+    padding: 1 2;
+    scrollbar-size-vertical: 1;
+}
+
+.msg {
+    margin: 0 0 1 0;
+    padding: 0 1;
+}
+
+.user {
+    border-left: thick #89b4fa;
+    background: #1e1e2e;
+}
+
+.assistant {
+    border-left: thick #cba6f7;
+}
+
+.error {
+    border-left: thick #f38ba8;
+    color: #f38ba8;
+}
+
+#input-bar {
+    height: auto;
+    padding: 0 2 1 2;
+}
+
+#prompt {
+    height: auto;
+    min-height: 3;
+    max-height: 10;
+    border: round #45475a;
+    background: #1e1e2e;
+}
+
+#prompt:focus {
+    border: round #cba6f7;
+}
+
+#status {
+    dock: top;
+    height: 1;
+    padding: 0 2;
+    background: #181825;
+    color: #a6adc8;
+}

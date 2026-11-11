@@ -1,0 +1,207 @@
+"""Drives `llama cli` as a subprocess over a pseudo-terminal.
+
+Protocol (observed with `llama cli --simple-io`): the program prints "> " when it
+is waiting for input; a reply streams as plain text and ends with "\\n\\n> ".
+`llama cli` keeps the conversation history itself.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import codecs
+import os
+import pty
+import shutil
+import signal
+import tty
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+from .config import Config
+
+PROMPT = "\n> "  # appears at the end of output when llama cli awaits input
+END = "\n\n> "  # reply text ends right before this
+IDLE = 0.35  # seconds of silence after PROMPT before we trust it's the real prompt
+
+
+class EngineError(Exception):
+    pass
+
+
+def build_command(cfg: Config) -> list[str]:
+    cmd = [cfg.cli_bin]
+    if cfg.cli_subcommand:
+        cmd.append(cfg.cli_subcommand)
+    cmd += ["-m", os.path.expanduser(cfg.model_path), "--simple-io", "--no-show-timings", "-co", "off"]
+    if cfg.system_prompt:
+        cmd += ["-sys", cfg.system_prompt]
+    if cfg.temperature is not None:
+        cmd += ["--temp", str(cfg.temperature)]
+    if cfg.reasoning:
+        cmd += ["-rea", cfg.reasoning]
+    if cfg.max_tokens is not None:
+        cmd += ["-n", str(cfg.max_tokens)]
+    return cmd + list(cfg.cli_args)
+
+
+def encode_prompt(text: str) -> bytes:
+    """llama cli submits on newline; a trailing backslash continues the line."""
+    lines = text.strip().splitlines() or [""]
+    return ("\\\n".join(lines) + "\n").encode()
+
+
+def split_reply(buf: str) -> str:
+    """Strip the trailing prompt marker from a finished reply."""
+    if buf == PROMPT[1:]:  # empty reply: just the "> " prompt
+        return ""
+    return buf.removesuffix(END).removesuffix(PROMPT).rstrip("\n")
+
+
+class LlamaCli:
+    def __init__(self, cfg: Config) -> None:
+        self.cfg = cfg
+        self.proc: asyncio.subprocess.Process | None = None
+        self._master: int | None = None
+        self._q: asyncio.Queue[str | None] = asyncio.Queue()
+        self._dec = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self.ready = False
+        self._busy = False  # a turn is in flight (generation may be running)
+
+    # ---- lifecycle ----------------------------------------------------
+    def check(self) -> str | None:
+        if shutil.which(self.cfg.cli_bin) is None:
+            return f"'{self.cfg.cli_bin}' not found in PATH"
+        if not Path(os.path.expanduser(self.cfg.model_path)).exists():
+            return f"model not found: {self.cfg.model_path}"
+        return None
+
+    async def start(self) -> None:
+        """Launch llama cli and wait until it shows its first prompt."""
+        if err := self.check():
+            raise EngineError(err)
+        master, slave = pty.openpty()
+        tty.setraw(slave)  # no echo, no CR/LF translation, no signal chars
+        self._master = master
+        self.proc = await asyncio.create_subprocess_exec(
+            *build_command(self.cfg),
+            stdin=slave,
+            stdout=slave,
+            stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        os.close(slave)
+        asyncio.get_running_loop().add_reader(master, self._on_readable)
+        await self._read_until_prompt(timeout=300)
+        self.ready = True
+
+    async def stop(self) -> None:
+        self.ready = False
+        if self._master is not None:
+            try:
+                asyncio.get_running_loop().remove_reader(self._master)
+            except Exception:
+                pass
+        if self.proc and self.proc.returncode is None:
+            self.proc.send_signal(signal.SIGTERM)
+            try:
+                await asyncio.wait_for(self.proc.wait(), timeout=5)
+            except asyncio.TimeoutError:
+                self.proc.kill()
+        if self._master is not None:
+            try:
+                os.close(self._master)
+            except OSError:
+                pass
+            self._master = None
+        self.proc = None
+
+    # ---- io -----------------------------------------------------------
+    def _on_readable(self) -> None:
+        try:
+            data = os.read(self._master, 65536)  # type: ignore[arg-type]
+        except OSError:
+            data = b""
+        if not data:
+            asyncio.get_running_loop().remove_reader(self._master)  # type: ignore[arg-type]
+            self._q.put_nowait(None)
+            return
+        text = self._dec.decode(data)
+        if text:
+            self._q.put_nowait(text)
+
+    def _send(self, data: bytes) -> None:
+        if self._master is None or self.proc is None or self.proc.returncode is not None:
+            raise EngineError("llama cli is not running")
+        os.write(self._master, data)
+
+    async def _read_until_prompt(self, timeout: float) -> str:
+        buf = ""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            wait = IDLE if buf.endswith(PROMPT) else max(0.1, deadline - loop.time())
+            try:
+                chunk = await asyncio.wait_for(self._q.get(), timeout=wait)
+            except asyncio.TimeoutError:
+                if buf.endswith(PROMPT):
+                    return buf
+                raise EngineError("timed out waiting for llama cli")
+            if chunk is None:
+                raise EngineError("llama cli exited unexpectedly")
+            buf += chunk
+
+    # ---- chat ---------------------------------------------------------
+    async def ask(self, text: str) -> AsyncIterator[str]:
+        """Send one user turn and yield the reply as it streams in."""
+        if not self.ready:
+            raise EngineError("model is still loading")
+        if self._busy:  # previous turn was abandoned without interrupt()
+            await self.interrupt()
+        self._send(encode_prompt(text))
+        self._busy = True
+        buf = ""
+        emitted = 0
+        while True:
+            idle = buf.endswith(END) or buf == PROMPT[1:]
+            try:
+                chunk = await asyncio.wait_for(
+                    self._q.get(), timeout=IDLE if idle else None
+                )
+            except asyncio.TimeoutError:
+                break  # silence after the prompt marker: turn is over
+            if chunk is None:
+                raise EngineError("llama cli exited unexpectedly")
+            if not buf:
+                chunk = chunk.lstrip("\n")  # drop leading blank lines
+            buf += chunk
+            # Hold back a possible partial end marker; emit the rest.
+            safe = len(buf) - len(END)
+            if safe > emitted:
+                piece = buf[emitted:safe]
+                emitted = safe
+                yield piece
+        self._busy = False  # reached only when the turn ended normally
+        final = split_reply(buf)
+        if len(final) > emitted:
+            yield final[emitted:]
+
+    async def interrupt(self) -> None:
+        """Stop an in-flight generation (SIGINT) and resync with the next prompt.
+
+        Must be called by whoever abandons an ask() stream early; cancelling the
+        consumer does not reach the generator while it is suspended at a yield.
+        """
+        if not self._busy:
+            return
+        self._busy = False
+        if self.proc and self.proc.returncode is None:
+            self.proc.send_signal(signal.SIGINT)
+            try:
+                await self._read_until_prompt(timeout=15)
+            except EngineError:
+                pass
+
+    async def clear(self) -> None:
+        await self.interrupt()
+        self._send(b"/clear\n")
+        await self._read_until_prompt(timeout=15)

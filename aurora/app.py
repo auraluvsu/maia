@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+from pathlib import Path
+
+from textual import events, work
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Vertical, VerticalScroll
+from textual.message import Message
+from textual.widgets import Footer, Markdown, Static, TextArea
+from textual.worker import Worker
+
+from .config import Config, load_config
+from .engine import EngineError, LlamaCli
+
+
+class PromptArea(TextArea):
+    """Multiline input: Enter sends, Ctrl+J inserts a newline."""
+
+    class Submitted(Message):
+        def __init__(self, text: str) -> None:
+            super().__init__()
+            self.text = text
+
+    async def _on_key(self, event: events.Key) -> None:
+        if event.key == "enter":
+            event.prevent_default()
+            event.stop()
+            text = self.text.strip()
+            if text:
+                self.post_message(self.Submitted(text))
+                self.clear()
+        elif event.key == "ctrl+j":
+            event.prevent_default()
+            event.stop()
+            self.insert("\n")
+        else:
+            await super()._on_key(event)
+
+
+class AuroraApp(App):
+    CSS_PATH = Path(__file__).with_name("style.tcss")
+    TITLE = "Aurora"
+
+    BINDINGS = [
+        Binding("ctrl+c", "stop", "Stop", priority=True),
+        Binding("ctrl+l", "clear", "Clear"),
+        Binding("ctrl+q", "quit", "Quit"),
+    ]
+
+    def __init__(self, cfg: Config | None = None) -> None:
+        super().__init__()
+        self.cfg = cfg or load_config()
+        self.engine = LlamaCli(self.cfg)
+        self.model_name = Path(os.path.expanduser(self.cfg.model_path)).name
+        self._gen: Worker | None = None
+
+    # ---- layout -------------------------------------------------------
+    def compose(self) -> ComposeResult:
+        yield Static("starting…", id="status")
+        yield VerticalScroll(id="chat")
+        with Vertical(id="input-bar"):
+            yield PromptArea(id="prompt", soft_wrap=True, show_line_numbers=False)
+        yield Footer()
+
+    async def on_mount(self) -> None:
+        self.query_one("#prompt", PromptArea).focus()
+        self._boot()
+
+    async def on_unmount(self) -> None:
+        await self.engine.stop()
+
+    # ---- model --------------------------------------------------------
+    @work(exclusive=True, group="boot")
+    async def _boot(self) -> None:
+        self._set_status(f"[yellow]◌[/] loading {self.model_name}…")
+        try:
+            await self.engine.start()
+        except EngineError as e:
+            self._set_status(f"[red]●[/] {e}")
+            return
+        self._set_status(f"[green]●[/] ready · {self.model_name}")
+
+    def _set_status(self, text: str) -> None:
+        self.query_one("#status", Static).update(text)
+
+    # ---- chat ---------------------------------------------------------
+    async def on_prompt_area_submitted(self, event: PromptArea.Submitted) -> None:
+        if not self.engine.ready:
+            self.notify("Model is still loading…", severity="warning")
+            return
+        if self._gen is not None and not self._gen.is_finished:
+            self.notify("Still generating (Ctrl+C to stop)", severity="warning")
+            return
+        chat = self.query_one("#chat", VerticalScroll)
+        await chat.mount(Markdown(event.text, classes="msg user"))
+        reply = Markdown("", classes="msg assistant")
+        await chat.mount(reply)
+        chat.scroll_end(animate=False)
+        self._gen = self._generate(event.text, reply)
+
+    @work(exclusive=True, group="gen")
+    async def _generate(self, prompt: str, widget: Markdown) -> None:
+        chat = self.query_one("#chat", VerticalScroll)
+        text = ""
+        last = 0.0
+        self._set_status(f"[cyan]●[/] generating · {self.model_name}")
+        agen = self.engine.ask(prompt)
+        try:
+            async for piece in agen:
+                text += piece
+                now = time.monotonic()
+                if now - last > 0.05:  # throttle re-renders
+                    last = now
+                    await widget.update(text)
+                    chat.scroll_end(animate=False)
+            await widget.update(text)
+        except EngineError as e:
+            widget.add_class("error")
+            await widget.update(f"**Error:** {e}")
+            self._set_status(f"[red]●[/] {e}")
+            return
+        except asyncio.CancelledError:
+            await self.engine.interrupt()
+            await widget.update(text + "\n\n*[stopped]*")
+            raise
+        finally:
+            await agen.aclose()
+            chat.scroll_end(animate=False)
+            if self.engine.ready:
+                self._set_status(f"[green]●[/] ready · {self.model_name}")
+
+    # ---- actions ------------------------------------------------------
+    def action_stop(self) -> None:
+        if self._gen is not None and not self._gen.is_finished:
+            self._gen.cancel()
+        else:
+            self.notify("Nothing to stop (Ctrl+Q to quit)")
+
+    async def action_clear(self) -> None:
+        if self._gen is not None and not self._gen.is_finished:
+            self._gen.cancel()
+            await self._gen.wait()
+        await self.query_one("#chat", VerticalScroll).remove_children()
+        if self.engine.ready:
+            try:
+                await self.engine.clear()
+            except EngineError as e:
+                self.notify(str(e), severity="error")
+
+
+def main() -> None:
+    AuroraApp().run()
+
+
+if __name__ == "__main__":
+    main()
