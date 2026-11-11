@@ -187,7 +187,7 @@ class AuroraApp(App):
             await agen.aclose()
             chat.scroll_end(animate=False)
             if self.engine.ready:
-                self._set_status(f"[green]●[/] ready · {self.model_name}")
+                self._set_status(f"[green]●[/] · Aurora")
 
     # ---- actions ------------------------------------------------------
     def action_stop(self) -> None:
