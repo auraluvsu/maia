@@ -100,7 +100,8 @@ class AuroraApp(App):
         super().__init__()
         self.cfg = cfg or load_config()
         self.engine = LlamaCli(self.cfg)
-        self.model_name = Path(os.path.expanduser(self.cfg.model_path)).name
+        self.model_name = Path(os.path.expanduser(self.cfg.model_path)).stem
+        self.theme = "ansi-dark"  # use the terminal's own colors and background
         self._gen: Worker | None = None
 
     # ---- layout -------------------------------------------------------
