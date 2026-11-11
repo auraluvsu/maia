@@ -117,3 +117,45 @@ async def test_abandoned_stream_is_interrupted_and_resynced(tmp_path, fake_cfg):
         assert await collect(eng, "next") == "fresh"
     finally:
         await eng.stop()
+
+
+THINKER = textwrap.dedent(
+    """\
+    #!{py}
+    import sys, time
+    sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
+    for line in sys.stdin:
+        for part in ("[Start thinking]\\n\\n", "hmm, let me ", "think\\n", "[End thi", "nking]\\n\\n", "Done: ", line.strip()):
+            sys.stdout.write(part); sys.stdout.flush(); time.sleep(0.05)
+        sys.stdout.write("\\n\\n> "); sys.stdout.flush()
+    """
+)
+
+
+async def test_ui_shows_collapsible_thinking_then_answer(tmp_path, fake_cfg):
+    from textual.widgets import Collapsible, Markdown
+
+    from aurora.app import AuroraApp
+
+    exe = tmp_path / "thinker"
+    exe.write_text(THINKER.format(py=sys.executable))
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    fake_cfg.cli_bin = str(exe)
+
+    app = AuroraApp(fake_cfg)
+    async with app.run_test(size=(100, 30)) as pilot:
+        while not app.engine.ready:
+            await pilot.pause(0.1)
+        await pilot.click("#prompt")
+        await pilot.press(*"go", "enter")
+        await pilot.pause(0.15)
+        mid = app.query(Collapsible).first()
+        assert mid.collapsed is False  # open while the model is thinking
+        while app._gen is not None and not app._gen.is_finished:
+            await pilot.pause(0.1)
+        await pilot.pause(0.2)
+        box = app.query(Collapsible).first()
+        assert box.collapsed is True and box.title.startswith("Thought for")
+        texts = [m._markdown for m in app.query(Markdown)]
+        assert any("Done: go" in t for t in texts)
+        assert not any("[Start" in t or "[End" in t for t in texts)

@@ -50,3 +50,20 @@ Screen {
     background: #181825;
     color: #a6adc8;
 }
+
+.assistant {
+    height: auto;
+}
+
+.thinking {
+    margin: 0 0 1 0;
+    padding: 0;
+    border-top: none;
+    color: #a6adc8;
+    background: #181825;
+}
+
+.thinking Markdown {
+    color: #9399b2;
+    margin: 0;
+}

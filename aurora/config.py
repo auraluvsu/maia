@@ -21,8 +21,8 @@ class Config:
     system_prompt: str = ""
     temperature: float | None = None
     max_tokens: int | None = None
-    # "off" hides the model's thinking text; "on"/"auto" lets it through.
-    reasoning: str = "off"
+    # "auto" follows the model's template; "on"/"off" force thinking on or off.
+    reasoning: str = "auto"
     # Extra flags passed straight to `llama cli`, e.g. ["-c", "8192", "-ngl", "99"]
     cli_args: list[str] = field(default_factory=list)
 

@@ -10,11 +10,12 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
 from textual.message import Message
-from textual.widgets import Footer, Markdown, Static, TextArea
+from textual.widgets import Collapsible, Footer, Markdown, Static, TextArea
 from textual.worker import Worker
 
 from .config import Config, load_config
 from .engine import EngineError, LlamaCli
+from .thinking import parse_reply
 
 
 class PromptArea(TextArea):
@@ -39,6 +40,50 @@ class PromptArea(TextArea):
             self.insert("\n")
         else:
             await super()._on_key(event)
+
+
+class AssistantMessage(Vertical):
+    """One model reply: an optional collapsible thinking block plus the answer."""
+
+    def __init__(self) -> None:
+        super().__init__(classes="msg assistant")
+        self._answer = Markdown("")
+        self._think: Collapsible | None = None
+        self._think_md: Markdown | None = None
+        self._think_done = False
+        self._t0 = time.monotonic()
+
+    def compose(self) -> ComposeResult:
+        yield self._answer
+
+    async def show(self, raw: str, stopped: bool = False) -> None:
+        parsed = parse_reply(raw)
+        if parsed.thinking is not None:
+            await self._show_thinking(parsed.thinking, parsed.thinking_done, stopped)
+        answer = parsed.answer
+        if stopped:
+            answer += "\n\n*[stopped]*"
+        await self._answer.update(answer)
+
+    async def _show_thinking(self, text: str, done: bool, stopped: bool) -> None:
+        if self._think is None:
+            self._think_md = Markdown("")
+            self._think = Collapsible(
+                self._think_md, title="Thinking…", collapsed=False, classes="thinking"
+            )
+            await self.mount(self._think, before=self._answer)
+        assert self._think_md is not None
+        await self._think_md.update(text)
+        if done and not self._think_done:
+            self._think_done = True
+            self._think.title = f"Thought for {time.monotonic() - self._t0:.0f}s"
+            self._think.collapsed = True  # tidy up; click the header to reopen
+        elif stopped and not done:
+            self._think.title = "Stopped while thinking"
+
+    async def error(self, message: str) -> None:
+        self.add_class("error")
+        await self._answer.update(f"**Error:** {message}")
 
 
 class AuroraApp(App):
@@ -76,13 +121,13 @@ class AuroraApp(App):
     # ---- model --------------------------------------------------------
     @work(exclusive=True, group="boot")
     async def _boot(self) -> None:
-        self._set_status(f"[yellow]◌[/] loading {self.model_name}…")
+        self._set_status(f"[yellow]◌[/] Loading Aurora…")
         try:
             await self.engine.start()
         except EngineError as e:
             self._set_status(f"[red]●[/] {e}")
             return
-        self._set_status(f"[green]●[/] ready · {self.model_name}")
+        self._set_status(f"[green]●[/] · Aurora")
 
     def _set_status(self, text: str) -> None:
         self.query_one("#status", Static).update(text)
@@ -97,13 +142,13 @@ class AuroraApp(App):
             return
         chat = self.query_one("#chat", VerticalScroll)
         await chat.mount(Markdown(event.text, classes="msg user"))
-        reply = Markdown("", classes="msg assistant")
+        reply = AssistantMessage()
         await chat.mount(reply)
         chat.scroll_end(animate=False)
         self._gen = self._generate(event.text, reply)
 
     @work(exclusive=True, group="gen")
-    async def _generate(self, prompt: str, widget: Markdown) -> None:
+    async def _generate(self, prompt: str, widget: AssistantMessage) -> None:
         chat = self.query_one("#chat", VerticalScroll)
         text = ""
         last = 0.0
@@ -115,17 +160,16 @@ class AuroraApp(App):
                 now = time.monotonic()
                 if now - last > 0.05:  # throttle re-renders
                     last = now
-                    await widget.update(text)
+                    await widget.show(text)
                     chat.scroll_end(animate=False)
-            await widget.update(text)
+            await widget.show(text)
         except EngineError as e:
-            widget.add_class("error")
-            await widget.update(f"**Error:** {e}")
+            await widget.error(str(e))
             self._set_status(f"[red]●[/] {e}")
             return
         except asyncio.CancelledError:
             await self.engine.interrupt()
-            await widget.update(text + "\n\n*[stopped]*")
+            await widget.show(text, stopped=True)
             raise
         finally:
             await agen.aclose()
