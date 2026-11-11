@@ -11,7 +11,7 @@ from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
 from textual.message import Message
 from textual.widgets import Collapsible, Footer, Markdown, Static, TextArea
-from textual.worker import Worker
+from textual.worker import Worker, WorkerCancelled
 
 from .config import Config, load_config
 from .engine import EngineError, LlamaCli
@@ -91,9 +91,9 @@ class AuroraApp(App):
     TITLE = "Aurora"
 
     BINDINGS = [
-        Binding("ctrl+c", "stop", "Stop", priority=True),
+        Binding("ctrl+c", "quit", "Quit", priority=True),
+        Binding("ctrl+q", "stop", "Stop", priority=True),
         Binding("ctrl+l", "clear", "Clear"),
-        Binding("ctrl+q", "quit", "Quit"),
     ]
 
     def __init__(self, cfg: Config | None = None) -> None:
@@ -138,7 +138,7 @@ class AuroraApp(App):
             self.notify("Model is still loading…", severity="warning")
             return
         if self._gen is not None and not self._gen.is_finished:
-            self.notify("Still generating (Ctrl+C to stop)", severity="warning")
+            self.notify("Still generating (Ctrl+Q to stop)", severity="warning")
             return
         chat = self.query_one("#chat", VerticalScroll)
         await chat.mount(Markdown(event.text, classes="msg user"))
@@ -182,12 +182,15 @@ class AuroraApp(App):
         if self._gen is not None and not self._gen.is_finished:
             self._gen.cancel()
         else:
-            self.notify("Nothing to stop (Ctrl+Q to quit)")
+            self.notify("Nothing to stop (Ctrl+C to quit)")
 
     async def action_clear(self) -> None:
         if self._gen is not None and not self._gen.is_finished:
             self._gen.cancel()
-            await self._gen.wait()
+            try:
+                await self._gen.wait()
+            except WorkerCancelled:
+                pass
         await self.query_one("#chat", VerticalScroll).remove_children()
         if self.engine.ready:
             try:
