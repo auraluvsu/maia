@@ -122,14 +122,28 @@ async def test_abandoned_stream_is_interrupted_and_resynced(tmp_path, fake_cfg):
 THINKER = textwrap.dedent(
     """\
     #!{py}
-    import sys, time
+    import os, sys, time
+    GATE = {gate!r}
     sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
     for line in sys.stdin:
-        for part in ("[Start thinking]\\n\\n", "hmm, let me ", "think\\n", "[End thi", "nking]\\n\\n", "Done: ", line.strip()):
-            sys.stdout.write(part); sys.stdout.flush(); time.sleep(0.05)
+        for part in ("[Start thinking]\\n\\n", "hmm, let me ", "think\\n"):
+            sys.stdout.write(part); sys.stdout.flush(); time.sleep(0.02)
+        while not os.path.exists(GATE):  # hold here until the test releases us
+            time.sleep(0.01)
+        for part in ("[End thi", "nking]\\n\\n", "Done: ", line.strip()):
+            sys.stdout.write(part); sys.stdout.flush(); time.sleep(0.02)
         sys.stdout.write("\\n\\n> "); sys.stdout.flush()
     """
 )
+
+
+async def wait_for(predicate, pilot, timeout=5.0):
+    """Poll until predicate() is truthy (no fixed sleeps, so no timing races)."""
+    waited = 0.0
+    while not predicate():
+        assert waited < timeout, "timed out waiting for UI state"
+        await pilot.pause(0.05)
+        waited += 0.05
 
 
 async def test_ui_shows_collapsible_thinking_then_answer(tmp_path, fake_cfg):
@@ -137,24 +151,31 @@ async def test_ui_shows_collapsible_thinking_then_answer(tmp_path, fake_cfg):
 
     from aurora.app import AuroraApp
 
+    gate = tmp_path / "gate"
     exe = tmp_path / "thinker"
-    exe.write_text(THINKER.format(py=sys.executable))
+    exe.write_text(THINKER.format(py=sys.executable, gate=str(gate)))
     exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
     fake_cfg.cli_bin = str(exe)
 
     app = AuroraApp(fake_cfg)
     async with app.run_test(size=(100, 30)) as pilot:
-        while not app.engine.ready:
-            await pilot.pause(0.1)
+        await wait_for(lambda: app.engine.ready, pilot)
         await pilot.click("#prompt")
         await pilot.press(*"go", "enter")
-        await pilot.pause(0.15)
-        mid = app.query(Collapsible).first()
-        assert mid.collapsed is False  # open while the model is thinking
-        while app._gen is not None and not app._gen.is_finished:
-            await pilot.pause(0.1)
-        await pilot.pause(0.2)
+
+        # The model is parked mid-thought: the block must exist and be open.
+        await wait_for(
+            lambda: app.query(Collapsible)
+            and "hmm" in app.query(Collapsible).first().query_one(Markdown)._markdown,
+            pilot,
+        )
         box = app.query(Collapsible).first()
+        assert box.collapsed is False
+        assert box.title == "Thinking…"
+
+        gate.write_text("go")  # let the model finish thinking and answer
+        await wait_for(lambda: app._gen.is_finished, pilot)
+        await pilot.pause(0.2)
         assert box.collapsed is True and box.title.startswith("Thought for")
         texts = [m._markdown for m in app.query(Markdown)]
         assert any("Done: go" in t for t in texts)

@@ -63,18 +63,22 @@ class AssistantMessage(Vertical):
         self._think_md: Markdown | None = None
         self._think_done = False
         self._t0 = time.monotonic()
+        self._lock = asyncio.Lock()  # renders must not interleave
 
     def compose(self) -> ComposeResult:
         yield self._answer
 
     async def show(self, raw: str, stopped: bool = False) -> None:
-        parsed = parse_reply(raw)
-        if parsed.thinking is not None:
-            await self._show_thinking(parsed.thinking, parsed.thinking_done, stopped)
-        answer = parsed.answer
-        if stopped:
-            answer += "\n\n*[stopped]*"
-        await self._answer.update(answer)
+        async with self._lock:
+            parsed = parse_reply(raw)
+            if parsed.thinking is not None:
+                await self._show_thinking(
+                    parsed.thinking, parsed.thinking_done, stopped
+                )
+            answer = parsed.answer
+            if stopped:
+                answer += "\n\n*[stopped]*"
+            await self._answer.update(answer)
 
     async def _show_thinking(self, text: str, done: bool, stopped: bool) -> None:
         if self._think is None:
@@ -163,27 +167,36 @@ class AuroraApp(App):
     async def _generate(self, prompt: str, widget: AssistantMessage) -> None:
         chat = self.query_one("#chat", VerticalScroll)
         text = ""
-        last = 0.0
+        shown = ""
+
+        async def flush() -> None:
+            # Runs on a timer, so the latest text is drawn even if the stream stalls.
+            nonlocal shown
+            if text != shown:
+                shown = text
+                await widget.show(shown)
+                chat.scroll_end(animate=False)
+
         self._set_status(f"[cyan]●[/] generating · {self.model_name}")
         agen = self.engine.ask(prompt)
+        timer = self.set_interval(0.05, flush)
         try:
             async for piece in agen:
                 text += piece
-                now = time.monotonic()
-                if now - last > 0.05:  # throttle re-renders
-                    last = now
-                    await widget.show(text)
-                    chat.scroll_end(animate=False)
+            timer.stop()
             await widget.show(text)
         except EngineError as e:
+            timer.stop()
             await widget.error(str(e))
             self._set_status(f"[red]●[/] {e}")
             return
         except asyncio.CancelledError:
+            timer.stop()
             await self.engine.interrupt()
             await widget.show(text, stopped=True)
             raise
         finally:
+            timer.stop()
             await agen.aclose()
             chat.scroll_end(animate=False)
             if self.engine.ready:
