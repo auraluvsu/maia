@@ -55,3 +55,9 @@ def test_help_lists_every_command_and_its_shortcut():
         if cmd.key:
             assert cmd.key in text
     assert "//" in text
+
+
+def test_help_lists_the_keys_the_footer_no_longer_shows():
+    text = help_markdown()
+    for key in ("Enter", "Ctrl+J", "Ctrl+Q", "Ctrl+L", "Ctrl+C"):
+        assert key in text

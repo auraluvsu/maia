@@ -75,5 +75,12 @@ def help_markdown() -> str:
             extra.append(c.key)
         tail = f" ({'; '.join(extra)})" if extra else ""
         lines.append(f"- `/{c.name}`: {c.summary}{tail}")
-    lines += ["", "Start a message with `//` to send a literal leading slash."]
+    lines += [
+        "",
+        "Start a message with `//` to send a literal leading slash.",
+        "",
+        "**Keys**",
+        "",
+        "`Enter` send · `Ctrl+J` new line · `Ctrl+Q` stop · `Ctrl+L` clear · `Ctrl+C` quit",
+    ]
     return "\n".join(lines)

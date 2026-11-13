@@ -74,3 +74,12 @@ async def test_ctrl_l_clears_chat(tmp_path):
         await pilot.pause(1)
         assert len(app.query("#chat > *")) == 0
         assert app._gen.is_finished
+
+
+async def test_footer_only_shows_the_palette_hint(tmp_path):
+    from textual.widgets._footer import FooterKey
+
+    app = make_app(tmp_path)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await ready(app, pilot)
+        assert [k.key for k in app.query(FooterKey)] == ["ctrl+p"]

@@ -20,6 +20,9 @@ must work on its own). Aurora starts `llama cli` itself, so don't run one alongs
 
 ## Keys
 
+The footer only shows the command-palette hint (`^p`), to keep the screen clean.
+The keys below still work, and `/help` lists them too.
+
 | Key        | Action                                      |
 |------------|---------------------------------------------|
 | `Enter`    | Send message                                |

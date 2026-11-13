@@ -115,9 +115,11 @@ class AuroraApp(App):
     TITLE = "Aurora"
 
     BINDINGS = [
-        Binding("ctrl+c", "quit", "Quit", priority=True),
-        Binding("ctrl+q", "stop", "Stop", priority=True),
-        Binding("ctrl+l", "clear", "Clear"),
+        # show=False keeps the footer quiet (only the palette hint remains); the keys
+        # are listed by /help instead.
+        Binding("ctrl+c", "quit", "Quit", priority=True, show=False),
+        Binding("ctrl+q", "stop", "Stop", priority=True, show=False),
+        Binding("ctrl+l", "clear", "Clear", show=False),
     ]
 
     def __init__(self, cfg: Config | None = None) -> None:
