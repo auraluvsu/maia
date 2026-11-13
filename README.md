@@ -45,6 +45,20 @@ or generating.
 | `/regen`        | Replace the last reply with a freshly generated one |        |
 | `/quit`, `/exit`| Quit Aurora                                       | `Ctrl+C` |
 
+- **Suggestions.** Typing `/` opens a list above the message box that narrows as you
+  type (`/cl` leaves just `/clear`):
+
+  | Key         | Does                                                   |
+  |-------------|--------------------------------------------------------|
+  | `↑` / `↓`   | Move the highlight                                     |
+  | `Tab`       | Complete the highlighted command into the box          |
+  | `Enter`     | Run the highlighted command (`/cl` + `Enter` runs `/clear`) |
+  | `Esc`       | Close the list                                         |
+  | click       | Complete that command into the box                     |
+
+  The list only appears for a lone `/word`: ordinary text, `//` escapes and commands
+  with arguments never open it, and it closes once what you typed is already complete.
+  Aliases show up when you type their prefix (`/ex` offers `/exit`).
 - An unknown command (`/bogus`) shows a warning and is swallowed. Without that,
   `llama cli` hands it to the model as ordinary text.
 - Commands take no arguments yet; `/clear now` is refused instead of guessed at.
@@ -107,7 +121,7 @@ the CLI's terminal output, so the engine has to parse it (below).
 |-----------------------|-----------------------------------------------------------------------------|
 | `aurora/app.py`       | Textual app: layout, key bindings, message widgets, worker that streams a reply |
 | `aurora/engine.py`    | `LlamaCli`: spawn under a pty, wait for the prompt, `ask()`, `interrupt()`, `clear()`, `stop()` |
-| `aurora/commands.py`  | Slash-command table, `parse_input()`, and `/help` text (pure data, no UI)    |
+| `aurora/commands.py`  | Slash-command table, `parse_input()`, `suggest()`, and `/help` text (pure data, no UI) |
 | `aurora/thinking.py`  | `parse_reply()`: split raw text into thinking and answer, hiding half-received markers |
 | `aurora/config.py`    | `Config` dataclass and TOML loading                                         |
 | `aurora/style.tcss`   | Styles: terminal colors (`ansi_*`), transparent background, bubbles         |
@@ -146,7 +160,8 @@ The suite uses small fake `llama` scripts (a streaming one, a thinking one, a sl
 and one that logs every line it receives) so it needs no model. It covers command
 building, streaming and blockquote handling, interrupt/resync, the thinking parser
 (including every prefix of a streamed reply), the collapsible thinking UI, the key
-bindings, and slash commands (parsing, and that commands never reach the model). Behaviour against the real Gemma model
+bindings, slash commands (parsing, and that commands never reach the model), and the
+suggestion popup (filtering, keyboard and click selection, and that it renders). Behaviour against the real Gemma model
 was checked by hand with headless end-to-end runs.
 
 ## Known limitations
@@ -167,8 +182,8 @@ Roughly in the order planned:
 1. **More slash commands.** The registry and `/help`, `/clear`, `/stop`, `/regen`,
    `/quit` are done. Next are commands that take arguments (`/system`, `/temp`,
    `/reasoning`, `/model`). Those change `llama cli` start-up flags, so they need an
-   engine restart that keeps the chat on screen. Also worth adding: a suggestion list
-   that appears while you type `/`.
+   engine restart that keeps the chat on screen. The suggestion list while typing `/`
+   is done; argument commands will need it to suggest argument values too.
 2. **Memory.** Let Aurora remember things across sessions. Open design questions:
    what to store (facts about you, past conversations, or both), how memories are
    saved (model-extracted automatically or only on request), and how they are stored

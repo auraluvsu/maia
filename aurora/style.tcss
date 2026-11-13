@@ -123,6 +123,32 @@ Markdown {
     background: ansi_default;
 }
 
+/* ---- slash-command suggestions ---------------------------------------- */
+#suggestions {
+    display: none;
+    height: auto;
+    max-height: 8;
+    margin: 0 0 0 0;
+    padding: 0 1;
+    border: round ansi_bright_black;
+    background: ansi_default;
+    scrollbar-size-vertical: 1;
+}
+
+#suggestions > .option-list--option {
+    background: ansi_default;
+}
+
+#suggestions > .option-list--option-highlighted {
+    background: ansi_bright_black;
+    color: ansi_white;
+    text-style: bold;
+}
+
+#suggestions > .option-list--option-hover {
+    background: ansi_default;
+}
+
 /* ---- footer ----------------------------------------------------------- */
 Footer {
     background: ansi_default;

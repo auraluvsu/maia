@@ -61,3 +61,39 @@ def test_help_lists_the_keys_the_footer_no_longer_shows():
     text = help_markdown()
     for key in ("Enter", "Ctrl+J", "Ctrl+Q", "Ctrl+L", "Ctrl+C"):
         assert key in text
+
+
+def labels(text):
+    from aurora.commands import suggest
+
+    return [s.label for s in suggest(text)]
+
+
+def test_bare_slash_lists_every_command_by_primary_name():
+    assert labels("/") == [c.name for c in COMMANDS]
+
+
+def test_prefix_filters_case_insensitively():
+    assert labels("/cl") == ["clear"]
+    assert labels("/CL") == ["clear"]
+    assert labels("/re") == ["regen"]
+
+
+def test_alias_matches_by_prefix_only():
+    assert labels("/ex") == ["exit"]  # alias of quit, shown under its own name
+    assert "exit" not in labels("/")  # but not cluttering the bare list
+
+
+def test_no_suggestions_for_ordinary_text_or_non_commands():
+    for text in ("", "hello", "hello /clear", "//", "//cl", "/clear now", "/etc/hosts", "/bogus"):
+        assert labels(text) == [], text
+
+
+def test_exact_match_has_nothing_left_to_suggest():
+    assert labels("/clear") == []
+    assert labels("/exit") == []
+
+
+def test_complete_but_ambiguous_word_still_suggests():
+    # "/re" could grow into more than one thing in future; today only regen matches
+    assert labels("/r") == ["regen"]

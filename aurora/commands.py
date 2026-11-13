@@ -65,6 +65,39 @@ def parse_input(text: str) -> Invocation | str:
     return Invocation(name=name, args=(m.group(2) or "").strip(), command=find(name))
 
 
+@dataclass(frozen=True)
+class Suggestion:
+    label: str  # the name to complete to, without the slash (a command name or alias)
+    command: Command
+
+
+# Only a lone, still-being-typed command word gets suggestions: "/", "/cl", "/qu".
+_PARTIAL = re.compile(r"^/([A-Za-z0-9_-]*)$")
+
+
+def suggest(text: str) -> list[Suggestion]:
+    """Commands to offer while the user is typing a slash command.
+
+    Empty when the text is not a lone ``/word`` (so ordinary messages, ``//``
+    escapes and ``/clear now`` get no popup), when nothing matches, or when the
+    only match is exactly what is already typed (nothing left to suggest).
+    """
+    m = _PARTIAL.match(text)
+    if not m:
+        return []
+    typed = m.group(1).lower()
+    found: list[Suggestion] = []
+    for cmd in COMMANDS:
+        # A bare "/" lists primary names only; a prefix may also match an alias.
+        names = (cmd.name,) if not typed else (cmd.name, *cmd.aliases)
+        label = next((n for n in names if n.startswith(typed)), None)
+        if label is not None:
+            found.append(Suggestion(label, cmd))
+    if len(found) == 1 and found[0].label == typed:
+        return []
+    return found
+
+
 def help_markdown() -> str:
     lines = ["**Commands**", ""]
     for c in COMMANDS:
@@ -82,5 +115,7 @@ def help_markdown() -> str:
         "**Keys**",
         "",
         "`Enter` send · `Ctrl+J` new line · `Ctrl+Q` stop · `Ctrl+L` clear · `Ctrl+C` quit",
+        "",
+        "Type `/` to see suggestions: `↑`/`↓` choose, `Tab` complete, `Enter` run, `Esc` close.",
     ]
     return "\n".join(lines)

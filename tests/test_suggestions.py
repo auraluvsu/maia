@@ -1,0 +1,161 @@
+from textual.widgets import OptionList
+
+from test_slash import Env, boot, say, settle, wait_for
+
+
+def box(app):
+    return app.query_one("#suggestions", OptionList)
+
+
+def prompt(app):
+    return app.query_one("#prompt")
+
+
+def shown(app):
+    b = box(app)
+    return [b.get_option_at_index(i).id for i in range(b.option_count)] if b.display else []
+
+
+async def type_text(pilot, text):
+    await pilot.press(*text)
+    await pilot.pause(0.1)
+
+
+async def test_popup_opens_on_slash_and_filters_as_you_type(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        assert shown(env.app) == []
+        await type_text(pilot, "/")
+        assert shown(env.app) == ["help", "clear", "stop", "regen", "quit"]
+        await type_text(pilot, "cl")
+        assert shown(env.app) == ["clear"]
+        await pilot.press("backspace")  # "/c"
+        await pilot.pause(0.1)
+        assert shown(env.app) == ["clear"]
+        await pilot.press("backspace")  # "/"
+        await pilot.pause(0.1)
+        assert shown(env.app) == ["help", "clear", "stop", "regen", "quit"]
+        await pilot.press("backspace")  # ""
+        await pilot.pause(0.1)
+        assert shown(env.app) == []
+
+
+async def test_no_popup_for_normal_text_escape_or_arguments(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        for text in ("hello", "//", "/clear now", "/bogus", "hi /clear"):
+            await type_text(pilot, text)
+            assert shown(env.app) == [], text
+            prompt(env.app).clear()
+            await pilot.pause(0.05)
+
+
+async def test_popup_rows_really_render_on_screen(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "/")
+        rows = ["".join(s.text for s in strip) for strip in env.app.screen._compositor.render_strips()]
+        screen = "\n".join(rows)
+        for name in ("/help", "/clear", "/stop", "/regen", "/quit"):
+            assert name in screen, name
+        assert "Clear the chat" in screen and "Ctrl+L" in screen
+
+
+async def test_enter_runs_the_first_suggestion_by_default(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "/")
+        await pilot.press("enter")  # highlighted: /help
+        await wait_for(lambda: len(env.app.query(".note")) == 1, pilot)
+        assert env.received() == []
+        assert shown(env.app) == []  # closed after running
+        assert prompt(env.app).text == ""
+
+
+async def test_down_then_enter_runs_the_chosen_command(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "hello")
+        await settle(env, pilot)
+        await type_text(pilot, "/")
+        await pilot.press("down")  # help -> clear
+        assert box(env.app).highlighted == 1
+        await pilot.press("enter")
+        await wait_for(lambda: len(env.app.query("#chat > *")) == 0, pilot)
+        await wait_for(lambda: env.received() == ["hello", "/clear"], pilot)
+
+
+async def test_up_moves_back_and_arrows_do_not_move_the_text_cursor(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "/")
+        await pilot.press("down", "down", "up")
+        assert box(env.app).highlighted == 1
+        assert prompt(env.app).text == "/"
+
+
+async def test_partial_word_plus_enter_runs_the_match(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "/qui")
+        await pilot.press("enter")
+        await wait_for(lambda: not env.app.is_running, pilot)
+
+
+async def test_tab_completes_without_running(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "/re")
+        await pilot.press("tab")
+        await pilot.pause(0.1)
+        assert prompt(env.app).text == "/regen"
+        assert shown(env.app) == []  # nothing left to suggest
+        assert env.received() == []  # completed, not run
+        assert prompt(env.app).has_focus  # focus stayed in the prompt
+
+
+async def test_escape_closes_the_popup_and_typing_continues(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "/c")
+        assert shown(env.app) == ["clear"]
+        await pilot.press("escape")
+        await pilot.pause(0.1)
+        assert shown(env.app) == []
+        assert prompt(env.app).text == "/c"  # text untouched
+        await pilot.press("l")
+        await pilot.pause(0.1)
+        assert shown(env.app) == ["clear"]  # reopens as you keep typing
+
+
+async def test_selecting_an_option_fills_the_prompt_without_running(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "/")
+        box(env.app).highlighted = 2
+        box(env.app).action_select()  # what a mouse click on a row does
+        await pilot.pause(0.2)
+        assert prompt(env.app).text == "/stop"
+        assert env.received() == []
+
+
+async def test_arrows_still_move_the_cursor_when_there_is_no_popup(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "a")
+        await pilot.press("ctrl+j")
+        await type_text(pilot, "b")
+        assert prompt(env.app).cursor_location[0] == 1
+        await pilot.press("up")
+        assert prompt(env.app).cursor_location[0] == 0

@@ -1,6 +1,6 @@
 # Aurora: session recap
 
-Status as of 2026-11-13. Branch `master`, slash commands done, 36 tests passing.
+Status as of 2026-11-13. Branch `master`, slash commands and suggestions done, 55 tests passing.
 See `README.md` for architecture, config and the full roadmap.
 
 ## Where things stand
@@ -47,6 +47,8 @@ ad357dc Add README with architecture, config and next steps
 
 Slash commands (typed in the message box, never sent to the model): `/help`, `/clear`,
 `/stop`, `/regen`, `/quit` (alias `/exit`). `//text` sends a literal leading slash.
+Typing `/` opens a suggestion list: `↑`/`↓` choose, `Tab` complete, `Enter` run, `Esc` close.
+The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
 
 ## Decisions and notes to remember
 
@@ -68,7 +70,7 @@ Slash commands (typed in the message box, never sent to the model): `/help`, `/c
 
 1. **Commands with arguments** (`/system`, `/temp`, `/reasoning`, `/model`). They change
    `llama cli` start-up flags, so they need an engine restart that keeps the chat visible.
-   Also a suggestion list while typing `/`.
+   (The suggestion list while typing `/` is done; it would need to suggest values too.)
 2. **Memory** (the bigger task). Decide before coding, ideally in plan mode:
    - what to store: facts about the user, past conversations, or both;
    - saving: model-extracted automatically, or only on request;

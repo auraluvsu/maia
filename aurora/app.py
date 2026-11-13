@@ -6,33 +6,95 @@ import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 
+from rich.text import Text
 from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
-from textual.widgets import Collapsible, Footer, Markdown, Static, TextArea
+from textual.widgets import Collapsible, Footer, Markdown, OptionList, Static, TextArea
+from textual.widgets.option_list import Option
 from textual.worker import Worker, WorkerCancelled
 
-from .commands import Invocation, help_markdown, parse_input
+from .commands import COMMANDS, Invocation, Suggestion, help_markdown, parse_input, suggest
 from .config import Config, load_config
 from .engine import EngineError, LlamaCli
 from .thinking import parse_reply
 
 
 class PromptArea(TextArea):
-    """Multiline input: Enter sends, Ctrl+J inserts a newline."""
+    """Multiline input: Enter sends, Ctrl+J inserts a newline.
+
+    While you type a slash command it also drives the suggestion list shown above it:
+    Up/Down choose, Tab completes, Enter runs the highlighted command, Esc closes.
+    """
 
     class Submitted(Message):
         def __init__(self, text: str) -> None:
             super().__init__()
             self.text = text
 
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._matches: list[Suggestion] = []
+
+    # ---- suggestion popup ---------------------------------------------
+    def _box(self) -> OptionList | None:
+        try:
+            return self.screen.query_one("#suggestions", OptionList)
+        except Exception:  # not mounted yet, or the app is shutting down
+            return None
+
+    def on_text_area_changed(self, event: TextArea.Changed) -> None:
+        self._matches = suggest(self.text)
+        box = self._box()
+        if box is None:
+            return
+        box.clear_options()
+        if not self._matches:
+            box.display = False
+            return
+        box.add_options([Option(_suggestion_text(m), id=m.label) for m in self._matches])
+        box.highlighted = 0
+        box.display = True
+
+    def _close_popup(self) -> None:
+        self._matches = []
+        if (box := self._box()) is not None:
+            box.display = False
+
+    def complete(self, label: str) -> None:
+        """Replace the text with ``/label`` and put the cursor after it."""
+        self.load_text(f"/{label}")
+        self.move_cursor(self.document.end)
+        self.focus()
+
+    # ---- keys ------------------------------------------------------------
     async def _on_key(self, event: events.Key) -> None:
+        box = self._box()
+        if self._matches and box is not None:
+            if event.key in ("up", "down"):
+                event.prevent_default()
+                event.stop()
+                (box.action_cursor_up if event.key == "up" else box.action_cursor_down)()
+                return
+            if event.key == "tab":
+                event.prevent_default()
+                event.stop()
+                self.complete(self._matches[box.highlighted or 0].label)
+                return
+            if event.key == "escape":
+                event.prevent_default()
+                event.stop()
+                self._close_popup()
+                return
+
         if event.key == "enter":
             event.prevent_default()
             event.stop()
             text = self.text.strip()
+            if self._matches and box is not None:
+                text = f"/{self._matches[box.highlighted or 0].label}"
             if text:
                 self.post_message(self.Submitted(text))
                 self.clear()
@@ -42,6 +104,18 @@ class PromptArea(TextArea):
             self.insert("\n")
         else:
             await super()._on_key(event)
+
+
+_SUMMARY_WIDTH = max(len(c.summary) for c in COMMANDS)
+
+
+def _suggestion_text(m: Suggestion) -> Text:
+    row = Text()
+    row.append(f"/{m.label:<8}", style="bold")
+    row.append(m.command.summary.ljust(_SUMMARY_WIDTH), style="dim")  # aligns the keys
+    if m.command.key:
+        row.append(f"   {m.command.key}", style="dim italic")
+    return row
 
 
 class UserMessage(Horizontal):
@@ -135,6 +209,7 @@ class AuroraApp(App):
         yield Static("starting…", id="status")
         yield VerticalScroll(id="chat")
         with Vertical(id="input-bar"):
+            yield OptionList(id="suggestions")
             yield PromptArea(
                 id="prompt",
                 soft_wrap=True,
@@ -182,6 +257,10 @@ class AuroraApp(App):
         await chat.mount(reply)
         chat.scroll_end(animate=False)
         self._gen = self._generate(self.engine.ask(parsed), reply)
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if event.option.id:
+            self.query_one("#prompt", PromptArea).complete(event.option.id)
 
     async def _run_command(self, inv: Invocation) -> None:
         if inv.command is None:
