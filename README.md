@@ -28,6 +28,27 @@ must work on its own). Aurora starts `llama cli` itself, so don't run one alongs
 | `Ctrl+L`   | Clear the chat and the model's history      |
 | `Ctrl+C`   | Quit                                        |
 
+## Slash commands
+
+Type these into the message box, like you would with Claude Code. They are handled by
+Aurora and are **never sent to the model**. They also work while the model is loading
+or generating.
+
+| Command         | Does                                              | Shortcut |
+|-----------------|---------------------------------------------------|----------|
+| `/help`         | Print this list in the chat                       |          |
+| `/clear`        | Clear the chat and the model's memory of it       | `Ctrl+L` |
+| `/stop`         | Stop the reply that is generating                 | `Ctrl+Q` |
+| `/regen`        | Replace the last reply with a freshly generated one |        |
+| `/quit`, `/exit`| Quit Aurora                                       | `Ctrl+C` |
+
+- An unknown command (`/bogus`) shows a warning and is swallowed. Without that,
+  `llama cli` hands it to the model as ordinary text.
+- Commands take no arguments yet; `/clear now` is refused instead of guessed at.
+- Paths and other non-commands are fine: `/etc/hosts what is this?` is a normal message.
+- To send a message that is *exactly* a command word, start it with `//`: `//clear`
+  sends the text `/clear`.
+
 ## Configuration
 
 Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
@@ -83,6 +104,7 @@ the CLI's terminal output, so the engine has to parse it (below).
 |-----------------------|-----------------------------------------------------------------------------|
 | `aurora/app.py`       | Textual app: layout, key bindings, message widgets, worker that streams a reply |
 | `aurora/engine.py`    | `LlamaCli`: spawn under a pty, wait for the prompt, `ask()`, `interrupt()`, `clear()`, `stop()` |
+| `aurora/commands.py`  | Slash-command table, `parse_input()`, and `/help` text (pure data, no UI)    |
 | `aurora/thinking.py`  | `parse_reply()`: split raw text into thinking and answer, hiding half-received markers |
 | `aurora/config.py`    | `Config` dataclass and TOML loading                                         |
 | `aurora/style.tcss`   | Styles: terminal colors (`ansi_*`), transparent background, bubbles         |
@@ -98,6 +120,16 @@ the CLI's terminal output, so the engine has to parse it (below).
   also self-heals: if a previous turn was abandoned it interrupts first.
 - **End-of-reply detection.** A turn is over when the output ends with `\n\n> ` and
   then goes quiet for 0.35 s (`IDLE` in `engine.py`).
+- **Commands and keys share actions.** Each `Command` names an app action
+  (`action_clear`, `action_regen`, …); key bindings point at the same actions, run via
+  `App.run_action()`. A test checks every command has a matching action.
+- **A user message can never be a `llama cli` command.** `llama cli` treats any input
+  that *starts with* `/exit`, `/clear`, `/regen`, `/read` or `/glob` as its own command
+  (verified: `/exit now please` quits it, `/read file` reads a file). `encode_prompt`
+  puts a space before a leading `/`, which makes it ordinary text. Only the engine's own
+  `clear()` and `regenerate()` send real commands.
+- **Rendering is timer-driven.** A 50 ms timer draws the latest text, so a stream that
+  stalls still shows everything received so far. Renders are serialized by a lock.
 - **Your messages are plain text.** They are shown with `markup=False`, so brackets in
   your input are never interpreted.
 
@@ -107,10 +139,11 @@ the CLI's terminal output, so the engine has to parse it (below).
 .venv/bin/pytest -q
 ```
 
-The suite uses small fake `llama` scripts (a streaming one, a thinking one, a slow one)
-so it needs no model. It covers command building, streaming and blockquote handling,
-interrupt/resync, the thinking parser (including every prefix of a streamed reply), the
-collapsible thinking UI, and the key bindings. Behaviour against the real Gemma model
+The suite uses small fake `llama` scripts (a streaming one, a thinking one, a slow one,
+and one that logs every line it receives) so it needs no model. It covers command
+building, streaming and blockquote handling, interrupt/resync, the thinking parser
+(including every prefix of a streamed reply), the collapsible thinking UI, the key
+bindings, and slash commands (parsing, and that commands never reach the model). Behaviour against the real Gemma model
 was checked by hand with headless end-to-end runs.
 
 ## Known limitations
@@ -128,9 +161,11 @@ was checked by hand with headless end-to-end runs.
 
 Roughly in the order planned:
 
-1. **Slash commands.** `/clear`, `/stop`, `/quit`, `/help`, and later `/system`,
-   `/temp`, `/model`. Needs a small command registry in `app.py` so keys and commands
-   share one set of actions.
+1. **More slash commands.** The registry and `/help`, `/clear`, `/stop`, `/regen`,
+   `/quit` are done. Next are commands that take arguments (`/system`, `/temp`,
+   `/reasoning`, `/model`). Those change `llama cli` start-up flags, so they need an
+   engine restart that keeps the chat on screen. Also worth adding: a suggestion list
+   that appears while you type `/`.
 2. **Memory.** Let Aurora remember things across sessions. Open design questions:
    what to store (facts about you, past conversations, or both), how memories are
    saved (model-extracted automatically or only on request), and how they are stored

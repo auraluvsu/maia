@@ -1,6 +1,6 @@
 # Aurora: session recap
 
-Status as of 2026-11-11. Branch `master`, 6 commits, 16 tests passing.
+Status as of 2026-11-13. Branch `master`, slash commands done, 36 tests passing.
 See `README.md` for architecture, config and the full roadmap.
 
 ## Where things stand
@@ -10,6 +10,10 @@ It runs your Gemma 4 E4B Q4_K_M model and was checked end to end against the rea
 model, headlessly. It has not been looked at by eye in a real terminal yet.
 
 ```
+f6e7f7f Add slash commands: /help /clear /stop /regen /quit
+c6d5ee3 Render streamed replies on a timer so stalled streams still draw
+29b8f85 Add session recap
+0277879 fix: aurora status message            (yours)
 ad357dc Add README with architecture, config and next steps
 7652265 Chat layout: your messages right, model replies left
 8c70473 Transparent terminal-native design with centered status
@@ -41,33 +45,41 @@ ad357dc Add README with architecture, config and next steps
 
 `Enter` send · `Ctrl+J` newline · `Ctrl+Q` stop · `Ctrl+L` clear · `Ctrl+C` quit
 
+Slash commands (typed in the message box, never sent to the model): `/help`, `/clear`,
+`/stop`, `/regen`, `/quit` (alias `/exit`). `//text` sends a literal leading slash.
+
 ## Decisions and notes to remember
 
-- The status text "Loading Aurora…" / "● · Aurora" was changed by the user on purpose.
-  It was accidentally included in commit `7aac45f` (the thinking commit) because
-  `git add aurora` staged it. After the first reply the status switches to
-  "● ready · <model>", so the two styles are inconsistent. **Open question:** pick one
-  style for the whole session.
-- `command.txt` (the user's scratch note with the `llama cli` command) is untracked.
-  **Open question:** commit it, or add it to `.gitignore`.
-- Commit convention requested: keep commands, design and text changes as separate
-  commits.
+- The status line is now "● · Aurora" in every state (the user's own `fix: aurora status
+  message` commit made the post-reply status match). The earlier inconsistency is settled.
+- `command.txt` (the scratch note with the `llama cli` command) no longer exists in the
+  repo. It was deleted outside this session, so that question is closed.
+- Commit convention requested: keep separate concerns in separate commits (commands,
+  design, text, docs).
+- **`llama cli` treats input that starts with `/exit`, `/clear`, `/regen`, `/read` or
+  `/glob` as its own command** (even `/exit now please`). `encode_prompt` therefore pads a
+  leading `/` with a space. Verified against the real model.
+- Unknown `/foo` is sent to the model as text by `llama cli`, so Aurora intercepts it.
+- `//word` is the escape for sending a literal leading slash.
+- A flaky test was fixed by making it deterministic (the fake model now parks until
+  released), and a real display bug was fixed (stalled streams were not redrawn).
 
 ## Next steps
 
-1. **Slash commands** (`/clear`, `/stop`, `/quit`, `/help`, later `/system`, `/temp`,
-   `/model`). Share one action registry with the key bindings.
+1. **Commands with arguments** (`/system`, `/temp`, `/reasoning`, `/model`). They change
+   `llama cli` start-up flags, so they need an engine restart that keeps the chat visible.
+   Also a suggestion list while typing `/`.
 2. **Memory** (the bigger task). Decide before coding, ideally in plan mode:
    - what to store: facts about the user, past conversations, or both;
    - saving: model-extracted automatically, or only on request;
    - storage and recall: plain files or SQLite; keyword search or embeddings;
    - injection: `llama cli` cannot take extra context mid-chat, so most likely via the
      system prompt at startup, or by restarting the process with an updated prompt.
+     The same restart mechanism would serve the argument commands above.
 3. **Saved conversations** with a picker.
 4. **Sturdier turn detection.** Known weakness: a reply with a Markdown blockquote can
    be cut short if the model pauses over 0.35 s right after the `>`.
-5. **In-app settings** (system prompt, temperature, reasoning).
-6. **Polish and a real-terminal pass:** timing/token stats, copy last reply, scroll keys,
+5. **Polish and a real-terminal pass:** timing/token stats, copy last reply, scroll keys,
    and a visual check in the Hyprland terminal.
 
 ## How to resume
