@@ -50,11 +50,14 @@ or generating.
 
   | Key         | Does                                                   |
   |-------------|--------------------------------------------------------|
-  | `↑` / `↓`   | Move the highlight                                     |
+  | `↑` / `↓`, or `Ctrl+K` / `Ctrl+J` | Move the highlight (vim-style: `k` up, `j` down) |
   | `Tab`       | Complete the highlighted command into the box          |
   | `Enter`     | Run the highlighted command (`/cl` + `Enter` runs `/clear`) |
   | `Esc`       | Close the list                                         |
   | click       | Complete that command into the box                     |
+
+  `Ctrl+J` only moves the highlight while the list is open; otherwise it inserts a
+  newline, and `Ctrl+K` keeps its normal delete-to-end-of-line behavior.
 
   The list only appears for a lone `/word`: ordinary text, `//` escapes and commands
   with arguments never open it, and it closes once what you typed is already complete.

@@ -22,11 +22,17 @@ from .engine import EngineError, LlamaCli
 from .thinking import parse_reply
 
 
+# Keys that move the suggestion highlight: arrows, plus vim-style Ctrl+K / Ctrl+J.
+_POPUP_MOVES = {"up": -1, "ctrl+k": -1, "down": 1, "ctrl+j": 1}
+
+
 class PromptArea(TextArea):
     """Multiline input: Enter sends, Ctrl+J inserts a newline.
 
     While you type a slash command it also drives the suggestion list shown above it:
-    Up/Down choose, Tab completes, Enter runs the highlighted command, Esc closes.
+    Up/Down (or vim-style Ctrl+K/Ctrl+J) choose, Tab completes, Enter runs the
+    highlighted command, Esc closes. Ctrl+J only moves the highlight while the list is
+    open; otherwise it inserts a newline as usual.
     """
 
     class Submitted(Message):
@@ -73,10 +79,10 @@ class PromptArea(TextArea):
     async def _on_key(self, event: events.Key) -> None:
         box = self._box()
         if self._matches and box is not None:
-            if event.key in ("up", "down"):
+            if event.key in _POPUP_MOVES:
                 event.prevent_default()
                 event.stop()
-                (box.action_cursor_up if event.key == "up" else box.action_cursor_down)()
+                (box.action_cursor_up if _POPUP_MOVES[event.key] < 0 else box.action_cursor_down)()
                 return
             if event.key == "tab":
                 event.prevent_default()

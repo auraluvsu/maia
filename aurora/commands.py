@@ -116,6 +116,6 @@ def help_markdown() -> str:
         "",
         "`Enter` send · `Ctrl+J` new line · `Ctrl+Q` stop · `Ctrl+L` clear · `Ctrl+C` quit",
         "",
-        "Type `/` to see suggestions: `↑`/`↓` choose, `Tab` complete, `Enter` run, `Esc` close.",
+        "Type `/` to see suggestions: `↑`/`↓` or `Ctrl+K`/`Ctrl+J` choose, `Tab` complete, `Enter` run, `Esc` close.",
     ]
     return "\n".join(lines)

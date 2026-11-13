@@ -159,3 +159,40 @@ async def test_arrows_still_move_the_cursor_when_there_is_no_popup(tmp_path):
         assert prompt(env.app).cursor_location[0] == 1
         await pilot.press("up")
         assert prompt(env.app).cursor_location[0] == 0
+
+
+async def test_vim_keys_move_the_highlight(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "/")
+        assert box(env.app).highlighted == 0
+        await pilot.press("ctrl+j")  # down, like j
+        await pilot.press("ctrl+j")
+        assert box(env.app).highlighted == 2
+        await pilot.press("ctrl+k")  # up, like k
+        assert box(env.app).highlighted == 1
+        assert prompt(env.app).text == "/"  # no newline inserted, nothing deleted
+        await pilot.press("enter")  # runs the highlighted one: /clear
+        await wait_for(lambda: env.received() == ["/clear"], pilot)
+
+
+async def test_ctrl_j_still_inserts_a_newline_when_no_popup_is_open(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "hello")
+        await pilot.press("ctrl+j")
+        await type_text(pilot, "world")
+        assert prompt(env.app).text == "hello\nworld"
+
+
+async def test_ctrl_k_keeps_its_normal_edit_behavior_without_a_popup(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "hello world")
+        for _ in range(5):
+            await pilot.press("left")  # cursor before "world"
+        await pilot.press("ctrl+k")  # delete to end of line, as before
+        assert prompt(env.app).text == "hello "

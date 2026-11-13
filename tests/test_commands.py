@@ -97,3 +97,7 @@ def test_exact_match_has_nothing_left_to_suggest():
 def test_complete_but_ambiguous_word_still_suggests():
     # "/re" could grow into more than one thing in future; today only regen matches
     assert labels("/r") == ["regen"]
+
+
+def test_help_mentions_the_vim_style_keys():
+    assert "Ctrl+K" in help_markdown() and "Ctrl+J" in help_markdown()
