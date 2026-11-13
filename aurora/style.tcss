@@ -61,6 +61,16 @@ Screen {
     padding: 0;
 }
 
+.note {
+    width: 90%;
+    max-width: 120;
+    margin: 0 0 1 0;
+    padding: 0 1;
+    border-left: thick ansi_bright_black;
+    color: ansi_bright_black;
+    background: ansi_default;
+}
+
 .error {
     padding: 0 1;
     border-left: thick ansi_red;

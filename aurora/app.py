@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 from textual import events, work
@@ -13,6 +14,7 @@ from textual.message import Message
 from textual.widgets import Collapsible, Footer, Markdown, Static, TextArea
 from textual.worker import Worker, WorkerCancelled
 
+from .commands import Invocation, help_markdown, parse_input
 from .config import Config, load_config
 from .engine import EngineError, LlamaCli
 from .thinking import parse_reply
@@ -51,6 +53,13 @@ class UserMessage(Horizontal):
 
     def compose(self) -> ComposeResult:
         yield Static(self._text, markup=False, classes="bubble")
+
+
+class SystemNote(Markdown):
+    """Output from Aurora itself (e.g. /help). Never sent to the model."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text, classes="note")
 
 
 class AssistantMessage(Vertical):
@@ -124,7 +133,12 @@ class AuroraApp(App):
         yield Static("starting…", id="status")
         yield VerticalScroll(id="chat")
         with Vertical(id="input-bar"):
-            yield PromptArea(id="prompt", soft_wrap=True, show_line_numbers=False)
+            yield PromptArea(
+                id="prompt",
+                soft_wrap=True,
+                show_line_numbers=False,
+                placeholder="Message Aurora…   (/help for commands)",
+            )
         yield Footer()
 
     async def on_mount(self) -> None:
@@ -150,21 +164,43 @@ class AuroraApp(App):
 
     # ---- chat ---------------------------------------------------------
     async def on_prompt_area_submitted(self, event: PromptArea.Submitted) -> None:
+        parsed = parse_input(event.text)
+        if isinstance(parsed, Invocation):
+            await self._run_command(parsed)
+            return
         if not self.engine.ready:
             self.notify("Model is still loading…", severity="warning")
             return
-        if self._gen is not None and not self._gen.is_finished:
+        if self._generating:
             self.notify("Still generating (Ctrl+Q to stop)", severity="warning")
             return
         chat = self.query_one("#chat", VerticalScroll)
-        await chat.mount(UserMessage(event.text))
+        await chat.mount(UserMessage(parsed))
         reply = AssistantMessage()
         await chat.mount(reply)
         chat.scroll_end(animate=False)
-        self._gen = self._generate(event.text, reply)
+        self._gen = self._generate(self.engine.ask(parsed), reply)
+
+    async def _run_command(self, inv: Invocation) -> None:
+        if inv.command is None:
+            # Never forward it: llama cli would hand "/bogus" to the model as text.
+            self.notify(
+                f"Unknown command /{inv.name}. Type /help for the list.",
+                severity="warning",
+            )
+        elif inv.args:
+            self.notify(f"/{inv.command.name} takes no arguments.", severity="warning")
+        else:
+            await self.run_action(inv.command.action)
+
+    @property
+    def _generating(self) -> bool:
+        return self._gen is not None and not self._gen.is_finished
 
     @work(exclusive=True, group="gen")
-    async def _generate(self, prompt: str, widget: AssistantMessage) -> None:
+    async def _generate(
+        self, agen: AsyncIterator[str], widget: AssistantMessage
+    ) -> None:
         chat = self.query_one("#chat", VerticalScroll)
         text = ""
         shown = ""
@@ -178,7 +214,6 @@ class AuroraApp(App):
                 chat.scroll_end(animate=False)
 
         self._set_status(f"[cyan]●[/] generating · {self.model_name}")
-        agen = self.engine.ask(prompt)
         timer = self.set_interval(0.05, flush)
         try:
             async for piece in agen:
@@ -204,13 +239,37 @@ class AuroraApp(App):
 
     # ---- actions ------------------------------------------------------
     def action_stop(self) -> None:
-        if self._gen is not None and not self._gen.is_finished:
+        if self._generating:
             self._gen.cancel()
         else:
             self.notify("Nothing to stop (Ctrl+C to quit)")
 
+    async def action_commands_help(self) -> None:
+        chat = self.query_one("#chat", VerticalScroll)
+        await chat.mount(SystemNote(help_markdown()))
+        chat.scroll_end(animate=False)
+
+    async def action_regen(self) -> None:
+        if not self.engine.ready:
+            self.notify("Model is still loading…", severity="warning")
+            return
+        if self._generating:
+            self.notify("Still generating (Ctrl+Q to stop)", severity="warning")
+            return
+        replies = list(self.query(".assistant"))
+        if not replies or replies[-1].has_class("error"):
+            self.notify("Nothing to regenerate.", severity="warning")
+            return
+        chat = self.query_one("#chat", VerticalScroll)
+        old = replies[-1]
+        fresh = AssistantMessage()
+        await chat.mount(fresh, before=old)  # same spot in the chat
+        await old.remove()
+        chat.scroll_end(animate=False)
+        self._gen = self._generate(self.engine.regenerate(), fresh)
+
     async def action_clear(self) -> None:
-        if self._gen is not None and not self._gen.is_finished:
+        if self._generating:
             self._gen.cancel()
             try:
                 await self._gen.wait()

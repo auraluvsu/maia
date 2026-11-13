@@ -45,8 +45,17 @@ def build_command(cfg: Config) -> list[str]:
 
 
 def encode_prompt(text: str) -> bytes:
-    """llama cli submits on newline; a trailing backslash continues the line."""
+    """llama cli submits on newline; a trailing backslash continues the line.
+
+    llama cli treats input *starting with* ``/exit``, ``/clear``, ``/regen``,
+    ``/read`` or ``/glob`` as its own command (even ``/exit now please``). A user
+    message must never be able to do that, so a leading ``/`` gets a space in front,
+    which makes llama cli treat the line as ordinary text. Only the engine's own
+    ``clear()`` and ``regenerate()`` send real commands, and they bypass this.
+    """
     lines = text.strip().splitlines() or [""]
+    if lines[0].startswith("/"):
+        lines[0] = " " + lines[0]
     return ("\\\n".join(lines) + "\n").encode()
 
 
@@ -151,13 +160,21 @@ class LlamaCli:
             buf += chunk
 
     # ---- chat ---------------------------------------------------------
-    async def ask(self, text: str) -> AsyncIterator[str]:
-        """Send one user turn and yield the reply as it streams in."""
+    def ask(self, text: str) -> AsyncIterator[str]:
+        """Send one user message and stream the reply."""
+        return self._turn(encode_prompt(text))
+
+    def regenerate(self) -> AsyncIterator[str]:
+        """Ask llama cli to redo its last reply (its built-in /regen) and stream it."""
+        return self._turn(b"/regen\n")
+
+    async def _turn(self, payload: bytes) -> AsyncIterator[str]:
+        """Send ``payload`` and yield the reply as it streams in."""
         if not self.ready:
             raise EngineError("model is still loading")
         if self._busy:  # previous turn was abandoned without interrupt()
             await self.interrupt()
-        self._send(encode_prompt(text))
+        self._send(payload)
         self._busy = True
         buf = ""
         emitted = 0

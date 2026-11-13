@@ -1,0 +1,57 @@
+from aurora.commands import COMMANDS, Invocation, find, help_markdown, parse_input
+
+
+def test_plain_text_is_not_a_command():
+    assert parse_input("hello there") == "hello there"
+    assert parse_input("  padded  ") == "padded"
+
+
+def test_known_command():
+    inv = parse_input("/clear")
+    assert isinstance(inv, Invocation)
+    assert inv.name == "clear" and inv.args == "" and inv.command.action == "clear"
+
+
+def test_case_insensitive_and_aliases():
+    assert parse_input("/CLEAR").command.name == "clear"
+    assert parse_input("/exit").command.name == "quit"
+    assert find("exit") is find("quit")
+
+
+def test_unknown_command_is_still_an_invocation():
+    inv = parse_input("/bogus")
+    assert isinstance(inv, Invocation) and inv.command is None and inv.name == "bogus"
+
+
+def test_arguments_are_captured():
+    inv = parse_input("/clear   now please")
+    assert inv.args == "now please"
+    assert parse_input("/clear\nsecond line").args == "second line"
+
+
+def test_paths_and_non_words_are_plain_messages():
+    assert parse_input("/etc/passwd what is this") == "/etc/passwd what is this"
+    assert parse_input("/ 5 divided by 2") == "/ 5 divided by 2"
+    assert parse_input("/") == "/"
+    assert parse_input("/1abc") == "/1abc"
+
+
+def test_double_slash_escapes():
+    assert parse_input("//clear") == "/clear"
+    assert parse_input("//etc/hosts") == "/etc/hosts"
+
+
+def test_every_command_has_a_matching_app_action():
+    from aurora.app import AuroraApp
+
+    for cmd in COMMANDS:
+        assert hasattr(AuroraApp, f"action_{cmd.action}"), cmd.name
+
+
+def test_help_lists_every_command_and_its_shortcut():
+    text = help_markdown()
+    for cmd in COMMANDS:
+        assert f"`/{cmd.name}`" in text
+        if cmd.key:
+            assert cmd.key in text
+    assert "//" in text

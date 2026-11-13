@@ -30,6 +30,14 @@ def test_encode_prompt_continues_multiline_with_backslash():
     assert encode_prompt("a\nb") == b"a\\\nb\n"
 
 
+def test_messages_starting_with_a_slash_cannot_become_llama_cli_commands():
+    # Verified against the real llama cli: "/exit" quits it, " /exit" is just text.
+    assert encode_prompt("/exit") == b" /exit\n"
+    assert encode_prompt("/read secrets.txt") == b" /read secrets.txt\n"
+    assert encode_prompt("/exit\nsecond") == b" /exit\\\nsecond\n"
+    assert encode_prompt("hello /exit") == b"hello /exit\n"  # only the start matters
+
+
 def test_split_reply():
     assert split_reply("Hello.\n\n> ") == "Hello."
     assert split_reply("Hello.\n> ") == "Hello."
