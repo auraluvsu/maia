@@ -28,6 +28,9 @@ COMMANDS: tuple[Command, ...] = (
     Command("clear", "Clear the chat and the model's memory of it", "clear", key="Ctrl+L"),
     Command("stop", "Stop the reply that is generating", "stop", key="Ctrl+Q"),
     Command("regen", "Regenerate the last reply", "regen"),
+    Command("remember", "Remember a fact about you for future chats", "remember", args="<fact>"),
+    Command("memories", "List what Aurora remembers", "memories"),
+    Command("forget", "Forget a remembered fact by its number", "forget", args="<number>"),
     Command("quit", "Quit Aurora", "quit", key="Ctrl+C", aliases=("exit",)),
 )
 

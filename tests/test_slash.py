@@ -17,6 +17,7 @@ FAKE = textwrap.dedent(
         global stop; stop = True
     signal.signal(signal.SIGINT, h)
     last = ""
+    open(LOG + ".args", "a").write(repr(sys.argv[1:]) + "\\n")  # one line per start
     sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
     for line in sys.stdin:
         line = line.rstrip("\\n"); stop = False
@@ -53,6 +54,11 @@ class Env:
 
     def received(self):
         return self.log.read_text().splitlines()
+
+    def starts(self):
+        """argv of every llama cli start, oldest first."""
+        path = self.log.with_name(self.log.name + ".args")
+        return [eval(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
 async def wait_for(predicate, pilot, timeout=5.0):

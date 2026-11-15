@@ -4,6 +4,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import memory as _memory
+
 CONFIG_PATH = Path.home() / ".config" / "aurora" / "config.toml"
 
 DEFAULT_MODEL = (
@@ -25,6 +27,10 @@ class Config:
     reasoning: str = "auto"
     # Extra flags passed straight to `llama cli`, e.g. ["-c", "8192", "-ngl", "99"]
     cli_args: list[str] = field(default_factory=list)
+    # Long-term memory: facts about you, added to the system prompt at start-up.
+    memory: bool = True
+    memory_path: str = field(default_factory=lambda: str(_memory.DEFAULT_PATH))
+    memory_budget_chars: int = 1200  # most the facts may add to the system prompt
 
 
 def load_config(path: Path = CONFIG_PATH) -> Config:

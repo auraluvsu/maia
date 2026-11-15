@@ -20,6 +20,7 @@ from textual.worker import Worker, WorkerCancelled
 from .commands import COMMANDS, Invocation, Suggestion, find, help_markdown, parse_input, suggest
 from .config import Config, load_config
 from .engine import EngineError, LlamaCli
+from .memory import FactsSource, MemoryStore, compose_system_prompt
 from .thinking import parse_reply
 
 
@@ -218,6 +219,9 @@ class AuroraApp(App):
         super().__init__()
         self.cfg = cfg or load_config()
         self.engine = LlamaCli(self.cfg)
+        self.memory = MemoryStore(self.cfg.memory_path)
+        # Where memories come from. Past chats could be added as another source.
+        self.memory_sources = [FactsSource(self.memory)] if self.cfg.memory else []
         self.model_name = Path(os.path.expanduser(self.cfg.model_path)).stem
         self.theme = "ansi-dark"  # use the terminal's own colors and background
         self._gen: Worker | None = None
@@ -244,15 +248,35 @@ class AuroraApp(App):
         await self.engine.stop()
 
     # ---- model --------------------------------------------------------
+    def _system_prompt(self) -> str:
+        return compose_system_prompt(
+            self.cfg.system_prompt, self.memory_sources, self.cfg.memory_budget_chars
+        )
+
     @work(exclusive=True, group="boot")
-    async def _boot(self) -> None:
+    async def _boot(self, reload: bool = False) -> None:
+        """Start llama cli with the current memories; ``reload`` restarts a running one."""
         self._set_status(f"[yellow]◌[/] Loading Aurora…")
         try:
-            await self.engine.start()
+            if reload:
+                await self.engine.restart(self._system_prompt())
+            else:
+                self.engine.system_prompt = self._system_prompt()
+                await self.engine.start()
         except EngineError as e:
             self._set_status(f"[red]●[/] {e}")
             return
         self._set_status(f"[green]●[/] · Aurora")
+        if reload and len(self.query_one("#chat", VerticalScroll).children):
+            await self._note(
+                "Memory updated and the model reloaded. It starts fresh: it no longer "
+                "sees the messages above."
+            )
+
+    async def _note(self, text: str) -> None:
+        chat = self.query_one("#chat", VerticalScroll)
+        await chat.mount(SystemNote(text))
+        chat.scroll_end(animate=False)
 
     def _set_status(self, text: str) -> None:
         self.query_one("#status", Static).update(text)
@@ -349,9 +373,48 @@ class AuroraApp(App):
             self.notify("Nothing to stop (Ctrl+C to quit)")
 
     async def action_commands_help(self) -> None:
-        chat = self.query_one("#chat", VerticalScroll)
-        await chat.mount(SystemNote(help_markdown()))
-        chat.scroll_end(animate=False)
+        await self._note(help_markdown())
+
+    # ---- memory -------------------------------------------------------
+    def _can_reload(self) -> bool:
+        """A reload restarts llama cli, so it must not interrupt loading or a reply."""
+        if not self.engine.ready:
+            self.notify("Model is still loading…", severity="warning")
+        elif self._generating:
+            self.notify("Still generating (Ctrl+Q to stop)", severity="warning")
+        else:
+            return True
+        return False
+
+    async def action_remember(self, text: str) -> None:
+        if not self.cfg.memory:
+            self.notify("Memory is turned off (memory = false in the config).", severity="warning")
+        elif not text.strip():
+            self.notify("Usage: /remember <fact>", severity="warning")
+        elif self._can_reload():
+            if self.memory.add(text):
+                self.notify("Remembered.")
+                self._boot(reload=True)
+            else:
+                self.notify("Already remembered.", severity="warning")
+
+    async def action_memories(self) -> None:
+        facts = self.memory.all()
+        if not facts:
+            await self._note("**Memories**\n\nNothing yet. Use `/remember <fact>`.")
+            return
+        rows = "\n".join(f"{i}. {f}" for i, f in enumerate(facts, 1))
+        await self._note(f"**Memories**\n\n{rows}\n\n`/forget <number>` removes one.")
+
+    async def action_forget(self, text: str) -> None:
+        if not text.strip().isdigit():
+            self.notify("Usage: /forget <number> (see /memories)", severity="warning")
+        elif not 1 <= int(text) <= len(self.memory.all()):
+            self.notify(f"No memory number {text.strip()}.", severity="warning")
+        elif self._can_reload():
+            self.memory.forget(int(text))
+            self.notify("Forgotten.")
+            self._boot(reload=True)
 
     async def action_regen(self) -> None:
         if not self.engine.ready:

@@ -51,7 +51,7 @@ def test_every_command_has_a_matching_app_action():
 def test_help_lists_every_command_and_its_shortcut():
     text = help_markdown()
     for cmd in COMMANDS:
-        assert f"`/{cmd.name}`" in text
+        assert f"`/{cmd.name}" in text
         if cmd.key:
             assert cmd.key in text
     assert "//" in text
@@ -76,7 +76,8 @@ def test_bare_slash_lists_every_command_by_primary_name():
 def test_prefix_filters_case_insensitively():
     assert labels("/cl") == ["clear"]
     assert labels("/CL") == ["clear"]
-    assert labels("/re") == ["regen"]
+    assert labels("/re") == ["regen", "remember"]
+    assert labels("/reg") == ["regen"]
 
 
 def test_alias_matches_by_prefix_only():
@@ -95,8 +96,10 @@ def test_exact_match_has_nothing_left_to_suggest():
 
 
 def test_complete_but_ambiguous_word_still_suggests():
-    # "/re" could grow into more than one thing in future; today only regen matches
-    assert labels("/r") == ["regen"]
+    # "/re" is a whole word of no command but a prefix of two; "/forget" is complete
+    # yet still the only match, so it has nothing left to suggest.
+    assert labels("/r") == ["regen", "remember"]
+    assert labels("/forget") == []
 
 
 def test_help_mentions_the_vim_style_keys():

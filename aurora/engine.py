@@ -28,13 +28,16 @@ class EngineError(Exception):
     pass
 
 
-def build_command(cfg: Config) -> list[str]:
+def build_command(cfg: Config, system_prompt: str | None = None) -> list[str]:
+    """``system_prompt`` replaces the configured one (used to add memories)."""
+    if system_prompt is None:
+        system_prompt = cfg.system_prompt
     cmd = [cfg.cli_bin]
     if cfg.cli_subcommand:
         cmd.append(cfg.cli_subcommand)
     cmd += ["-m", os.path.expanduser(cfg.model_path), "--simple-io", "--no-show-timings", "-co", "off"]
-    if cfg.system_prompt:
-        cmd += ["-sys", cfg.system_prompt]
+    if system_prompt:
+        cmd += ["-sys", system_prompt]
     if cfg.temperature is not None:
         cmd += ["--temp", str(cfg.temperature)]
     if cfg.reasoning:
@@ -75,6 +78,8 @@ class LlamaCli:
         self._dec = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self.ready = False
         self._busy = False  # a turn is in flight (generation may be running)
+        # Overrides cfg.system_prompt when set (the app adds memories to it).
+        self.system_prompt: str | None = None
 
     # ---- lifecycle ----------------------------------------------------
     def check(self) -> str | None:
@@ -92,7 +97,7 @@ class LlamaCli:
         tty.setraw(slave)  # no echo, no CR/LF translation, no signal chars
         self._master = master
         self.proc = await asyncio.create_subprocess_exec(
-            *build_command(self.cfg),
+            *build_command(self.cfg, self.system_prompt),
             stdin=slave,
             stdout=slave,
             stderr=asyncio.subprocess.DEVNULL,
@@ -123,6 +128,20 @@ class LlamaCli:
                 pass
             self._master = None
         self.proc = None
+
+    async def restart(self, system_prompt: str | None = None) -> None:
+        """Reload llama cli, optionally with a new system prompt.
+
+        The model starts a fresh conversation: its history is not carried over.
+        """
+        await self.interrupt()
+        await self.stop()
+        self._q = asyncio.Queue()  # nothing from the old process may leak in
+        self._dec = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self._busy = False
+        if system_prompt is not None:
+            self.system_prompt = system_prompt
+        await self.start()
 
     # ---- io -----------------------------------------------------------
     def _on_readable(self) -> None:

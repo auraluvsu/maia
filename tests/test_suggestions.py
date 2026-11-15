@@ -3,6 +3,9 @@ from textual.widgets import OptionList
 from test_slash import Env, boot, say, settle, wait_for
 
 
+ALL = ["help", "clear", "stop", "regen", "remember", "memories", "forget", "quit"]
+
+
 def box(app):
     return app.query_one("#suggestions", OptionList)
 
@@ -27,7 +30,7 @@ async def test_popup_opens_on_slash_and_filters_as_you_type(tmp_path):
         await boot(env, pilot)
         assert shown(env.app) == []
         await type_text(pilot, "/")
-        assert shown(env.app) == ["help", "clear", "stop", "regen", "quit"]
+        assert shown(env.app) == ALL
         await type_text(pilot, "cl")
         assert shown(env.app) == ["clear"]
         await pilot.press("backspace")  # "/c"
@@ -35,7 +38,7 @@ async def test_popup_opens_on_slash_and_filters_as_you_type(tmp_path):
         assert shown(env.app) == ["clear"]
         await pilot.press("backspace")  # "/"
         await pilot.pause(0.1)
-        assert shown(env.app) == ["help", "clear", "stop", "regen", "quit"]
+        assert shown(env.app) == ALL
         await pilot.press("backspace")  # ""
         await pilot.pause(0.1)
         assert shown(env.app) == []
@@ -59,7 +62,7 @@ async def test_popup_rows_really_render_on_screen(tmp_path):
         await type_text(pilot, "/")
         rows = ["".join(s.text for s in strip) for strip in env.app.screen._compositor.render_strips()]
         screen = "\n".join(rows)
-        for name in ("/help", "/clear", "/stop", "/regen", "/quit"):
+        for name in ("/help", "/clear", "/stop", "/regen", "/remember <fact>", "/memories", "/forget <number>", "/quit"):
             assert name in screen, name
         assert "Clear the chat" in screen and "Ctrl+L" in screen
 
