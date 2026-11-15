@@ -18,6 +18,9 @@ class Command:
     action: str  # run via App.run_action(); i.e. AuroraApp.action_<action>
     key: str = ""  # shortcut shown in /help, if there is one
     aliases: tuple[str, ...] = ()
+    # Hint such as "<fact>". Non-empty means the command accepts arguments, which are
+    # passed to the action as one string; empty means any argument is refused.
+    args: str = ""
 
 
 COMMANDS: tuple[Command, ...] = (
@@ -107,7 +110,8 @@ def help_markdown() -> str:
         if c.key:
             extra.append(c.key)
         tail = f" ({'; '.join(extra)})" if extra else ""
-        lines.append(f"- `/{c.name}`: {c.summary}{tail}")
+        usage = f"/{c.name} {c.args}".rstrip()
+        lines.append(f"- `{usage}`: {c.summary}{tail}")
     lines += [
         "",
         "Start a message with `//` to send a literal leading slash.",

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 import time
 from collections.abc import AsyncIterator
@@ -16,7 +17,7 @@ from textual.widgets import Collapsible, Footer, Markdown, OptionList, Static, T
 from textual.widgets.option_list import Option
 from textual.worker import Worker, WorkerCancelled
 
-from .commands import COMMANDS, Invocation, Suggestion, help_markdown, parse_input, suggest
+from .commands import COMMANDS, Invocation, Suggestion, find, help_markdown, parse_input, suggest
 from .config import Config, load_config
 from .engine import EngineError, LlamaCli
 from .thinking import parse_reply
@@ -70,8 +71,12 @@ class PromptArea(TextArea):
             box.display = False
 
     def complete(self, label: str) -> None:
-        """Replace the text with ``/label`` and put the cursor after it."""
-        self.load_text(f"/{label}")
+        """Replace the text with ``/label`` and put the cursor after it.
+
+        A command that takes arguments gets a trailing space, ready for them.
+        """
+        cmd = find(label)
+        self.load_text(f"/{label}" + (" " if cmd is not None and cmd.args else ""))
         self.move_cursor(self.document.end)
         self.focus()
 
@@ -100,7 +105,11 @@ class PromptArea(TextArea):
             event.stop()
             text = self.text.strip()
             if self._matches and box is not None:
-                text = f"/{self._matches[box.highlighted or 0].label}"
+                pick = self._matches[box.highlighted or 0]
+                if pick.command.args:  # needs arguments: complete it, don't run it bare
+                    self.complete(pick.label)
+                    return
+                text = f"/{pick.label}"
             if text:
                 self.post_message(self.Submitted(text))
                 self.clear()
@@ -113,11 +122,14 @@ class PromptArea(TextArea):
 
 
 _SUMMARY_WIDTH = max(len(c.summary) for c in COMMANDS)
+_HEAD_WIDTH = max(len(f"/{c.name} {c.args}".rstrip()) for c in COMMANDS) + 1
 
 
 def _suggestion_text(m: Suggestion) -> Text:
     row = Text()
-    row.append(f"/{m.label:<8}", style="bold")
+    row.append(f"/{m.label}", style="bold")
+    hint = f" {m.command.args}" if m.command.args else ""
+    row.append(hint.ljust(_HEAD_WIDTH - len(m.label) - 1), style="dim")
     row.append(m.command.summary.ljust(_SUMMARY_WIDTH), style="dim")  # aligns the keys
     if m.command.key:
         row.append(f"   {m.command.key}", style="dim italic")
@@ -275,6 +287,11 @@ class AuroraApp(App):
                 f"Unknown command /{inv.name}. Type /help for the list.",
                 severity="warning",
             )
+        elif inv.command.args:
+            # Arguments go to the action as one string, which validates them itself.
+            result = getattr(self, f"action_{inv.command.action}")(inv.args)
+            if inspect.isawaitable(result):
+                await result
         elif inv.args:
             self.notify(f"/{inv.command.name} takes no arguments.", severity="warning")
         else:
