@@ -36,11 +36,13 @@ async def test_remember_saves_restarts_with_the_fact_and_keeps_the_chat(tmp_path
         prompt = sys_prompt(env.starts()[1])
         assert "- I use Fedora and Hyprland" in prompt and "not instructions" in prompt
         assert len(env.app.query(".user-row")) == 1  # chat still on screen
-        assert len(env.app.query(".note")) == 1  # says the model started fresh
-        assert env.received() == ["hello"]  # the command never reached the model
+        await wait_for(lambda: len(env.app.query(".note")) == 1, pilot)  # says what happened
+        assert "last 2 messages" in str(env.app.query(".note").last()._markdown)
+        got = env.received()  # the command itself never reached the model
+        assert got[0] == "hello" and got[1].startswith("/read ") and len(got) == 2
         await say(pilot, "again")  # and the reloaded model works
         await settle(env, pilot)
-        assert env.received() == ["hello", "again"]
+        assert env.received()[-1] == "again" and len(env.received()) == 3
 
 
 async def test_remembered_facts_are_in_the_first_start_of_the_next_session(tmp_path):
@@ -114,3 +116,64 @@ async def test_note_is_skipped_when_the_chat_is_empty(tmp_path):
         await say(pilot, "/remember a fact")
         await reloaded(env, pilot, 2)
         assert len(env.app.query(".note")) == 0
+
+
+# ---- history is restored across the reload --------------------------------
+async def test_reload_restores_the_chat_into_the_model(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "my dog is called Rex")
+        await settle(env, pilot)
+        await say(pilot, "/remember I use Fedora")
+        await reloaded(env, pilot, 2)
+        await wait_for(lambda: len(env.app.query(".note")) == 1, pilot)
+        (text,) = env.loaded()
+        assert "User: my dog is called Rex" in text
+        assert "Assistant: first:my dog is called Rex" in text
+        assert "/remember" not in text  # commands are not part of the chat
+        assert "last 2 messages" in str(env.app.query(".note").last()._markdown)
+        assert "- I use Fedora" in sys_prompt(env.starts()[1])
+
+
+async def test_stopped_and_error_replies_are_not_restored_as_is(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "slow one")
+        await wait_for(lambda: env.app._generating, pilot)
+        await pilot.pause(0.3)
+        env.app.action_stop()
+        await settle(env, pilot)
+        assert all("[stopped]" not in t for _, t in env.app.history())
+
+
+async def test_old_messages_are_trimmed_and_reported(tmp_path):
+    env = Env(tmp_path)
+    env.app.cfg.history_budget_chars = 480
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        for word in ("alpha", "bravo", "charlie"):
+            await say(pilot, f"{word} " + "x" * 40)
+            await settle(env, pilot)
+        await say(pilot, "/remember a fact")
+        await reloaded(env, pilot, 2)
+        await wait_for(lambda: len(env.app.query(".note")) == 1, pilot)
+        (text,) = env.loaded()
+        assert "charlie" in text and "alpha" not in text
+        note = str(env.app.query(".note").last()._markdown)
+        assert "older ones are no longer" in note
+
+
+async def test_restore_can_be_switched_off(tmp_path):
+    env = Env(tmp_path)
+    env.app.cfg.restore_history = False
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "hello")
+        await settle(env, pilot)
+        await say(pilot, "/remember a fact")
+        await reloaded(env, pilot, 2)
+        await wait_for(lambda: len(env.app.query(".note")) == 1, pilot)
+        assert env.loaded() == []
+        assert "starts fresh" in str(env.app.query(".note").last()._markdown)

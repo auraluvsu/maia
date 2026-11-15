@@ -31,6 +31,9 @@ class Config:
     memory: bool = True
     memory_path: str = field(default_factory=lambda: str(_memory.DEFAULT_PATH))
     memory_budget_chars: int = 1200  # most the facts may add to the system prompt
+    # After a reload, give the model the chat so far (newest messages, up to this size).
+    restore_history: bool = True
+    history_budget_chars: int = 6000
 
 
 def load_config(path: Path = CONFIG_PATH) -> Config:

@@ -20,6 +20,7 @@ from textual.worker import Worker, WorkerCancelled
 from .commands import COMMANDS, Invocation, Suggestion, find, help_markdown, parse_input, suggest
 from .config import Config, load_config
 from .engine import EngineError, LlamaCli
+from .history import build as build_history, format_turns
 from .memory import FactsSource, MemoryStore, compose_system_prompt, parse_suggestions
 from .thinking import parse_reply
 
@@ -274,9 +275,14 @@ class AuroraApp(App):
     async def _boot(self, reload: bool = False) -> None:
         """Start llama cli with the current memories; ``reload`` restarts a running one."""
         self._set_status(f"[yellow]◌[/] Loading Aurora…")
+        restored = None
+        turns = self.history() if reload else []
         try:
             if reload:
-                await self.engine.restart(self._system_prompt())
+                restored = build_history(turns, self.cfg.history_budget_chars) if (
+                    self.cfg.restore_history
+                ) else build_history([])
+                ok = await self.engine.restart(self._system_prompt(), restored.text)
             else:
                 self.engine.system_prompt = self._system_prompt()
                 await self.engine.start()
@@ -284,11 +290,22 @@ class AuroraApp(App):
             self._set_status(f"[red]●[/] {e}")
             return
         self._set_status(f"[green]●[/] · Aurora")
-        if reload and len(self.query_one("#chat", VerticalScroll).children):
-            await self._note(
-                "Memory updated and the model reloaded. It starts fresh: it no longer "
-                "sees the messages above."
-            )
+        if reload and turns:
+            if restored.kept and ok:
+                older = (
+                    f" The {restored.dropped} older ones are no longer in its context."
+                    if restored.dropped
+                    else ""
+                )
+                await self._note(
+                    f"Memory updated and the model reloaded. It was given the last "
+                    f"{restored.kept} messages.{older}"
+                )
+            else:
+                await self._note(
+                    "Memory updated and the model reloaded. It starts fresh: it no longer "
+                    "sees the messages above."
+                )
 
     async def _note(self, text: str) -> None:
         chat = self.query_one("#chat", VerticalScroll)
@@ -416,15 +433,20 @@ class AuroraApp(App):
                 self.notify("Already remembered.", severity="warning")
 
     # ---- suggested memories --------------------------------------------
-    def _transcript(self) -> str:
-        """The chat so far as plain text, newest last, capped to what a prompt can hold."""
-        lines = []
+    def history(self) -> list[tuple[str, str]]:
+        """The chat so far as (role, text): your messages and the answers (not the thinking)."""
+        turns = []
         for w in self.query_one("#chat", VerticalScroll).children:
             if isinstance(w, UserMessage):
-                lines.append(f"User: {w._text}")
+                turns.append(("user", w._text))
             elif isinstance(w, AssistantMessage) and not w.has_class("error"):
-                lines.append(f"Assistant: {w._answer._markdown}")
-        return "\n".join(lines)[-_TRANSCRIPT_CHARS:]
+                text = w._answer._markdown.removesuffix("\n\n*[stopped]*")
+                turns.append(("assistant", text))
+        return turns
+
+    def _transcript(self) -> str:
+        """The chat as plain text, newest last, capped to what a prompt can hold."""
+        return format_turns(self.history())[-_TRANSCRIPT_CHARS:]
 
     async def action_learn(self) -> None:
         if not self.cfg.memory:
