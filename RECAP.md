@@ -1,6 +1,6 @@
 # Aurora: session recap
 
-Status as of 2026-11-13. Branch `master`, slash commands and suggestions done, 58 tests passing.
+Status as of 2026-11-15. Branch `master`, slash commands, suggestions and memory done, 94 tests passing.
 See `README.md` for architecture, config and the full roadmap.
 
 ## Where things stand
@@ -10,6 +10,9 @@ It runs your Gemma 4 E4B Q4_K_M model and was checked end to end against the rea
 model, headlessly. It has not been looked at by eye in a real terminal yet.
 
 ```
+(newest first at the top of `git log`; the memory work is the last four commits before the docs:
+ memory store, commands with arguments, /remember /memories /forget, /learn /accept)
+ebabe58 Move the suggestion highlight with Ctrl+K / Ctrl+J as well
 f6e7f7f Add slash commands: /help /clear /stop /regen /quit
 c6d5ee3 Render streamed replies on a timer so stalled streams still draw
 29b8f85 Add session recap
@@ -46,7 +49,7 @@ ad357dc Add README with architecture, config and next steps
 `Enter` send · `Ctrl+J` newline · `Ctrl+Q` stop · `Ctrl+L` clear · `Ctrl+C` quit
 
 Slash commands (typed in the message box, never sent to the model): `/help`, `/clear`,
-`/stop`, `/regen`, `/quit` (alias `/exit`). `//text` sends a literal leading slash.
+`/stop`, `/regen`, `/remember`, `/memories`, `/forget`, `/learn`, `/accept`, `/quit` (alias `/exit`). `//text` sends a literal leading slash.
 Typing `/` opens a suggestion list: `↑`/`↓` or `Ctrl+K`/`Ctrl+J` (vim-style) choose, `Tab` complete,
 `Enter` run, `Esc` close.
 The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
@@ -67,23 +70,28 @@ The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
 - A flaky test was fixed by making it deterministic (the fake model now parks until
   released), and a real display bug was fixed (stalled streams were not redrawn).
 
+## Memory (done: facts about you)
+
+- Facts live in `~/.local/share/aurora/memories.md` (plain Markdown, editable by hand).
+- `/remember <fact>`, `/memories`, `/forget <n>`; `/learn` asks a one-shot `llama cli` for
+  candidate facts and `/accept 1 3|all` saves the ones you pick. Nothing is saved unasked.
+- Facts reach the model through the system prompt (`compose_system_prompt`, size-capped).
+  Changing them reloads `llama cli`; the chat stays on screen but the model starts fresh.
+- Checked against the real model headlessly: it used a remembered fact after a reload and in
+  a new session, and `/learn` produced sensible suggestions in about 7 s.
+- Design is open for past chats: add another `MemorySource` (see `aurora/memory.py`).
+
 ## Next steps
 
-1. **Commands with arguments** (`/system`, `/temp`, `/reasoning`, `/model`). They change
-   `llama cli` start-up flags, so they need an engine restart that keeps the chat visible.
-   (The suggestion list while typing `/` is done; it would need to suggest values too.)
-2. **Memory** (the bigger task). Decide before coding, ideally in plan mode:
-   - what to store: facts about the user, past conversations, or both;
-   - saving: model-extracted automatically, or only on request;
-   - storage and recall: plain files or SQLite; keyword search or embeddings;
-   - injection: `llama cli` cannot take extra context mid-chat, so most likely via the
-     system prompt at startup, or by restarting the process with an updated prompt.
-     The same restart mechanism would serve the argument commands above.
-3. **Saved conversations** with a picker.
+1. **Commands that change start-up flags** (`/system`, `/temp`, `/reasoning`, `/model`) using
+   the same reload; the suggestion list could offer values.
+2. **Memory, next:** past chats as a second source, keep the model's history across a reload,
+   relevance search once the facts outgrow the size cap.
+3. **Saved conversations** with a picker (pairs with the past-chats memory source).
 4. **Sturdier turn detection.** Known weakness: a reply with a Markdown blockquote can
    be cut short if the model pauses over 0.35 s right after the `>`.
 5. **Polish and a real-terminal pass:** timing/token stats, copy last reply, scroll keys,
-   and a visual check in the Hyprland terminal.
+   and a visual check in the Hyprland terminal (nothing has been looked at by eye yet).
 
 ## How to resume
 

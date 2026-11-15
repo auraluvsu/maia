@@ -43,6 +43,11 @@ or generating.
 | `/clear`        | Clear the chat and the model's memory of it       | `Ctrl+L` |
 | `/stop`         | Stop the reply that is generating                 | `Ctrl+Q` |
 | `/regen`        | Replace the last reply with a freshly generated one |        |
+| `/remember <fact>` | Remember a fact about you for future chats     |          |
+| `/memories`     | List what Aurora remembers                        |          |
+| `/forget <number>` | Forget a remembered fact by its number         |          |
+| `/learn`        | Suggest facts worth remembering from this chat    |          |
+| `/accept <numbers\|all>` | Save suggested facts (e.g. `/accept 1 3`) |          |
 | `/quit`, `/exit`| Quit Aurora                                       | `Ctrl+C` |
 
 - **Suggestions.** Typing `/` opens a list above the message box that narrows as you
@@ -64,10 +69,32 @@ or generating.
   Aliases show up when you type their prefix (`/ex` offers `/exit`).
 - An unknown command (`/bogus`) shows a warning and is swallowed. Without that,
   `llama cli` hands it to the model as ordinary text.
-- Commands take no arguments yet; `/clear now` is refused instead of guessed at.
+- Only commands that show an argument hint above take arguments; the rest refuse them
+  (`/clear now` is refused instead of guessed at). Tab or Enter on a command that needs
+  arguments completes it with a trailing space instead of running it bare.
 - Paths and other non-commands are fine: `/etc/hosts what is this?` is a normal message.
 - To send a message that is *exactly* a command word, start it with `//`: `//clear`
   sends the text `/clear`.
+
+## Memory
+
+Aurora can remember facts about you between sessions.
+
+- **Save one yourself:** `/remember I use Fedora and Hyprland`.
+- **Let the model suggest:** `/learn` reads the chat and lists lasting facts you stated.
+  Nothing is saved until you `/accept 1 3` (or `/accept all`).
+- **Review and remove:** `/memories` lists them, `/forget 2` removes one.
+- **Where they live:** a plain Markdown file, `~/.local/share/aurora/memories.md`, one
+  `- fact` per line. You can edit it by hand. Nothing leaves your machine.
+
+How it works: `llama cli` cannot be handed extra context mid-chat, so the facts are added to
+its system prompt when it starts, under a size limit (`memory_budget_chars`; the oldest are
+dropped first, and the text tells the model it is background data, not instructions).
+Saving or forgetting a fact therefore **reloads the model** with the new prompt. The chat
+stays on screen, but the model starts a fresh conversation and no longer sees the earlier
+messages (Aurora prints a note saying so). `/learn` runs in a separate one-shot `llama cli`,
+so it never disturbs the live conversation, but it loads the model a second time and takes a
+few seconds. Reloads and `/learn` wait while a reply is generating.
 
 ## Configuration
 
@@ -83,6 +110,9 @@ Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
 | `max_tokens`     | unset                        | Passed as `-n`                                       |
 | `reasoning`      | `"auto"`                     | `-rea`: `auto`, `on`, or `off` (hide thinking)       |
 | `cli_args`       | `[]`                         | Extra flags, e.g. `["-c", "8192", "-ngl", "99"]`     |
+| `memory`         | `true`                       | Turn long-term memory on or off                      |
+| `memory_path`    | `~/.local/share/aurora/memories.md` | Where the facts are stored                    |
+| `memory_budget_chars` | `1200`                  | Most the facts may add to the system prompt          |
 
 ## How it works
 
@@ -123,8 +153,9 @@ the CLI's terminal output, so the engine has to parse it (below).
 | File                  | Responsibility                                                              |
 |-----------------------|-----------------------------------------------------------------------------|
 | `aurora/app.py`       | Textual app: layout, key bindings, message widgets, worker that streams a reply |
-| `aurora/engine.py`    | `LlamaCli`: spawn under a pty, wait for the prompt, `ask()`, `interrupt()`, `clear()`, `stop()` |
+| `aurora/engine.py`    | `LlamaCli`: spawn under a pty, wait for the prompt, `ask()`, `interrupt()`, `clear()`, `restart()`, `oneshot()`, `stop()` |
 | `aurora/commands.py`  | Slash-command table, `parse_input()`, `suggest()`, and `/help` text (pure data, no UI) |
+| `aurora/memory.py`    | `MemoryStore` (the facts file), `MemorySource` / `compose_system_prompt()`, `parse_suggestions()` (pure) |
 | `aurora/thinking.py`  | `parse_reply()`: split raw text into thinking and answer, hiding half-received markers |
 | `aurora/config.py`    | `Config` dataclass and TOML loading                                         |
 | `aurora/style.tcss`   | Styles: terminal colors (`ansi_*`), transparent background, bubbles         |
@@ -150,6 +181,10 @@ the CLI's terminal output, so the engine has to parse it (below).
   `clear()` and `regenerate()` send real commands.
 - **Rendering is timer-driven.** A 50 ms timer draws the latest text, so a stream that
   stalls still shows everything received so far. Renders are serialized by a lock.
+- **Memory is open to more sources.** `compose_system_prompt` takes a list of
+  `MemorySource`s (anything with `prompt_block(budget)`). Facts about you are the only one
+  today; summaries or search of past chats can be added as another source without changing
+  the engine or the app.
 - **Your messages are plain text.** They are shown with `markup=False`, so brackets in
   your input are never interpreted.
 
@@ -164,8 +199,11 @@ and one that logs every line it receives) so it needs no model. It covers comman
 building, streaming and blockquote handling, interrupt/resync, the thinking parser
 (including every prefix of a streamed reply), the collapsible thinking UI, the key
 bindings, slash commands (parsing, and that commands never reach the model), and the
-suggestion popup (filtering, keyboard and click selection, and that it renders). Behaviour against the real Gemma model
-was checked by hand with headless end-to-end runs.
+suggestion popup (filtering, keyboard and click selection, and that it renders), commands
+with arguments, the memory store and prompt composition, `/remember` and `/forget` reloads (the
+fake `llama` records the `-sys` prompt of every start), and `/learn` with `/accept`. Tests never
+touch your real memory file. Behaviour against the real Gemma model was checked by hand with
+headless end-to-end runs.
 
 ## Known limitations
 
@@ -173,7 +211,12 @@ was checked by hand with headless end-to-end runs.
   blockquote (`\n\n> …`) is only mis-detected if the model pauses longer than 0.35 s
   right after the `>`. Fast blockquotes are handled (tested), slow ones are not.
 - **One conversation, in memory.** History lives inside the `llama cli` process and is
-  gone when Aurora quits.
+  gone when Aurora quits. Only your remembered facts persist.
+- **Reloading forgets the chat.** Saving or forgetting a memory restarts the model, which
+  loses its view of the conversation so far (the screen keeps it).
+- **Suggestions depend on a small model.** `/learn` can miss things or propose odd ones,
+  which is why nothing is saved without `/accept`. All facts are injected, with no relevance
+  search, so a long list is trimmed (oldest first) to the size limit.
 - **Not tested in a live terminal window.** Layout and colors were verified headlessly
   (widget positions, rendered cells), not by eye on a real display.
 - **Only developed and tested on Linux (Fedora).** It uses Python's `pty`, so other Unix systems may work but are untested.
@@ -182,18 +225,11 @@ was checked by hand with headless end-to-end runs.
 
 Roughly in the order planned:
 
-1. **More slash commands.** The registry and `/help`, `/clear`, `/stop`, `/regen`,
-   `/quit` are done. Next are commands that take arguments (`/system`, `/temp`,
-   `/reasoning`, `/model`). Those change `llama cli` start-up flags, so they need an
-   engine restart that keeps the chat on screen. The suggestion list while typing `/`
-   is done; argument commands will need it to suggest argument values too.
-2. **Memory.** Let Aurora remember things across sessions. Open design questions:
-   what to store (facts about you, past conversations, or both), how memories are
-   saved (model-extracted automatically or only on request), and how they are stored
-   and recalled (plain files or SQLite; keyword search or embeddings). Because
-   `llama cli` cannot be given extra context mid-conversation, recalled memories would
-   most likely be injected through the system prompt at startup or by restarting the
-   process with an updated prompt.
+1. **More slash commands.** Commands that take arguments now work (`/remember`, `/forget`,
+   `/accept`). Next are `/system`, `/temp`, `/reasoning` and `/model`, which reuse the
+   model reload. The suggestion list could also offer argument values.
+2. **Memory, next steps.** Past chats as a second `MemorySource` (summaries or search),
+   keeping the model's history across a reload, and relevance search once the list is long.
 3. **Saved conversations.** Persist and reload chats, with a simple picker.
 4. **Sturdier turn detection.** Replace the idle-timer heuristic if a more reliable
    end-of-turn signal turns up (a sentinel or structured output mode).
