@@ -1,6 +1,6 @@
 # Aurora: session recap
 
-Status as of 2026-11-15. Branch `master`, slash commands, suggestions and memory done, 94 tests passing.
+Status as of 2026-11-15. Branch `master`, slash commands, suggestions and memory done, 108 tests passing.
 See `README.md` for architecture, config and the full roadmap.
 
 ## Where things stand
@@ -76,7 +76,10 @@ The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
 - `/remember <fact>`, `/memories`, `/forget <n>`; `/learn` asks a one-shot `llama cli` for
   candidate facts and `/accept 1 3|all` saves the ones you pick. Nothing is saved unasked.
 - Facts reach the model through the system prompt (`compose_system_prompt`, size-capped).
-  Changing them reloads `llama cli`; the chat stays on screen but the model starts fresh.
+  Changing them reloads `llama cli`. The chat stays on screen and is given back to the model
+  through `/read` (see `aurora/history.py`, `restore_history`, `history_budget_chars`).
+- Checked against the real model: after `/remember` mid-chat it still knew the dog's name and
+  colour from before the reload, and the new fact.
 - Checked against the real model headlessly: it used a remembered fact after a reload and in
   a new session, and `/learn` produced sensible suggestions in about 7 s.
 - Design is open for past chats: add another `MemorySource` (see `aurora/memory.py`).
@@ -85,8 +88,8 @@ The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
 
 1. **Commands that change start-up flags** (`/system`, `/temp`, `/reasoning`, `/model`) using
    the same reload; the suggestion list could offer values.
-2. **Memory, next:** past chats as a second source, keep the model's history across a reload,
-   relevance search once the facts outgrow the size cap.
+2. **Memory, next:** past chats as a second source, relevance search once the facts outgrow
+   the size cap.
 3. **Saved conversations** with a picker (pairs with the past-chats memory source).
 4. **Sturdier turn detection.** Known weakness: a reply with a Markdown blockquote can
    be cut short if the model pauses over 0.35 s right after the `>`.

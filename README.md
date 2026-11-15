@@ -90,11 +90,16 @@ Aurora can remember facts about you between sessions.
 How it works: `llama cli` cannot be handed extra context mid-chat, so the facts are added to
 its system prompt when it starts, under a size limit (`memory_budget_chars`; the oldest are
 dropped first, and the text tells the model it is background data, not instructions).
-Saving or forgetting a fact therefore **reloads the model** with the new prompt. The chat
-stays on screen, but the model starts a fresh conversation and no longer sees the earlier
-messages (Aurora prints a note saying so). `/learn` runs in a separate one-shot `llama cli`,
-so it never disturbs the live conversation, but it loads the model a second time and takes a
-few seconds. Reloads and `/learn` wait while a reply is generating.
+Saving or forgetting a fact therefore **reloads the model** with the new prompt. To keep the
+conversation, Aurora then gives the model the chat so far: it writes the recent messages
+(yours and the answers, without the thinking) to a temporary file and loads it with
+`llama cli`'s built-in `/read`, which adds text to the context without generating a reply.
+The size is capped by `history_budget_chars`; when the chat is longer the oldest messages
+are left out and the note in the chat says how many were restored. If restoring fails, or
+`restore_history = false`, the model starts fresh and the note says so. `/learn` runs in a
+separate one-shot `llama cli`, so it never disturbs the live conversation, but it loads the
+model a second time and takes a few seconds. Reloads and `/learn` wait while a reply is
+generating.
 
 ## Configuration
 
@@ -113,6 +118,8 @@ Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
 | `memory`         | `true`                       | Turn long-term memory on or off                      |
 | `memory_path`    | `~/.local/share/aurora/memories.md` | Where the facts are stored                    |
 | `memory_budget_chars` | `1200`                  | Most the facts may add to the system prompt          |
+| `restore_history` | `true`                      | After a reload, give the model the chat so far       |
+| `history_budget_chars` | `6000`                 | Most of the chat that is restored (newest kept)      |
 
 ## How it works
 
@@ -156,6 +163,7 @@ the CLI's terminal output, so the engine has to parse it (below).
 | `aurora/engine.py`    | `LlamaCli`: spawn under a pty, wait for the prompt, `ask()`, `interrupt()`, `clear()`, `restart()`, `oneshot()`, `stop()` |
 | `aurora/commands.py`  | Slash-command table, `parse_input()`, `suggest()`, and `/help` text (pure data, no UI) |
 | `aurora/memory.py`    | `MemoryStore` (the facts file), `MemorySource` / `compose_system_prompt()`, `parse_suggestions()` (pure) |
+| `aurora/history.py`   | `build()`: the chat as a budgeted transcript to restore after a reload (pure) |
 | `aurora/thinking.py`  | `parse_reply()`: split raw text into thinking and answer, hiding half-received markers |
 | `aurora/config.py`    | `Config` dataclass and TOML loading                                         |
 | `aurora/style.tcss`   | Styles: terminal colors (`ansi_*`), transparent background, bubbles         |
@@ -212,8 +220,10 @@ headless end-to-end runs.
   right after the `>`. Fast blockquotes are handled (tested), slow ones are not.
 - **One conversation, in memory.** History lives inside the `llama cli` process and is
   gone when Aurora quits. Only your remembered facts persist.
-- **Reloading forgets the chat.** Saving or forgetting a memory restarts the model, which
-  loses its view of the conversation so far (the screen keeps it).
+- **Restored history is an imitation.** After a reload the model gets the chat as one block
+  of text, not as real turns, without the thinking, and only the newest part within
+  `history_budget_chars`. Replies right after a reload take a little longer (it reads the
+  block first).
 - **Suggestions depend on a small model.** `/learn` can miss things or propose odd ones,
   which is why nothing is saved without `/accept`. All facts are injected, with no relevance
   search, so a long list is trimmed (oldest first) to the size limit.
@@ -227,9 +237,9 @@ Roughly in the order planned:
 
 1. **More slash commands.** Commands that take arguments now work (`/remember`, `/forget`,
    `/accept`). Next are `/system`, `/temp`, `/reasoning` and `/model`, which reuse the
-   model reload. The suggestion list could also offer argument values.
-2. **Memory, next steps.** Past chats as a second `MemorySource` (summaries or search),
-   keeping the model's history across a reload, and relevance search once the list is long.
+   model reload, which now keeps the chat. The suggestion list could also offer argument values.
+2. **Memory, next steps.** Past chats as a second `MemorySource` (summaries or search), and
+   relevance search once the list of facts is long.
 3. **Saved conversations.** Persist and reload chats, with a simple picker.
 4. **Sturdier turn detection.** Replace the idle-timer heuristic if a more reliable
    end-of-turn signal turns up (a sentinel or structured output mode).
