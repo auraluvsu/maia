@@ -31,6 +31,8 @@ COMMANDS: tuple[Command, ...] = (
     Command("remember", "Remember a fact about you for future chats", "remember", args="<fact>"),
     Command("memories", "List what Aurora remembers", "memories"),
     Command("forget", "Forget a remembered fact by its number", "forget", args="<number>"),
+    Command("learn", "Suggest facts worth remembering from this chat", "learn"),
+    Command("accept", "Save suggested facts (numbers, or all)", "accept", args="<numbers|all>"),
     Command("quit", "Quit Aurora", "quit", key="Ctrl+C", aliases=("exit",)),
 )
 

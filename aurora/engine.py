@@ -47,6 +47,32 @@ def build_command(cfg: Config, system_prompt: str | None = None) -> list[str]:
     return cmd + list(cfg.cli_args)
 
 
+def build_oneshot_command(cfg: Config, system: str, prompt: str) -> list[str]:
+    """One question to a fresh llama cli that answers and exits (``-st``).
+
+    Used for side jobs such as memory suggestions, so the live chat is never touched.
+    Thinking is off and the temperature low: these are extraction tasks.
+    """
+    cmd = [cfg.cli_bin]
+    if cfg.cli_subcommand:
+        cmd.append(cfg.cli_subcommand)
+    cmd += ["-m", os.path.expanduser(cfg.model_path), "--simple-io", "--no-show-timings", "-co", "off"]
+    cmd += ["-sys", system, "-rea", "off", "--temp", "0.2", "-n", "300", "-st", "-p", prompt]
+    return cmd + list(cfg.cli_args)
+
+
+def parse_oneshot(raw: str, prompt: str) -> str:
+    """The answer inside a ``-st`` run: after the echoed ``> <prompt>`` line, before ``Exiting...``."""
+    marker = f"\n> {prompt}\n"
+    at = raw.find(marker)
+    if at < 0:
+        raise EngineError("llama cli gave no answer")
+    answer = raw[at + len(marker):]
+    if (end := answer.rfind("Exiting...")) >= 0:
+        answer = answer[:end]
+    return answer.strip()
+
+
 def encode_prompt(text: str) -> bytes:
     """llama cli submits on newline; a trailing backslash continues the line.
 
@@ -142,6 +168,57 @@ class LlamaCli:
         if system_prompt is not None:
             self.system_prompt = system_prompt
         await self.start()
+
+    async def oneshot(self, system: str, prompt: str = "Facts:", timeout: float = 240) -> str:
+        """Ask a separate, short-lived llama cli one question and return its answer.
+
+        Runs beside the live chat (it loads the model a second time, sharing the
+        weights through the page cache) and never touches the chat's history.
+        """
+        if err := self.check():
+            raise EngineError(err)
+        master, slave = pty.openpty()
+        tty.setraw(slave)
+        proc = await asyncio.create_subprocess_exec(
+            *build_oneshot_command(self.cfg, system, prompt),
+            stdin=slave,
+            stdout=slave,
+            stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        os.close(slave)
+        loop = asyncio.get_running_loop()
+        dec = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        parts: list[str] = []
+        eof = asyncio.Event()
+
+        def on_readable() -> None:
+            try:
+                data = os.read(master, 65536)
+            except OSError:
+                data = b""
+            if not data:
+                loop.remove_reader(master)
+                eof.set()
+                return
+            parts.append(dec.decode(data))
+
+        loop.add_reader(master, on_readable)
+        try:
+            await asyncio.wait_for(eof.wait(), timeout=timeout)
+            await asyncio.wait_for(proc.wait(), timeout=10)
+        except asyncio.TimeoutError:
+            raise EngineError("timed out waiting for llama cli") from None
+        finally:
+            try:
+                loop.remove_reader(master)
+            except Exception:
+                pass
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+            os.close(master)
+        return parse_oneshot("".join(parts), prompt)
 
     # ---- io -----------------------------------------------------------
     def _on_readable(self) -> None:

@@ -12,6 +12,13 @@ FAKE = textwrap.dedent(
     #!{py}
     import sys, time, signal
     LOG = {log!r}
+    if "-st" in sys.argv:  # one-shot side job: print the canned answer and exit
+        import os
+        argv = sys.argv[1:]
+        open(LOG + ".oneshot", "a").write(repr(argv) + "\\n")
+        ans = open(LOG + ".learn").read() if os.path.exists(LOG + ".learn") else "- none"
+        sys.stdout.write("\\n\\nLoading model... \\n\\nbanner\\n\\n> " + argv[argv.index("-p") + 1] + "\\n" + ans + "\\n\\n\\nExiting...\\n")
+        sys.stdout.flush(); sys.exit(0)
     stop = False
     def h(*a):
         global stop; stop = True
@@ -54,6 +61,14 @@ class Env:
 
     def received(self):
         return self.log.read_text().splitlines()
+
+    def set_learn(self, answer):
+        """What the fake model answers to a one-shot (memory suggestion) request."""
+        self.log.with_name(self.log.name + ".learn").write_text(answer)
+
+    def oneshots(self):
+        path = self.log.with_name(self.log.name + ".oneshot")
+        return [eval(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def starts(self):
         """argv of every llama cli start, oldest first."""

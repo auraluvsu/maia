@@ -3,7 +3,7 @@ from textual.widgets import OptionList
 from test_slash import Env, boot, say, settle, wait_for
 
 
-ALL = ["help", "clear", "stop", "regen", "remember", "memories", "forget", "quit"]
+ALL = ["help", "clear", "stop", "regen", "remember", "memories", "forget", "learn", "accept", "quit"]
 
 
 def box(app):
@@ -62,7 +62,7 @@ async def test_popup_rows_really_render_on_screen(tmp_path):
         await type_text(pilot, "/")
         rows = ["".join(s.text for s in strip) for strip in env.app.screen._compositor.render_strips()]
         screen = "\n".join(rows)
-        for name in ("/help", "/clear", "/stop", "/regen", "/remember <fact>", "/memories", "/forget <number>", "/quit"):
+        for name in ("/help", "/clear", "/stop", "/regen", "/remember <fact>", "/memories", "/forget <number>", "/learn", "/accept <numbers|all>", "/quit"):
             assert name in screen, name
         assert "Clear the chat" in screen and "Ctrl+L" in screen
 
