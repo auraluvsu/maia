@@ -188,3 +188,50 @@ async def test_ui_shows_collapsible_thinking_then_answer(tmp_path, fake_cfg):
         texts = [m._markdown for m in app.query(Markdown)]
         assert any("Done: go" in t for t in texts)
         assert not any("[Start" in t or "[End" in t for t in texts)
+
+
+# ---- restoring history after a restart -------------------------------------
+async def test_restart_loads_history_and_cleans_up(tmp_path):
+    from test_slash import Env
+
+    env = Env(tmp_path)
+    eng = env.app.engine
+    await eng.start()
+    try:
+        ok = await eng.restart("NEW SYS", history="User: hi\n\nAssistant: yo")
+        assert ok and eng.ready
+        assert env.loaded() == ["User: hi\n\nAssistant: yo"]
+        assert env.received()[-1].startswith("/read ")
+        path = env.received()[-1][6:]
+        assert not __import__("os").path.exists(path)  # temp file removed
+        assert "NEW SYS" in env.starts()[1]
+        assert "".join([p async for p in eng.ask("still works")]) == "first:still works"
+    finally:
+        await eng.stop()
+
+
+async def test_restart_without_history_sends_no_read(tmp_path):
+    from test_slash import Env
+
+    env = Env(tmp_path)
+    eng = env.app.engine
+    await eng.start()
+    try:
+        assert await eng.restart("S") is True
+        assert env.received() == [] and env.loaded() == []
+    finally:
+        await eng.stop()
+
+
+async def test_load_text_reports_failure(tmp_path, monkeypatch):
+    from test_slash import Env
+
+    env = Env(tmp_path)
+    eng = env.app.engine
+    await eng.start()
+    try:
+        monkeypatch.setattr("tempfile.mkstemp", lambda **k: (__import__("os").open(str(tmp_path / "has space.txt"), 65), str(tmp_path / "has space.txt")))
+        assert await eng.load_text("x") is False  # a path with a space cannot be /read
+        assert env.received() == []
+    finally:
+        await eng.stop()

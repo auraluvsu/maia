@@ -13,6 +13,7 @@ import os
 import pty
 import shutil
 import signal
+import tempfile
 import tty
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -155,10 +156,14 @@ class LlamaCli:
             self._master = None
         self.proc = None
 
-    async def restart(self, system_prompt: str | None = None) -> None:
+    async def restart(
+        self, system_prompt: str | None = None, history: str = ""
+    ) -> bool:
         """Reload llama cli, optionally with a new system prompt.
 
-        The model starts a fresh conversation: its history is not carried over.
+        The model starts a fresh conversation. If ``history`` (a transcript, see
+        history.py) is given it is loaded back into the new process; the result says
+        whether that worked (True when there was nothing to load).
         """
         await self.interrupt()
         await self.stop()
@@ -168,6 +173,29 @@ class LlamaCli:
         if system_prompt is not None:
             self.system_prompt = system_prompt
         await self.start()
+        return await self.load_text(history) if history else True
+
+    async def load_text(self, text: str) -> bool:
+        """Add ``text`` to the model's context without a reply, via llama cli's /read.
+
+        Returns False if llama cli did not confirm it loaded the text. It is a real
+        llama cli command, so it bypasses ``encode_prompt``.
+        """
+        fd, name = tempfile.mkstemp(prefix="aurora-history-", suffix=".txt")  # mode 0600
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+            if " " in name or "\n" in name:  # /read takes the rest of the line as a path
+                return False
+            await self.interrupt()
+            self._send(f"/read {name}\n".encode())
+            out = await self._read_until_prompt(timeout=60)
+            return "Loaded text from" in out
+        finally:
+            try:
+                os.unlink(name)
+            except OSError:
+                pass
 
     async def oneshot(self, system: str, prompt: str = "Facts:", timeout: float = 240) -> str:
         """Ask a separate, short-lived llama cli one question and return its answer.

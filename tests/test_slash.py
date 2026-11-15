@@ -29,6 +29,14 @@ FAKE = textwrap.dedent(
     for line in sys.stdin:
         line = line.rstrip("\\n"); stop = False
         open(LOG, "a").write(line + "\\n")
+        if line.startswith("/read "):
+            path = line[6:]
+            try:
+                open(LOG + ".read", "a").write(open(path).read() + "\\n=====\\n")
+                sys.stdout.write("Loaded text from '" + path + "'\\n\\n> ")
+            except OSError:
+                sys.stdout.write("Failed to open file '" + path + "'\\n\\n> ")
+            sys.stdout.flush(); continue
         if line == "/clear":
             last = ""; sys.stdout.write("\\n> "); sys.stdout.flush(); continue
         if line == "/regen":
@@ -65,6 +73,11 @@ class Env:
     def set_learn(self, answer):
         """What the fake model answers to a one-shot (memory suggestion) request."""
         self.log.with_name(self.log.name + ".learn").write_text(answer)
+
+    def loaded(self):
+        """Texts that were /read into the fake model, oldest first."""
+        path = self.log.with_name(self.log.name + ".read")
+        return path.read_text().split("\n=====\n")[:-1] if path.exists() else []
 
     def oneshots(self):
         path = self.log.with_name(self.log.name + ".oneshot")
