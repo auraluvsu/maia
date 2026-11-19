@@ -275,6 +275,12 @@ class AuroraApp(App):
         Binding("ctrl+l", "clear", "Clear", show=False),
         # Priority, so it wins over the message box's redo (undo stays on Ctrl+Z).
         Binding("ctrl+y", "copy", "Copy reply", priority=True, show=False),
+        # Scroll the chat from anywhere, even while typing. PageUp/PageDown would
+        # otherwise move the cursor in the message box, which is rarely that long.
+        Binding("pageup", "chat_scroll('page_up')", "Page up", priority=True, show=False),
+        Binding("pagedown", "chat_scroll('page_down')", "Page down", priority=True, show=False),
+        Binding("ctrl+home", "chat_scroll('home')", "Top of chat", priority=True, show=False),
+        Binding("ctrl+end", "chat_scroll('end')", "End of chat", priority=True, show=False),
     ]
 
     def __init__(self, cfg: Config | None = None) -> None:
@@ -642,6 +648,15 @@ class AuroraApp(App):
             )
         else:
             self.notify("Copied the last reply.")
+
+    def action_chat_scroll(self, where: str) -> None:
+        chat = self.query_one("#chat", VerticalScroll)
+        {
+            "page_up": lambda: chat.scroll_page_up(animate=False),
+            "page_down": lambda: chat.scroll_page_down(animate=False),
+            "home": lambda: chat.scroll_home(animate=False),
+            "end": lambda: chat.scroll_end(animate=False),
+        }[where]()
 
     async def action_commands_help(self) -> None:
         await self._note(help_markdown())

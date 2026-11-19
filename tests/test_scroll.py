@@ -44,3 +44,29 @@ async def test_streaming_reply_is_followed_from_the_bottom(tmp_path):
         assert c.max_scroll_y > 0 and c.max_scroll_y - c.scroll_y <= 1
         await pilot.press("ctrl+q")
         await settle(env, pilot)
+
+
+async def test_page_and_jump_keys_scroll_the_chat_while_typing(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(80, 20)) as pilot:
+        await boot(env, pilot)
+        await fill(env, pilot, 10)
+        await pilot.press(*"half-typed")
+        c = chat(env.app)
+        await pilot.pause(0.2)
+        bottom = c.max_scroll_y
+        assert c.scroll_y == bottom > 0
+        await pilot.press("pageup")
+        await pilot.pause(0.1)
+        assert 0 <= c.scroll_y < bottom
+        await pilot.press("ctrl+home")
+        await pilot.pause(0.1)
+        assert c.scroll_y == 0
+        await pilot.press("pagedown")
+        await pilot.pause(0.1)
+        assert c.scroll_y > 0
+        await pilot.press("ctrl+end")
+        await pilot.pause(0.1)
+        assert c.scroll_y == bottom
+        assert env.app.focused is env.app.query_one("#prompt")  # never left the box
+        assert env.app.query_one("#prompt").text == "half-typed"
