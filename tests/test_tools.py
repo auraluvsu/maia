@@ -61,6 +61,7 @@ def workspace(root, tmp_path, answer="deny"):
     ["sed", "s/a/b/g", "f"], ["find", ".", "-name", "*.py"], ["fd", "-e", "py"],
     ["sort", "-u", "f"], ["uniq", "-c"], ["git", "log", "--oneline"], ["git", "-C", "x", "status"],
     ["git", "branch", "-a"], ["tree", "-L", "2"], ["head", "-n", "5", "f"],
+    ["git", "rev-list", "--count", "HEAD"], ["git", "ls-files"], ["git", "shortlog", "-sn"],
 ])
 def test_read_only_commands_are_allowed(argv):
     assert why_not_read_only(argv) is None

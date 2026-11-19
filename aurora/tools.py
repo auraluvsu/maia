@@ -37,7 +37,8 @@ READ_ONLY = (
     "find", "fd", "grep", "rg", "jq", "sed", "sort", "uniq", "cut", "tr", "column",
     "diff", "git",
 )
-GIT_READ = ("status", "log", "diff", "show", "blame", "branch")
+GIT_READ = ("status", "log", "diff", "show", "blame", "branch", "rev-list", "rev-parse",
+            "ls-files", "shortlog", "describe")
 
 SPECS = [
     {
