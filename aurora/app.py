@@ -188,6 +188,10 @@ def _suggestion_text(m: Suggestion, value_width: int = 0) -> Text:
     return row
 
 
+def _at_bottom(scroll: VerticalScroll) -> bool:
+    return scroll.max_scroll_y - scroll.scroll_y <= 1
+
+
 def _snippet(text: str, width: int = 60) -> str:
     text = " ".join(text.split())
     return text if len(text) <= width else text[: width - 1] + "…"
@@ -452,14 +456,19 @@ class AuroraApp(App):
         chat = self.query_one("#chat", VerticalScroll)
         text = ""
         shown = ""
+        # Follow the reply down only while you are at the bottom; once you scroll
+        # up to read, new text no longer pulls you back.
+        follow = True
 
         async def flush() -> None:
             # Runs on a timer, so the latest text is drawn even if the stream stalls.
-            nonlocal shown
+            nonlocal shown, follow
             if text != shown:
                 shown = text
+                follow = _at_bottom(chat)
                 await widget.show(shown)
-                chat.scroll_end(animate=False)
+                if follow:
+                    chat.scroll_end(animate=False)
 
         self._set_status(f"[cyan]●[/] generating · {self.model_name}")
         timer = self.set_interval(0.05, flush)
@@ -467,6 +476,7 @@ class AuroraApp(App):
             async for piece in agen:
                 text += piece
             timer.stop()
+            follow = _at_bottom(chat)
             await widget.show(text)
         except EngineError as e:
             timer.stop()
@@ -481,7 +491,8 @@ class AuroraApp(App):
         finally:
             timer.stop()
             await agen.aclose()
-            chat.scroll_end(animate=False)
+            if follow:
+                chat.scroll_end(animate=False)
             if self.engine.ready:
                 self._set_status(f"[green]●[/] · Aurora")
 
