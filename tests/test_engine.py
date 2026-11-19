@@ -14,6 +14,7 @@ from aurora.engine import (
     build_command,
     describe_exit,
     encode_prompt,
+    error_lines,
     parse_syscall,
     split_reply,
     waiting_on_stdin,
@@ -396,5 +397,67 @@ async def test_crash_while_idle_is_noticed(crash_cfg):
             await collect(eng, "hi")  # refused with the reason, not hung
         await eng.restart()
         assert await collect(eng, "hi") == "ok"
+    finally:
+        await eng.stop()
+
+
+def test_error_lines_picks_llama_cpp_errors_without_timestamps():
+    stderr = [
+        "0.00.100.000 I loading model",
+        "0.00.256.167 E common_fit_params: failed to load model",
+        "0.00.256.180 E gguf_init_from_reader: invalid magic characters: 'xx', expected 'GGUF'",
+        "0.00.256.186 E llama_model_load_from_file_impl: failed to load model",
+        "0.00.256.186 E llama_model_load_from_file_impl: failed to load model",
+        "llama_server exited with code 1",
+    ]
+    assert error_lines(stderr) == (
+        "common_fit_params: failed to load model\n"
+        "gguf_init_from_reader: invalid magic characters: 'xx', expected 'GGUF'\n"
+        "llama_model_load_from_file_impl: failed to load model"
+    )
+    assert error_lines(stderr, limit=1) == "llama_model_load_from_file_impl: failed to load model"
+    assert error_lines(["", "plain", "last words"]) == "plain\nlast words"
+    assert error_lines([]) == ""
+
+
+async def test_failed_load_reports_llama_cli_errors(tmp_path, fake_cfg):
+    exe = tmp_path / "badmodel"
+    exe.write_text(textwrap.dedent(f"""\
+        #!{sys.executable}
+        import sys
+        sys.stdout.write("Loading model... "); sys.stdout.flush()
+        sys.stderr.write("0.00.256.180 E gguf_init_from_reader: invalid magic characters\\n")
+        sys.exit(1)
+        """))
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    fake_cfg.cli_bin = str(exe)
+    eng = LlamaCli(fake_cfg)
+    try:
+        with pytest.raises(EngineError, match="exited with code 1") as err:
+            await eng.start()
+        assert err.value.details == "gguf_init_from_reader: invalid magic characters"
+    finally:
+        await eng.stop()
+
+
+async def test_chatty_stderr_does_not_block_llama_cli(tmp_path, fake_cfg):
+    """stderr is a pipe now; it must be drained or llama cli would stall on a full one."""
+    exe = tmp_path / "chatty"
+    exe.write_text(textwrap.dedent(f"""\
+        #!{sys.executable}
+        import sys
+        sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
+        for line in sys.stdin:
+            for _ in range(2000):
+                sys.stderr.write("0.1.2.3 I " + "x" * 200 + "\\n")
+            sys.stderr.flush()
+            sys.stdout.write("ok\\n\\n> "); sys.stdout.flush()
+        """))
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    fake_cfg.cli_bin = str(exe)
+    eng = LlamaCli(fake_cfg)
+    await eng.start()
+    try:
+        assert await asyncio.wait_for(collect(eng, "hi"), timeout=10) == "ok"
     finally:
         await eng.stop()

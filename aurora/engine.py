@@ -12,10 +12,12 @@ import codecs
 import os
 import platform
 import pty
+import re
 import shutil
 import signal
 import tempfile
 import tty
+from collections import deque
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
@@ -30,7 +32,28 @@ READ_SYSCALL = {"x86_64": 0, "amd64": 0, "aarch64": 63, "arm64": 63, "riscv64": 
 
 
 class EngineError(Exception):
-    pass
+    def __init__(self, message: str, details: str = "") -> None:
+        super().__init__(message)
+        self.details = details  # e.g. llama cli's last error lines, for a crash report
+
+
+# A llama.cpp log line: "0.00.256.180 E gguf_init_from_reader: ..." (time, level, text).
+_LOG_LINE = re.compile(r"^[\d.]+ ([A-Z]) +(.*)$")
+
+
+def error_lines(stderr: list[str], limit: int = 6) -> str:
+    """The error lines from the end of llama cli's stderr, without timestamps.
+
+    Falls back to the last few lines when none are marked as errors.
+    """
+    errors = []
+    for line in stderr:
+        if (m := _LOG_LINE.match(line.strip())) and m.group(1) == "E":
+            if m.group(2) not in errors:
+                errors.append(m.group(2))
+    if not errors:
+        errors = [line.strip() for line in stderr if line.strip()][-3:]
+    return "\n".join(errors[-limit:])
 
 
 def build_command(cfg: Config, system_prompt: str | None = None) -> list[str]:
@@ -169,7 +192,10 @@ class LlamaCli:
         self.exit_reason: str | None = None
         # Called with exit_reason when that happens (the app shows it).
         self.on_exit: Callable[[str], None] | None = None
+        self.exit_details = ""  # llama cli's last error lines when it ended on its own
         self._watcher: asyncio.Task | None = None
+        self._stderr: deque[str] = deque(maxlen=60)
+        self._drain: asyncio.Task | None = None
 
     # ---- lifecycle ----------------------------------------------------
     def check(self) -> str | None:
@@ -190,11 +216,14 @@ class LlamaCli:
             *build_command(self.cfg, self.system_prompt),
             stdin=slave,
             stdout=slave,
-            stderr=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,  # kept for crash reports
             start_new_session=True,
         )
         os.close(slave)
         self.exit_reason = None
+        self.exit_details = ""
+        self._stderr = deque(maxlen=60)
+        self._drain = asyncio.create_task(self._drain_stderr(self.proc.stderr, self._stderr))
         self._watcher = asyncio.create_task(self._watch(self.proc))
         asyncio.get_running_loop().add_reader(master, self._on_readable)
         await self._read_until_prompt(timeout=300)
@@ -207,9 +236,27 @@ class LlamaCli:
             return
         self.ready = False
         self._busy = False
+        self.exit_details = await self._last_errors()
         self.exit_reason = f"llama cli {describe_exit(code)}"
         if self.on_exit is not None:
             self.on_exit(self.exit_reason)
+
+    @staticmethod
+    async def _drain_stderr(stream: asyncio.StreamReader | None, into: deque[str]) -> None:
+        """Keep reading stderr (a full pipe would block llama cli); keep the last lines."""
+        if stream is None:
+            return
+        while line := await stream.readline():
+            into.append(line.decode("utf-8", "replace").rstrip("\n"))
+
+    async def _last_errors(self) -> str:
+        """llama cli's last error lines, once its stderr has been read to the end."""
+        if self._drain is not None:
+            try:
+                await asyncio.wait_for(asyncio.shield(self._drain), timeout=1)
+            except asyncio.TimeoutError:
+                pass
+        return error_lines(list(self._stderr))
 
     async def _exited(self) -> EngineError:
         """The error to raise once llama cli's output has ended: says how it ended."""
@@ -219,7 +266,10 @@ class LlamaCli:
             except asyncio.TimeoutError:
                 pass
             if self.proc.returncode is not None:
-                return EngineError(f"llama cli {describe_exit(self.proc.returncode)}")
+                return EngineError(
+                    f"llama cli {describe_exit(self.proc.returncode)}",
+                    await self._last_errors(),
+                )
         return EngineError("llama cli exited unexpectedly")
 
     async def stop(self) -> None:
@@ -243,9 +293,12 @@ class LlamaCli:
             except OSError:
                 pass
             self._master = None
-        if self._watcher is not None:
-            await asyncio.gather(self._watcher, return_exceptions=True)
-            self._watcher = None
+        if self._drain is not None:
+            self._drain.cancel()  # don't wait on a pipe something else may hold open
+        for task in (self._watcher, self._drain):
+            if task is not None:
+                await asyncio.gather(task, return_exceptions=True)
+        self._watcher = self._drain = None
 
     async def restart(
         self, system_prompt: str | None = None, history: str = ""
@@ -394,7 +447,7 @@ class LlamaCli:
     async def _turn(self, payload: bytes) -> AsyncIterator[str]:
         """Send ``payload`` and yield the reply as it streams in."""
         if not self.ready:
-            raise EngineError(self.exit_reason or "model is still loading")
+            raise EngineError(self.exit_reason or "model is still loading", self.exit_details)
         if self._busy:  # previous turn was abandoned without interrupt()
             await self.interrupt()
         self._send(payload)
