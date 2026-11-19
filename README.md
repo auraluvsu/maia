@@ -71,6 +71,7 @@ or generating.
 | `/settings`, `/config` | See the settings in use; change, apply and save them | |
 | `/remember <fact>` | Remember a fact about you for future chats     |          |
 | `/memories`     | List what Aurora remembers                        |          |
+| `/about`        | Write what the model should always know about you (opens an editor) | |
 | `/forget <number>` | Forget a remembered fact by its number         |          |
 | `/learn`        | Suggest facts worth remembering from this chat    |          |
 | `/accept <numbers\|all>` | Save suggested facts (e.g. `/accept 1 3`) |          |
@@ -250,6 +251,13 @@ the CLI's terminal output, so the engine has to parse it (below).
 - **Memory has sources.** `compose_system_prompt` takes a list of `MemorySource`s
   (anything with `prompt_block(budget)`, optionally its own `budget_chars`): facts about
   you, and summaries of past chats.
+- **About you, in your own words.** `/about` opens an editor for
+  `~/.local/share/aurora/about-me.md` (or edit that file with anything). Write or paste
+  whatever the model should always know: a summary of your memories from another
+  assistant, your setup, how you like answers. It goes into the system prompt as written,
+  before the remembered facts, up to about 6000 characters, and nothing in Aurora
+  rewrites, ranks or trims it. Saving in the editor reloads the model with the chat kept;
+  after editing the file by hand, use `/reload`.
 - **Relevant facts first.** While all your facts fit in `memory_budget_chars` the model
   gets them all. Past that, `aurora/relevance.py` ranks them with BM25 (pure Python)
   against what the model is about to talk about: the conversation on screen when it
