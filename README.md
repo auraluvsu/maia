@@ -155,6 +155,8 @@ Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
 | `memory`         | `true`                       | Turn long-term memory on or off                      |
 | `memory_path`    | `~/.local/share/aurora/memories.md` | Where the facts are stored                    |
 | `memory_budget_chars` | `1200`                  | Most the facts may add to the system prompt          |
+| `chat_summaries` | `true`                       | Summarize finished chats and recall them later       |
+| `summary_budget_chars` | `800`                  | Most the past-chat summaries may add                 |
 | `restore_history` | `true`                      | After a reload, give the model the chat so far       |
 | `history_budget_chars` | `6000`                 | Most of the chat that is restored (newest kept)      |
 | `save_chats`     | `true`                       | Save every chat so it can be resumed                 |
@@ -238,10 +240,17 @@ the CLI's terminal output, so the engine has to parse it (below).
   `clear()` and `regenerate()` send real commands.
 - **Rendering is timer-driven.** A 50 ms timer draws the latest text, so a stream that
   stalls still shows everything received so far. Renders are serialized by a lock.
-- **Memory is open to more sources.** `compose_system_prompt` takes a list of
-  `MemorySource`s (anything with `prompt_block(budget)`). Facts about you are the only one
-  today; summaries or search of past chats can be added as another source without changing
-  the engine or the app.
+- **Memory has sources.** `compose_system_prompt` takes a list of `MemorySource`s
+  (anything with `prompt_block(budget)`, optionally its own `budget_chars`): facts about
+  you, and summaries of past chats.
+- **Past chats are summarized in the background.** When you leave a chat (`/new`,
+  `Ctrl+L`, `/resume`), and at start-up for chats left unsummarized, a one-shot `llama cli`
+  (like `/learn`'s) writes a one-or-two-sentence summary into the chat's file. It runs one
+  at a time, waits while a reply streams or the model loads, and does at most five per
+  run. Each one loads the model a second time for a few seconds, so turn
+  `chat_summaries` off if memory is tight. Recent summaries (never the open chat's) join
+  the system prompt, so like remembered facts they reach the model at its next start or
+  reload.
 - **Reply stats.** `llama cli` runs with its timings on and ends each reply with
   `[ Prompt: X t/s | Generation: Y t/s ]`. The engine holds that line back while streaming
   (so it never flashes on screen), keeps it out of the reply, and stores the speeds. The
@@ -304,8 +313,8 @@ Roughly in the order planned:
 
 1. **Settings and argument suggestions** are done (`/system`, `/temp`, `/reasoning`, `/model`,
    with their values offered in the suggestion list).
-2. **Memory, next steps.** Past chats as a second `MemorySource` (summaries or search), and
-   relevance search once the list of facts is long.
+2. **Memory, next steps.** Past-chat summaries are done; relevance search once the list of
+   facts is long.
 3. **Saved conversations.** Done: saved after every reply, `/chats` picker, `/resume`.
 4. **Sturdier turn detection.** Replace the idle-timer heuristic if a more reliable
    end-of-turn signal turns up (a sentinel or structured output mode).
