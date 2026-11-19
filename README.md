@@ -176,6 +176,8 @@ Aurora can remember facts about you between sessions.
 - **Save one yourself:** `/remember I use Fedora and Hyprland`.
 - **Let the model suggest:** `/learn` reads the chat and lists lasting facts you stated.
   Nothing is saved until you `/accept 1 3` (or `/accept all`).
+  It suggests up to 5 at a time (`learn_max`, at most 10); run it again after
+  accepting to get more.
 - **Review and remove:** `/memories` lists them, `/forget 2` removes one.
 - **Where they live:** a plain Markdown file, `~/.local/share/aurora/memories.md`, one
   `- fact` per line. You can edit it by hand. Nothing leaves your machine.
@@ -217,6 +219,7 @@ Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
 | `memory`         | `true`                       | Turn long-term memory on or off                      |
 | `memory_path`    | `~/.local/share/aurora/memories.md` | Where the facts are stored                    |
 | `memory_budget_chars` | `1200`                  | Most the facts may add (past it, the most relevant are kept) |
+| `learn_max`      | `5`                          | How many facts `/learn` may suggest at once (1 to 10) |
 | `chat_summaries` | `true`                       | Summarize finished chats and recall them later       |
 | `summary_budget_chars` | `800`                  | Most the past-chat summaries may add                 |
 | `restore_history` | `true`                      | After a reload, give the model the chat so far       |
