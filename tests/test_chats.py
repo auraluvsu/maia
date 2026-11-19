@@ -63,3 +63,27 @@ def test_delete_and_ids_cannot_escape_the_directory(tmp_path):
             store.load(bad)
         with pytest.raises(ValueError):
             store.delete(bad)
+
+
+def test_summaries_are_stored_and_tracked(tmp_path):
+    store = ChatStore(tmp_path)
+    chat = store.new("bread", now=T0)
+    store.save(chat, [("user", "bread")])
+    assert not store.load(chat.id).needs_summary  # one message: nothing to sum up
+    store.save(chat, [("user", "bread"), ("assistant", "knead")], now=T0)
+    assert store.load(chat.id).needs_summary
+    store.set_summary(chat.id, "The user asked about bread.", 2)
+    again = store.load(chat.id)
+    assert (again.summary, again.summary_of, again.needs_summary) == ("The user asked about bread.", 2, False)
+    assert again.updated == "2026-11-19T14:22:33"  # a summary is not activity
+    store.save(again, [*again.messages, ("user", "rye?"), ("assistant", "yes")])
+    assert store.load(chat.id).needs_summary  # grew since
+    assert store.load(chat.id).summary == "The user asked about bread."  # kept until replaced
+    assert store.set_summary("20260101-000000_gone", "x", 1) is None
+
+
+def test_files_without_summary_fields_still_load(tmp_path):
+    (tmp_path / "20261119-142233_old.json").write_text(
+        '{"id": "20261119-142233_old", "messages": [{"role": "user", "text": "hi"}]}')
+    chat = ChatStore(tmp_path).load("20261119-142233_old")
+    assert (chat.summary, chat.summary_of) == ("", 0)
