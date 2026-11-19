@@ -87,3 +87,39 @@ async def test_bad_values_keep_the_screen_open_with_a_message(tmp_path):
         await pilot.press("escape")
         await wait_for(lambda: screen(env.app) is None, pilot)
         assert env.app.cfg.temperature is None and len(env.starts()) == 1
+
+
+async def test_save_writes_the_config_file_keeping_what_was_there(tmp_path):
+    env = Env(tmp_path)
+    env.app.config_path = tmp_path / "config.toml"
+    env.app.config_path.write_text("# mine\ncli_args = [\"-c\", \"8192\"]\ntemperature = 0.9\n")
+    env.app.cfg.temperature = 0.9
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        s = await open_settings(env, pilot)
+        s.query_one("#temperature", Input).value = "0.3"
+        s.query_one("#reasoning", Select).value = "off"
+        await pilot.pause(0.1)
+        await pilot.press("ctrl+s")
+        await reloaded(env, pilot, 2)
+        assert env.app.config_path.read_text() == (
+            "# mine\ncli_args = [\"-c\", \"8192\"]\ntemperature = 0.3\nreasoning = \"off\"\n"
+        )  # built-in defaults (no max tokens, stats shown, empty prompt) are not written
+        assert flag(env.starts()[1], "--temp") == "0.3"
+        assert env.app.cfg_defaults.temperature == 0.3  # "/temp default" means the saved one
+
+
+async def test_a_failed_save_applies_nothing(tmp_path):
+    env = Env(tmp_path)
+    env.app.config_path = tmp_path / "config.toml"
+    env.app.config_path.write_text("temperature = [broken\n")
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        s = await open_settings(env, pilot)
+        s.query_one("#temperature", Input).value = "0.3"
+        await pilot.pause(0.1)
+        await pilot.click("#save")
+        await wait_for(lambda: screen(env.app) is None, pilot)
+        await pilot.pause(0.3)
+        assert env.app.config_path.read_text() == "temperature = [broken\n"
+        assert env.app.cfg.temperature is None and len(env.starts()) == 1

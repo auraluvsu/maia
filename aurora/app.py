@@ -49,6 +49,7 @@ from .config import (
     parse_reasoning,
     parse_temperature,
     resolve_model,
+    update_config_file,
 )
 from .engine import EngineError, LlamaCli, Timings
 from .history import build as build_history, format_turns
@@ -386,11 +387,12 @@ RELOAD_FIELDS = ("temperature", "max_tokens", "reasoning", "system_prompt")
 class SettingsScreen(ModalScreen[dict | None]):
     """See the settings in use and change the common ones.
 
-    Dismisses with ``{"values": {...}, "save": bool}`` (Apply) or None (Esc).
+    Dismisses with ``{"values": {...}, "save": bool}`` (Apply or Save) or None (Esc).
     """
 
     BINDINGS = [
         Binding("escape", "cancel", "Cancel", show=False),
+        Binding("ctrl+s", "submit(True)", "Save", show=False, priority=True),
     ]
 
     def __init__(self, cfg: Config, config_path: Path, model_name: str) -> None:
@@ -437,8 +439,13 @@ class SettingsScreen(ModalScreen[dict | None]):
             yield Static("", id="settings-error")
             with Horizontal(id="settings-buttons"):
                 yield Button("Apply", id="apply", variant="primary")
+                yield Button("Save to config file", id="save")
                 yield Button("Cancel", id="cancel")
-            yield Static("Tab moves · Apply: for this session · Esc cancels", id="settings-help")
+            yield Static(
+                "Tab moves · Apply: for this session · Save (Ctrl+S): also writes the "
+                "config file, keeping your comments · Esc cancels",
+                id="settings-help",
+            )
 
     def on_mount(self) -> None:
         self.query_one("#temperature").focus()
@@ -1112,9 +1119,11 @@ class AuroraApp(App):
         if result is None:
             return
         values: dict = result["values"]
+        if result["save"] and not self._save_settings(values):
+            return  # not applied either: the user asked for both
         changed = {k: v for k, v in values.items() if getattr(self.cfg, k) != v}
         if not changed:
-            self.notify("Nothing changed.")
+            self.notify("Saved." if result["save"] else "Nothing changed.")
             return
         needs_reload = any(k in RELOAD_FIELDS for k in changed)
         if needs_reload and not self._can_reload():
@@ -1123,7 +1132,20 @@ class AuroraApp(App):
             setattr(self.cfg, key, value)
         if needs_reload:
             self._reload("Settings applied. The model was reloaded.")
-        self.notify("Settings applied.")
+        self.notify("Settings saved and applied." if result["save"] else "Settings applied.")
+
+    def _save_settings(self, values: dict) -> bool:
+        """Write ``values`` to the config file; built-in defaults are removed instead."""
+        builtin = Config()
+        changes = {k: None if v == getattr(builtin, k) else v for k, v in values.items()}
+        try:
+            update_config_file(self.config_path, changes)
+        except (OSError, ValueError, TypeError) as e:
+            self.notify(f"Could not save settings: {e}", severity="error")
+            return False
+        for key, value in values.items():  # "/temp default" now means the saved value
+            setattr(self.cfg_defaults, key, value)
+        return True
 
     async def action_commands_help(self) -> None:
         await self._note(help_markdown())
