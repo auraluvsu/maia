@@ -1,9 +1,11 @@
 from textual.widgets import OptionList
 
+from aurora.commands import COMMANDS
+
 from test_slash import Env, boot, say, settle, wait_for
 
 
-ALL = ["help", "clear", "stop", "regen", "reload", "remember", "memories", "forget", "learn", "accept", "quit"]
+ALL = [c.name for c in COMMANDS]
 
 
 def box(app):
