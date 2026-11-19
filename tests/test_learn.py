@@ -105,3 +105,30 @@ async def test_learn_is_refused_while_generating(tmp_path):
         assert env.oneshots() == []
         env.app.action_stop()
         await settle(env, pilot)
+
+
+async def test_learn_max_sets_how_many_are_suggested(tmp_path):
+    env = Env(tmp_path)
+    env.set_learn("\n".join(f"- Fact {i}" for i in range(1, 15)))
+    env.app.cfg.learn_max = 8
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await chat_once(env, pilot)
+        await say(pilot, "/learn")
+        await wait_for(lambda: len(env.app.query(".note")) == 1, pilot)
+        assert env.app._pending == [f"Fact {i}" for i in range(1, 9)]
+        (argv,) = env.oneshots()
+        assert "List at most 8" in argv[argv.index("-sys") + 1]
+
+
+async def test_learn_max_is_never_over_10(tmp_path):
+    env = Env(tmp_path)
+    env.set_learn("\n".join(f"- Fact {i}" for i in range(1, 15)))
+    env.app.cfg.learn_max = 25
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await chat_once(env, pilot)
+        await say(pilot, "/learn")
+        await wait_for(lambda: len(env.app.query(".note")) == 1, pilot)
+        assert len(env.app._pending) == 10
+        (argv,) = env.oneshots()
+        assert "List at most 10" in argv[argv.index("-sys") + 1]
+        assert any("from 1 to 10" in str(n.message) for n in env.app._notifications)

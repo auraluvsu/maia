@@ -7,6 +7,7 @@ from aurora.memory import (
     FactsSource,
     MemoryStore,
     compose_system_prompt,
+    learn_limit,
     normalize,
     parse_suggestions,
     parse_summary,
@@ -128,6 +129,14 @@ def test_parse_suggestions_caps_the_count():
     text = "\n".join(f"- fact {i}" for i in range(20))
     assert len(parse_suggestions(text, [])) == 5
     assert parse_suggestions("", []) == []
+    assert parse_suggestions(text, [], limit=2) == ["fact 0", "fact 1"]
+    assert len(parse_suggestions(text, [], limit=10)) == 10
+    assert len(parse_suggestions(text, [], limit=50)) == 10  # never over 10
+
+
+def test_learn_limit_keeps_it_between_1_and_10():
+    assert [learn_limit(v) for v in (1, 7, 10, 11, 100, 0, -3)] == [1, 7, 10, 10, 10, 1, 1]
+    assert [learn_limit(v) for v in ("8", 2.5, None, True)] == [5, 5, 5, 5]  # not a count
 
 
 def chat(id_, when, summary):

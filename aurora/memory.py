@@ -26,7 +26,19 @@ DEFAULT_PATH = Path.home() / ".local" / "share" / "aurora" / "memories.md"
 # Free-form Markdown the user writes about themselves (see AboutSource).
 ABOUT_PATH = DEFAULT_PATH.with_name("about-me.md")
 MAX_FACT_CHARS = 200
-MAX_SUGGESTIONS = 5
+# How many facts /learn may suggest (the `learn_max` setting): 5 unless set, never over 10.
+DEFAULT_SUGGESTIONS = 5
+MAX_SUGGESTIONS = 10
+
+
+def learn_limit(value: object) -> int:
+    """``learn_max`` as a usable count: a whole number from 1 to MAX_SUGGESTIONS.
+
+    Out-of-range numbers are clamped; anything that isn't a whole number gives the default.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return DEFAULT_SUGGESTIONS
+    return max(1, min(value, MAX_SUGGESTIONS))
 
 HEADER = (
     "Known facts about the user, remembered from earlier sessions. "
@@ -256,11 +268,15 @@ def compose_system_prompt(
     return "\n\n".join(p for p in [base.strip(), *blocks] if p)
 
 
-def parse_suggestions(text: str, existing: list[str]) -> list[str]:
+def parse_suggestions(
+    text: str, existing: list[str], limit: int = DEFAULT_SUGGESTIONS
+) -> list[str]:
     """Pull candidate facts out of the model's answer (``- fact`` lines).
 
-    Drops blanks, "none" answers, duplicates and anything already remembered.
+    Drops blanks, "none" answers, duplicates and anything already remembered, and keeps
+    the first ``limit`` (never more than MAX_SUGGESTIONS).
     """
+    limit = learn_limit(limit)
     known = {_key(f) for f in existing}
     found: list[str] = []
     for line in text.splitlines():
@@ -273,6 +289,6 @@ def parse_suggestions(text: str, existing: list[str]) -> list[str]:
             continue
         known.add(_key(fact))
         found.append(fact)
-        if len(found) == MAX_SUGGESTIONS:
+        if len(found) == limit:
             break
     return found
