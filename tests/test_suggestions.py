@@ -221,3 +221,73 @@ async def test_ctrl_k_keeps_its_normal_edit_behavior_without_a_popup(tmp_path):
             await pilot.press("left")  # cursor before "world"
         await pilot.press("ctrl+k")  # delete to end of line, as before
         assert prompt(env.app).text == "hello "
+
+
+def shown_values(app):
+    b = box(app)
+    if not b.display:
+        return []
+    matches = prompt(app)._matches
+    return [matches[int(b.get_option_at_index(i).id)].value for i in range(b.option_count)]
+
+
+async def test_reasoning_values_complete_then_run(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "/reasoning ")
+        assert shown_values(env.app) == ["auto", "on", "off", "default"]
+        assert "always think first" in rendered(env.app)
+        await pilot.press("down", "tab")
+        await pilot.pause(0.1)
+        assert prompt(env.app).text == "/reasoning on" and not box(env.app).display
+        await pilot.press("enter")
+        await wait_for(lambda: len(env.starts()) == 2 and env.app.engine.ready, pilot)
+        argv = env.starts()[1]
+        assert argv[argv.index("-rea") + 1] == "on"
+
+
+async def test_forget_offers_memories_and_a_stray_enter_only_fills_in(tmp_path):
+    env = Env(tmp_path)
+    for i in range(1, 11):
+        env.app.memory.add(f"fact number {i}")
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "/forget ")
+        assert shown_values(env.app)[:3] == ["1", "2", "3"]
+        assert "fact number 1" in rendered(env.app)
+        await pilot.press("enter")  # fills in, does not forget
+        await pilot.pause(0.2)
+        assert prompt(env.app).text == "/forget 1"
+        assert len(env.app.memory.all()) == 10
+        assert shown_values(env.app) == ["1", "10"]  # still open: 1 is a prefix of 10
+        await pilot.press("enter")  # now it runs what is typed
+        await wait_for(lambda: len(env.app.memory.all()) == 9, pilot)
+        assert "fact number 1" not in env.app.memory.all()
+
+
+async def test_accept_offers_pending_suggestions(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "/accept ")
+        assert shown_values(env.app) == []  # nothing pending yet
+        prompt(env.app).clear()
+        env.app._pending = ["Uses Fedora", "Likes tea"]
+        await type_text(pilot, "/accept ")
+        assert shown_values(env.app) == ["all", "1", "2"]
+        assert "save all 2 suggestions" in rendered(env.app)
+
+
+async def test_model_offers_named_models_and_a_click_completes(tmp_path):
+    env = Env(tmp_path)
+    env.app.cfg.models = {"tiny": "/m/tiny.gguf", "big": "/m/big.gguf"}
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "/model ")
+        assert shown_values(env.app) == ["default", "big", "tiny"]
+        env.app.query_one("#suggestions", OptionList).action_cursor_down()
+        await pilot.pause(0.05)
+        box(env.app).action_select()
+        await pilot.pause(0.1)
+        assert prompt(env.app).text == "/model big"

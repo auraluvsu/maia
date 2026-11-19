@@ -18,7 +18,15 @@ from textual.widgets import Collapsible, Footer, Markdown, OptionList, Static, T
 from textual.widgets.option_list import Option
 from textual.worker import Worker, WorkerCancelled
 
-from .commands import COMMANDS, Invocation, Suggestion, help_markdown, parse_input, suggest
+from .commands import (
+    COMMANDS,
+    Command,
+    Invocation,
+    Suggestion,
+    help_markdown,
+    parse_input,
+    suggest,
+)
 from .config import (
     Config,
     load_config,
@@ -63,7 +71,7 @@ class PromptArea(TextArea):
             return None
 
     def on_text_area_changed(self, event: TextArea.Changed) -> None:
-        self._matches = suggest(self.text)
+        self._matches = suggest(self.text, getattr(self.app, "argument_values", None))
         box = self._box()
         if box is None:
             return
@@ -71,7 +79,10 @@ class PromptArea(TextArea):
         if not self._matches:
             box.display = False
             return
-        box.add_options([Option(_suggestion_text(m), id=str(i)) for i, m in enumerate(self._matches)])
+        width = max(len(m.value or "") for m in self._matches)
+        box.add_options(
+            [Option(_suggestion_text(m, width), id=str(i)) for i, m in enumerate(self._matches)]
+        )
         box.highlighted = 0
         box.display = True
 
@@ -117,10 +128,17 @@ class PromptArea(TextArea):
             text = self.text.strip()
             if self._matches and box is not None:
                 pick = self._matches[box.highlighted or 0]
-                if pick.command.args:  # needs arguments: complete it, don't run it bare
+                if pick.value is not None:
+                    # Fill the value in first, so a stray Enter never runs, say,
+                    # "/forget 1"; Enter again runs it once it is what's typed.
+                    if pick.completion != text:
+                        self.complete(pick.completion)
+                        return
+                elif pick.command.args:  # needs arguments: complete it, don't run it bare
                     self.complete(pick.completion)
                     return
-                text = f"/{pick.label}"
+                else:
+                    text = f"/{pick.label}"
             if text:
                 self.post_message(self.Submitted(text))
                 self.clear()
@@ -152,8 +170,14 @@ _SUMMARY_WIDTH = max(len(c.summary) for c in COMMANDS)
 _HEAD_WIDTH = max(len(f"/{c.name} {c.args}".rstrip()) for c in COMMANDS) + 1
 
 
-def _suggestion_text(m: Suggestion) -> Text:
+def _suggestion_text(m: Suggestion, value_width: int = 0) -> Text:
     row = Text()
+    if m.value is not None:  # an argument value: "/forget 2   Uses Fedora"
+        row.append(f"/{m.label} ", style="dim")
+        row.append(m.value.ljust(value_width), style="bold")
+        if m.hint:
+            row.append(f"   {m.hint}", style="dim")
+        return row
     row.append(f"/{m.label}", style="bold")
     hint = f" {m.command.args}" if m.command.args else ""
     row.append(hint.ljust(_HEAD_WIDTH - len(m.label) - 1), style="dim")
@@ -161,6 +185,11 @@ def _suggestion_text(m: Suggestion) -> Text:
     if m.command.key:
         row.append(f"   {m.command.key}", style="dim italic")
     return row
+
+
+def _snippet(text: str, width: int = 60) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= width else text[: width - 1] + "…"
 
 
 class UserMessage(Horizontal):
@@ -467,6 +496,22 @@ class AuroraApp(App):
             self.notify("Still generating (Ctrl+Q to stop)", severity="warning")
         else:
             self._reload("The model was restarted.")
+
+    # ---- argument suggestions -----------------------------------------------
+    def argument_values(self, cmd: Command) -> list[tuple[str, str]]:
+        """Values for the suggestion list that depend on what Aurora holds right now."""
+        if cmd.name == "forget":
+            return [(str(i), _snippet(f)) for i, f in enumerate(self.memory.all(), 1)]
+        if cmd.name == "accept" and self._pending:
+            n = len(self._pending)
+            every = [("all", f"save all {n} suggestions")] if n > 1 else []
+            return every + [(str(i), _snippet(f)) for i, f in enumerate(self._pending, 1)]
+        if cmd.name == "model":
+            return [
+                (name, "loaded" if name == self.model_name else path)
+                for name, path in sorted(self.cfg.models.items())
+            ]
+        return []
 
     # ---- settings (/system, /temp, /reasoning, /model) -------------------
     def _apply_setting(self, attr: str, value: object, done: str) -> None:
