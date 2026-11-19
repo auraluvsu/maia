@@ -44,12 +44,20 @@ or generating.
 | `/stop`         | Stop the reply that is generating                 | `Ctrl+Q` |
 | `/regen`        | Replace the last reply with a freshly generated one |        |
 | `/reload`       | Restart the model, keeping the chat (e.g. after a crash) |   |
+| `/system [text]` | Show or replace the system prompt                |          |
+| `/temp [0-2]`   | Show or set the temperature                       |          |
+| `/reasoning [auto\|on\|off]` | Show or set whether the model thinks first |    |
+| `/model [name\|path]` | Show or switch the model (`[models]` names or a `.gguf` path) | |
 | `/remember <fact>` | Remember a fact about you for future chats     |          |
 | `/memories`     | List what Aurora remembers                        |          |
 | `/forget <number>` | Forget a remembered fact by its number         |          |
 | `/learn`        | Suggest facts worth remembering from this chat    |          |
 | `/accept <numbers\|all>` | Save suggested facts (e.g. `/accept 1 3`) |          |
 | `/quit`, `/exit`| Quit Aurora                                       | `Ctrl+C` |
+
+`/system`, `/temp`, `/reasoning` and `/model` show the current value when given nothing,
+and accept `default` to go back to the value in your config file. A change reloads the
+model with the chat restored. It lasts for this session; the config file is never written.
 
 - **Suggestions.** Typing `/` opens a list above the message box that narrows as you
   type (`/cl` leaves just `/clear`):
@@ -116,6 +124,7 @@ Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
 | `max_tokens`     | unset                        | Passed as `-n`                                       |
 | `reasoning`      | `"auto"`                     | `-rea`: `auto`, `on`, or `off` (hide thinking)       |
 | `cli_args`       | `[]`                         | Extra flags, e.g. `["-c", "8192", "-ngl", "99"]`     |
+| `models`         | `{}`                         | Names for `/model`: `[models]` then `small = "~/m/small.gguf"` |
 | `memory`         | `true`                       | Turn long-term memory on or off                      |
 | `memory_path`    | `~/.local/share/aurora/memories.md` | Where the facts are stored                    |
 | `memory_budget_chars` | `1200`                  | Most the facts may add to the system prompt          |
@@ -247,15 +256,13 @@ headless end-to-end runs.
 
 Roughly in the order planned:
 
-1. **More slash commands.** Commands that take arguments now work (`/remember`, `/forget`,
-   `/accept`). Next are `/system`, `/temp`, `/reasoning` and `/model`, which reuse the
-   model reload, which now keeps the chat. The suggestion list could also offer argument values.
+1. **Argument suggestions.** `/system`, `/temp`, `/reasoning` and `/model` are done; the
+   suggestion list could offer their values (and memory numbers for `/forget`).
 2. **Memory, next steps.** Past chats as a second `MemorySource` (summaries or search), and
    relevance search once the list of facts is long.
 3. **Saved conversations.** Persist and reload chats, with a simple picker.
 4. **Sturdier turn detection.** Replace the idle-timer heuristic if a more reliable
    end-of-turn signal turns up (a sentinel or structured output mode).
-5. **Settings from inside the app.** Edit system prompt, temperature and reasoning
-   without restarting.
+5. **Settings screen.** The settings commands exist; a modal to see and edit them together.
 6. **Polish.** Per-reply timing and token stats, copy-last-reply, scroll shortcuts,
    and a look at the interface in a real terminal.

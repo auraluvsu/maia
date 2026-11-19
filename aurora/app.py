@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import inspect
 import os
 import time
@@ -18,7 +19,14 @@ from textual.widgets.option_list import Option
 from textual.worker import Worker, WorkerCancelled
 
 from .commands import COMMANDS, Invocation, Suggestion, find, help_markdown, parse_input, suggest
-from .config import Config, load_config
+from .config import (
+    Config,
+    load_config,
+    model_label,
+    parse_reasoning,
+    parse_temperature,
+    resolve_model,
+)
 from .engine import EngineError, LlamaCli
 from .history import build as build_history, format_turns
 from .memory import FactsSource, MemoryStore, compose_system_prompt, parse_suggestions
@@ -235,12 +243,15 @@ class AuroraApp(App):
     def __init__(self, cfg: Config | None = None) -> None:
         super().__init__()
         self.cfg = cfg or load_config()
+        # The settings as loaded, for "/temp default" and friends. Runtime changes
+        # (/system, /temp, /reasoning, /model) only touch self.cfg, never the file.
+        self.cfg_defaults = dataclasses.replace(self.cfg)
         self.engine = LlamaCli(self.cfg)
         self.engine.on_exit = self._engine_exited
         self.memory = MemoryStore(self.cfg.memory_path)
         # Where memories come from. Past chats could be added as another source.
         self.memory_sources = [FactsSource(self.memory)] if self.cfg.memory else []
-        self.model_name = Path(os.path.expanduser(self.cfg.model_path)).stem
+        self.model_name = model_label(self.cfg.model_path, self.cfg.models)
         self.theme = "ansi-dark"  # use the terminal's own colors and background
         self._gen: Worker | None = None
         self._booter: Worker | None = None
@@ -455,6 +466,104 @@ class AuroraApp(App):
             self.notify("Still generating (Ctrl+Q to stop)", severity="warning")
         else:
             self._reload("The model was restarted.")
+
+    # ---- settings (/system, /temp, /reasoning, /model) -------------------
+    def _apply_setting(self, attr: str, value: object, done: str) -> None:
+        """Set ``cfg.<attr>`` and reload so llama cli picks it up (chat kept)."""
+        if getattr(self.cfg, attr) == value:
+            self.notify(f"{done.removesuffix('.')}, already.")
+        elif self._can_reload():
+            setattr(self.cfg, attr, value)
+            self.notify(done)
+            self._reload(f"{done} The model was reloaded.")
+
+    async def action_temp(self, text: str) -> None:
+        def show(t: float | None) -> str:
+            return "the model's default" if t is None else f"{t:g}"
+
+        if not text:
+            await self._note(
+                f"**Temperature:** {show(self.cfg.temperature)}\n\n"
+                "`/temp <0-2>` changes it (lower is more focused, higher more varied); "
+                f"`/temp default` goes back to {show(self.cfg_defaults.temperature)}."
+            )
+            return
+        try:
+            value = (
+                self.cfg_defaults.temperature if text.lower() == "default" else parse_temperature(text)
+            )
+        except ValueError as e:
+            self.notify(f"{e}. Usage: /temp <0-2> or /temp default", severity="warning")
+            return
+        self._apply_setting("temperature", value, f"Temperature set to {show(value)}.")
+
+    async def action_reasoning(self, text: str) -> None:
+        if not text:
+            await self._note(
+                f"**Reasoning:** {self.cfg.reasoning or 'auto'}\n\n"
+                "`/reasoning on` always thinks first, `off` never does, `auto` leaves it to "
+                f"the model; `/reasoning default` goes back to {self.cfg_defaults.reasoning or 'auto'}."
+            )
+            return
+        try:
+            value = (
+                self.cfg_defaults.reasoning if text.lower() == "default" else parse_reasoning(text)
+            )
+        except ValueError as e:
+            self.notify(f"{e}. Usage: /reasoning auto|on|off", severity="warning")
+            return
+        self._apply_setting("reasoning", value, f"Reasoning set to {value or 'auto'}.")
+
+    async def action_system(self, text: str) -> None:
+        if not text:
+            current = self.cfg.system_prompt
+            shown = (
+                "```text\n" + current.replace("`", "'") + "\n```" if current else "*none*"
+            )
+            await self._note(
+                f"**System prompt:**\n\n{shown}\n\n"
+                "`/system <text>` replaces it, `/system default` goes back to the one in "
+                "your config file. Remembered facts are added to it either way."
+            )
+            return
+        value = self.cfg_defaults.system_prompt if text.lower() == "default" else text
+        self._apply_setting("system_prompt", value, "System prompt updated.")
+
+    async def action_model(self, text: str) -> None:
+        aliases = self.cfg.models
+        if not text:
+            rows = "\n".join(
+                f"- `{name}`: {path}" + (" (loaded)" if name == self.model_name else "")
+                for name, path in sorted(aliases.items())
+            )
+            known = (
+                f"\n\n**Named models** (`[models]` in the config file):\n\n{rows}"
+                if rows
+                else "\n\nName models in the config file to switch by name:\n"
+                "`[models]` then `small = \"~/models/small.gguf\"`."
+            )
+            await self._note(
+                f"**Model:** {self.model_name}\n\n`{self.cfg.model_path}`{known}\n\n"
+                "`/model <name or path>` switches, `/model default` goes back to the one "
+                "in your config file."
+            )
+            return
+        try:
+            path = (
+                self.cfg_defaults.model_path
+                if text.lower() == "default"
+                else resolve_model(text, aliases)
+            )
+        except ValueError as e:
+            self.notify(f"{e}.", severity="warning")
+            return
+        if os.path.expanduser(path) == os.path.expanduser(self.cfg.model_path):
+            self.notify(f"{self.model_name} is loaded already.")
+        elif self._can_reload():
+            self.cfg.model_path = path
+            self.model_name = model_label(path, aliases)
+            self.notify(f"Switching to {self.model_name}…")
+            self._reload(f"Switched to {self.model_name}.")
 
     async def action_commands_help(self) -> None:
         await self._note(help_markdown())

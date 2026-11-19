@@ -1,9 +1,11 @@
 from textual.widgets import OptionList
 
+from aurora.commands import COMMANDS
+
 from test_slash import Env, boot, say, settle, wait_for
 
 
-ALL = ["help", "clear", "stop", "regen", "reload", "remember", "memories", "forget", "learn", "accept", "quit"]
+ALL = [c.name for c in COMMANDS]
 
 
 def box(app):
@@ -17,6 +19,11 @@ def prompt(app):
 def shown(app):
     b = box(app)
     return [b.get_option_at_index(i).id for i in range(b.option_count)] if b.display else []
+
+
+def rendered(app):
+    rows = ["".join(s.text for s in strip) for strip in app.screen._compositor.render_strips()]
+    return "\n".join(rows)
 
 
 async def type_text(pilot, text):
@@ -60,11 +67,23 @@ async def test_popup_rows_really_render_on_screen(tmp_path):
     async with env.app.run_test(size=(100, 30)) as pilot:
         await boot(env, pilot)
         await type_text(pilot, "/")
-        rows = ["".join(s.text for s in strip) for strip in env.app.screen._compositor.render_strips()]
-        screen = "\n".join(rows)
-        for name in ("/help", "/clear", "/stop", "/regen", "/reload", "/remember <fact>", "/memories", "/forget <number>", "/learn", "/accept <numbers|all>", "/quit"):
+        screen = rendered(env.app)
+        for name in ("/help", "/clear", "/stop", "/regen", "/reload", "/remember <fact>"):
             assert name in screen, name
         assert "Clear the chat" in screen and "Ctrl+L" in screen
+
+
+async def test_long_list_scrolls_to_the_highlight(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "/")
+        assert box(env.app).size.height <= 10  # capped, not one row per command
+        for _ in range(len(ALL) - 1):
+            await pilot.press("ctrl+j")
+        await pilot.pause(0.1)
+        assert box(env.app).highlighted == len(ALL) - 1
+        assert "/quit" in rendered(env.app)  # scrolled into view
 
 
 async def test_enter_runs_the_first_suggestion_by_default(tmp_path):
