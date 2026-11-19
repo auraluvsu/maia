@@ -212,3 +212,86 @@ ChatPicker {
     color: ansi_bright_black;
     padding: 0 1;
 }
+
+/* ---- settings screen (/settings) -------------------------------------- */
+SettingsScreen {
+    align: center middle;
+    background: ansi_default;
+}
+
+#settings {
+    width: 90%;
+    max-width: 100;
+    height: auto;
+    max-height: 100%;
+    overflow-y: auto;
+    padding: 0 1;
+    border: round ansi_magenta;
+    background: ansi_default;
+}
+
+#settings-title {
+    text-style: bold;
+    padding: 0 1;
+}
+
+#settings-grid {
+    grid-size: 2;
+    grid-columns: 22 1fr;
+    grid-rows: 3;
+    height: auto;
+}
+
+#settings .label {
+    padding: 1 1 0 1;
+}
+
+#settings Input {
+    background: ansi_default;
+    border: round ansi_bright_black;
+}
+
+#settings Select {
+    background: ansi_default;
+}
+
+#settings SelectCurrent {
+    background: ansi_default;
+    border: round ansi_bright_black;
+}
+
+#settings Input:focus, #settings Select:focus > SelectCurrent, #settings TextArea:focus {
+    border: round ansi_magenta;
+}
+
+#settings SelectOverlay {
+    background: ansi_default;
+    border: round ansi_magenta;
+}
+
+#system_prompt {
+    height: 5;
+    border: round ansi_bright_black;
+    background: ansi_default;
+}
+
+#settings-info, #settings-help {
+    color: ansi_bright_black;
+    padding: 0 1;
+}
+
+#settings-error {
+    display: none;
+    color: ansi_red;
+    text-style: bold;
+    padding: 0 1;
+}
+
+#settings-buttons {
+    height: auto;
+    padding: 0 1;
+}
+
+#settings-buttons Button {
+    margin: 0 1 0 0;
+}

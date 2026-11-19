@@ -16,7 +16,18 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.screen import ModalScreen
-from textual.widgets import Collapsible, Footer, Markdown, OptionList, Static, TextArea
+from textual.containers import Grid
+from textual.widgets import (
+    Button,
+    Collapsible,
+    Footer,
+    Input,
+    Markdown,
+    OptionList,
+    Select,
+    Static,
+    TextArea,
+)
 from textual.widgets.option_list import Option
 from textual.worker import Worker, WorkerCancelled
 
@@ -30,6 +41,7 @@ from .commands import (
     parse_input,
     suggest,
 )
+from . import config as _config
 from .config import (
     Config,
     load_config,
@@ -366,6 +378,110 @@ class ChatPicker(ModalScreen[str | None]):
         self.dismiss(None)
 
 
+# What the settings screen edits; changing any but show_stats reloads llama cli.
+SETTINGS_FIELDS = ("temperature", "max_tokens", "reasoning", "system_prompt", "show_stats")
+RELOAD_FIELDS = ("temperature", "max_tokens", "reasoning", "system_prompt")
+
+
+class SettingsScreen(ModalScreen[dict | None]):
+    """See the settings in use and change the common ones.
+
+    Dismisses with ``{"values": {...}, "save": bool}`` (Apply) or None (Esc).
+    """
+
+    BINDINGS = [
+        Binding("escape", "cancel", "Cancel", show=False),
+    ]
+
+    def __init__(self, cfg: Config, config_path: Path, model_name: str) -> None:
+        super().__init__()
+        self.cfg = cfg
+        self.config_path = config_path
+        self.model_name = model_name
+
+    def compose(self) -> ComposeResult:
+        c = self.cfg
+        where = str(self.config_path).replace(str(Path.home()), "~", 1)
+        with Vertical(id="settings"):
+            yield Static("Settings", id="settings-title")
+            with Grid(id="settings-grid"):
+                yield Static("Temperature", classes="label")
+                yield Input(
+                    "" if c.temperature is None else f"{c.temperature:g}",
+                    placeholder="model default (0-2)", id="temperature",
+                )
+                yield Static("Max tokens", classes="label")
+                yield Input(
+                    "" if c.max_tokens is None else str(c.max_tokens),
+                    placeholder="no limit", id="max_tokens", type="integer",
+                )
+                yield Static("Reasoning", classes="label")
+                yield Select(
+                    [("auto: the model decides", "auto"), ("on: always think first", "on"),
+                     ("off: never think", "off")],
+                    value=c.reasoning or "auto", allow_blank=False, id="reasoning",
+                )
+                yield Static("Stats under replies", classes="label")
+                yield Select(
+                    [("shown", True), ("hidden", False)],
+                    value=c.show_stats, allow_blank=False, id="show_stats",
+                )
+            yield Static("System prompt", classes="label")
+            yield TextArea(c.system_prompt, id="system_prompt", soft_wrap=True)
+            yield Static(
+                f"Model: {self.model_name} (/model to switch) · memory budget "
+                f"{c.memory_budget_chars} · extra flags {' '.join(c.cli_args) or 'none'}\n"
+                f"Config file: {where}" + ("" if self.config_path.exists() else " (not created yet)"),
+                id="settings-info", markup=False,
+            )
+            yield Static("", id="settings-error")
+            with Horizontal(id="settings-buttons"):
+                yield Button("Apply", id="apply", variant="primary")
+                yield Button("Cancel", id="cancel")
+            yield Static("Tab moves · Apply: for this session · Esc cancels", id="settings-help")
+
+    def on_mount(self) -> None:
+        self.query_one("#temperature").focus()
+
+    def _read(self) -> dict:
+        """The form's values, validated; raises ValueError with a message for the user."""
+        temp_text = self.query_one("#temperature", Input).value.strip()
+        tokens_text = self.query_one("#max_tokens", Input).value.strip()
+        try:
+            temperature = parse_temperature(temp_text) if temp_text else None
+        except ValueError as e:
+            raise ValueError(f"Temperature: {e}.") from None
+        if tokens_text and (not tokens_text.isdigit() or int(tokens_text) < 1):
+            raise ValueError("Max tokens: a whole number above 0, or empty for no limit.")
+        return {
+            "temperature": temperature,
+            "max_tokens": int(tokens_text) if tokens_text else None,
+            "reasoning": self.query_one("#reasoning", Select).value,
+            "system_prompt": self.query_one("#system_prompt", TextArea).text.strip(),
+            "show_stats": self.query_one("#show_stats", Select).value,
+        }
+
+    def action_submit(self, save: bool) -> None:
+        try:
+            values = self._read()
+        except ValueError as e:
+            error = self.query_one("#settings-error", Static)
+            error.update(str(e))
+            error.display = True
+            return
+        self.dismiss({"values": values, "save": save})
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        if event.button.id == "cancel":
+            self.action_cancel()
+        else:
+            self.action_submit(event.button.id == "save")
+
+
 class UserMessage(Horizontal):
     """Your message: a bubble pushed to the right edge (plain text, not Markdown)."""
 
@@ -455,9 +571,12 @@ class AuroraApp(App):
         Binding("ctrl+end", "chat_scroll('end')", "End of chat", priority=True, show=False),
     ]
 
-    def __init__(self, cfg: Config | None = None) -> None:
+    def __init__(self, cfg: Config | None = None, config_path: Path | None = None) -> None:
         super().__init__()
-        self.cfg = cfg or load_config()
+        # Where /settings saves; looked up now (not at import) so tests can redirect it.
+        config_path = config_path or _config.CONFIG_PATH
+        self.config_path = config_path
+        self.cfg = cfg or load_config(config_path)
         # The settings as loaded, for "/temp default" and friends. Runtime changes
         # (/system, /temp, /reasoning, /model) only touch self.cfg, never the file.
         self.cfg_defaults = dataclasses.replace(self.cfg)
@@ -984,6 +1103,27 @@ class AuroraApp(App):
             "home": lambda: chat.scroll_home(animate=False),
             "end": lambda: chat.scroll_end(animate=False),
         }[where]()
+
+    def action_settings(self) -> None:
+        screen = SettingsScreen(self.cfg, self.config_path, self.model_name)
+        self.push_screen(screen, self._settings_done)
+
+    def _settings_done(self, result: dict | None) -> None:
+        if result is None:
+            return
+        values: dict = result["values"]
+        changed = {k: v for k, v in values.items() if getattr(self.cfg, k) != v}
+        if not changed:
+            self.notify("Nothing changed.")
+            return
+        needs_reload = any(k in RELOAD_FIELDS for k in changed)
+        if needs_reload and not self._can_reload():
+            return
+        for key, value in changed.items():
+            setattr(self.cfg, key, value)
+        if needs_reload:
+            self._reload("Settings applied. The model was reloaded.")
+        self.notify("Settings applied.")
 
     async def action_commands_help(self) -> None:
         await self._note(help_markdown())

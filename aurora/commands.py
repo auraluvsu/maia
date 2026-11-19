@@ -55,6 +55,7 @@ COMMANDS: tuple[Command, ...] = (
         ),
     ),
     Command("model", "Show or switch the model", "model", args="[name|path]", values=(_DEFAULT,)),
+    Command("settings", "See and change settings in one place", "settings", aliases=("config",)),
     Command("remember", "Remember a fact about you for future chats", "remember", args="<fact>"),
     Command("memories", "List what Aurora remembers", "memories"),
     Command("forget", "Forget a remembered fact by its number", "forget", args="<number>"),
