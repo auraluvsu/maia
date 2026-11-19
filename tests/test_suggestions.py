@@ -18,7 +18,10 @@ def prompt(app):
 
 def shown(app):
     b = box(app)
-    return [b.get_option_at_index(i).id for i in range(b.option_count)] if b.display else []
+    if not b.display:
+        return []
+    matches = prompt(app)._matches
+    return [matches[int(b.get_option_at_index(i).id)].label for i in range(b.option_count)]
 
 
 def rendered(app):

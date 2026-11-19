@@ -18,7 +18,7 @@ from textual.widgets import Collapsible, Footer, Markdown, OptionList, Static, T
 from textual.widgets.option_list import Option
 from textual.worker import Worker, WorkerCancelled
 
-from .commands import COMMANDS, Invocation, Suggestion, find, help_markdown, parse_input, suggest
+from .commands import COMMANDS, Invocation, Suggestion, help_markdown, parse_input, suggest
 from .config import (
     Config,
     load_config,
@@ -71,7 +71,7 @@ class PromptArea(TextArea):
         if not self._matches:
             box.display = False
             return
-        box.add_options([Option(_suggestion_text(m), id=m.label) for m in self._matches])
+        box.add_options([Option(_suggestion_text(m), id=str(i)) for i, m in enumerate(self._matches)])
         box.highlighted = 0
         box.display = True
 
@@ -80,15 +80,16 @@ class PromptArea(TextArea):
         if (box := self._box()) is not None:
             box.display = False
 
-    def complete(self, label: str) -> None:
-        """Replace the text with ``/label`` and put the cursor after it.
-
-        A command that takes arguments gets a trailing space, ready for them.
-        """
-        cmd = find(label)
-        self.load_text(f"/{label}" + (" " if cmd is not None and cmd.args else ""))
+    def complete(self, text: str) -> None:
+        """Replace the text with ``text`` and put the cursor at the end."""
+        self.load_text(text)
         self.move_cursor(self.document.end)
         self.focus()
+
+    def pick(self, index: int) -> None:
+        """Complete to suggestion number ``index`` (as clicked in the list)."""
+        if 0 <= index < len(self._matches):
+            self.complete(self._matches[index].completion)
 
     # ---- keys ------------------------------------------------------------
     async def _on_key(self, event: events.Key) -> None:
@@ -102,7 +103,7 @@ class PromptArea(TextArea):
             if event.key == "tab":
                 event.prevent_default()
                 event.stop()
-                self.complete(self._matches[box.highlighted or 0].label)
+                self.complete(self._matches[box.highlighted or 0].completion)
                 return
             if event.key == "escape":
                 event.prevent_default()
@@ -117,7 +118,7 @@ class PromptArea(TextArea):
             if self._matches and box is not None:
                 pick = self._matches[box.highlighted or 0]
                 if pick.command.args:  # needs arguments: complete it, don't run it bare
-                    self.complete(pick.label)
+                    self.complete(pick.completion)
                     return
                 text = f"/{pick.label}"
             if text:
@@ -388,8 +389,8 @@ class AuroraApp(App):
         self._gen = self._generate(self.engine.ask(parsed), reply)
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
-        if event.option.id:
-            self.query_one("#prompt", PromptArea).complete(event.option.id)
+        if event.option.id is not None:
+            self.query_one("#prompt", PromptArea).pick(int(event.option.id))
 
     async def _run_command(self, inv: Invocation) -> None:
         if inv.command is None:

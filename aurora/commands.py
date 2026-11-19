@@ -83,6 +83,14 @@ class Suggestion:
     label: str  # the name to complete to, without the slash (a command name or alias)
     command: Command
 
+    @property
+    def completion(self) -> str:
+        """What the message box holds after choosing this suggestion.
+
+        A command that takes arguments gets a trailing space, ready for them.
+        """
+        return f"/{self.label}" + (" " if self.command.args else "")
+
 
 # Only a lone, still-being-typed command word gets suggestions: "/", "/cl", "/qu".
 _PARTIAL = re.compile(r"^/([A-Za-z0-9_-]*)$")
