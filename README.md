@@ -43,6 +43,7 @@ or generating.
 | `/clear`        | Clear the chat and the model's memory of it       | `Ctrl+L` |
 | `/stop`         | Stop the reply that is generating                 | `Ctrl+Q` |
 | `/regen`        | Replace the last reply with a freshly generated one |        |
+| `/reload`       | Restart the model, keeping the chat (e.g. after a crash) |   |
 | `/remember <fact>` | Remember a fact about you for future chats     |          |
 | `/memories`     | List what Aurora remembers                        |          |
 | `/forget <number>` | Forget a remembered fact by its number         |          |
@@ -177,6 +178,12 @@ the CLI's terminal output, so the engine has to parse it (below).
   while it is suspended at a `yield`. The app therefore calls `engine.interrupt()`
   explicitly, which sends `SIGINT` and drains output to the next prompt. `ask()`
   also self-heals: if a previous turn was abandoned it interrupts first.
+- **When `llama cli` dies.** A task waits on the process, so a crash, an out-of-memory
+  kill or a `kill -9` is noticed even between replies. Aurora posts a note saying how it
+  ended (`was killed (SIGKILL), possibly out of memory`, `crashed (SIGSEGV)`, `exited
+  with code 1`) with `llama cli`'s last error lines from stderr, which is piped and
+  drained for this (a failed load shows the real reason, such as a corrupt GGUF). The chat
+  stays on screen; `/reload` restarts the model and gives it the conversation back.
 - **End-of-reply detection.** A turn is over when the output ends with `\n\n> `, then
   goes quiet for 0.35 s (`IDLE` in `engine.py`), and `llama cli` is really waiting for
   input: its main thread is blocked in `read` on stdin, as seen in `/proc/<pid>/syscall`

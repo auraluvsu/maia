@@ -37,6 +37,11 @@ ad357dc Add README with architecture, config and next steps
   while suspended at a `yield`, so the model kept generating into the next turn. Fix:
   explicit `engine.interrupt()` (SIGINT + drain to the next prompt), called by the app.
 - **Clear bug (fixed).** Ctrl+L during a reply crashed with `WorkerCancelled`.
+- **Crash recovery (#13).** The engine watches `llama cli` exit, records why
+  (`describe_exit`) and its last stderr error lines (`error_lines`, ANSI stripped: the log
+  is coloured even with `-co off`). The app shows a note and a red status; `/reload`
+  restarts and restores the chat. Checked with the real model: `kill -9` mid-reply,
+  `/reload` in about 3 s, and it still knew a fact from before the crash.
 - **Thinking.** Gemma emits `[Start thinking]` / `[End thinking]`. Shown in a collapsible
   block that stays open while thinking, then collapses to "Thought for Ns".
   `reasoning` defaults to `auto`; `off` hides thinking.
@@ -50,7 +55,7 @@ ad357dc Add README with architecture, config and next steps
 `Enter` send · `Ctrl+J` newline · `Ctrl+Q` stop · `Ctrl+L` clear · `Ctrl+C` quit
 
 Slash commands (typed in the message box, never sent to the model): `/help`, `/clear`,
-`/stop`, `/regen`, `/remember`, `/memories`, `/forget`, `/learn`, `/accept`, `/quit` (alias `/exit`). `//text` sends a literal leading slash.
+`/stop`, `/regen`, `/reload`, `/remember`, `/memories`, `/forget`, `/learn`, `/accept`, `/quit` (alias `/exit`). `//text` sends a literal leading slash.
 Typing `/` opens a suggestion list: `↑`/`↓` or `Ctrl+K`/`Ctrl+J` (vim-style) choose, `Tab` complete,
 `Enter` run, `Esc` close.
 The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.

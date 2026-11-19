@@ -1,4 +1,6 @@
+import asyncio
 import os
+import signal
 import stat
 import sys
 import textwrap
@@ -10,7 +12,9 @@ from aurora.engine import (
     EngineError,
     LlamaCli,
     build_command,
+    describe_exit,
     encode_prompt,
+    error_lines,
     parse_syscall,
     split_reply,
     waiting_on_stdin,
@@ -325,5 +329,144 @@ async def test_load_text_reports_failure(tmp_path, monkeypatch):
         monkeypatch.setattr("tempfile.mkstemp", lambda **k: (__import__("os").open(str(tmp_path / "has space.txt"), 65), str(tmp_path / "has space.txt")))
         assert await eng.load_text("x") is False  # a path with a space cannot be /read
         assert env.received() == []
+    finally:
+        await eng.stop()
+
+
+def test_describe_exit():
+    assert describe_exit(0) == "exited"
+    assert describe_exit(3) == "exited with code 3"
+    assert describe_exit(-9) == "was killed (SIGKILL), possibly out of memory"
+    assert describe_exit(-11) == "crashed (SIGSEGV)"
+    assert describe_exit(-15) == "was stopped by SIGTERM"
+    assert describe_exit(None) == "stopped"
+
+
+@pytest.fixture
+def crash_cfg(tmp_path, fake_cfg):
+    """A llama cli that kills itself (as the OOM killer would) on "die"."""
+    exe = tmp_path / "crashllama"
+    exe.write_text(textwrap.dedent(f"""\
+        #!{sys.executable}
+        import os, signal, sys, time
+        sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
+        for line in sys.stdin:
+            if line.startswith("die"):
+                sys.stdout.write("half a rep"); sys.stdout.flush(); time.sleep(0.1)
+                os.kill(os.getpid(), signal.SIGKILL)
+            sys.stdout.write("ok\\n\\n> "); sys.stdout.flush()
+        """))
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    fake_cfg.cli_bin = str(exe)
+    return fake_cfg
+
+
+async def test_crash_mid_reply_is_reported_and_recoverable(crash_cfg):
+    eng = LlamaCli(crash_cfg)
+    seen = []
+    eng.on_exit = seen.append
+    await eng.start()
+    try:
+        with pytest.raises(EngineError, match=r"killed \(SIGKILL\), possibly out of memory"):
+            await collect(eng, "die")
+        await asyncio.sleep(0.1)
+        assert not eng.ready
+        assert seen == ["llama cli was killed (SIGKILL), possibly out of memory"]
+        assert eng.exit_reason == seen[0]
+        await eng.restart()
+        assert eng.ready and eng.exit_reason is None
+        assert await collect(eng, "hi") == "ok"
+    finally:
+        await eng.stop()
+    assert len(seen) == 1  # a requested stop is not a crash
+
+
+async def test_crash_while_idle_is_noticed(crash_cfg):
+    eng = LlamaCli(crash_cfg)
+    seen = []
+    eng.on_exit = seen.append
+    await eng.start()
+    try:
+        os.kill(eng.proc.pid, signal.SIGSEGV)
+        for _ in range(50):
+            if seen:
+                break
+            await asyncio.sleep(0.05)
+        assert seen == ["llama cli crashed (SIGSEGV)"] and not eng.ready
+        with pytest.raises(EngineError, match="crashed"):
+            await collect(eng, "hi")  # refused with the reason, not hung
+        await eng.restart()
+        assert await collect(eng, "hi") == "ok"
+    finally:
+        await eng.stop()
+
+
+def test_error_lines_picks_llama_cpp_errors_without_timestamps():
+    stderr = [
+        "0.00.100.000 I loading model",
+        "0.00.256.167 E common_fit_params: failed to load model",
+        "0.00.256.180 E gguf_init_from_reader: invalid magic characters: 'xx', expected 'GGUF'",
+        "0.00.256.186 E llama_model_load_from_file_impl: failed to load model",
+        "0.00.256.186 E llama_model_load_from_file_impl: failed to load model",
+        "llama_server exited with code 1",
+    ]
+    assert error_lines(stderr) == (
+        "common_fit_params: failed to load model\n"
+        "gguf_init_from_reader: invalid magic characters: 'xx', expected 'GGUF'\n"
+        "llama_model_load_from_file_impl: failed to load model"
+    )
+    assert error_lines(stderr, limit=1) == "llama_model_load_from_file_impl: failed to load model"
+    assert error_lines(["", "plain", "last words"]) == "plain\nlast words"
+    assert error_lines([]) == ""
+
+
+def test_error_lines_ignores_colour_codes():
+    # As the real llama cli writes them into a pipe, even with "-co off".
+    stderr = [
+        "\x1b[0m\x1b[34m0.00.166.813\x1b[0m \x1b[31mE srv    load_model: failed to load model",
+        "\x1b[0mllama_server exited with code 1",
+    ]
+    assert error_lines(stderr) == "srv    load_model: failed to load model"
+
+
+async def test_failed_load_reports_llama_cli_errors(tmp_path, fake_cfg):
+    exe = tmp_path / "badmodel"
+    exe.write_text(textwrap.dedent(f"""\
+        #!{sys.executable}
+        import sys
+        sys.stdout.write("Loading model... "); sys.stdout.flush()
+        sys.stderr.write("0.00.256.180 E gguf_init_from_reader: invalid magic characters\\n")
+        sys.exit(1)
+        """))
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    fake_cfg.cli_bin = str(exe)
+    eng = LlamaCli(fake_cfg)
+    try:
+        with pytest.raises(EngineError, match="exited with code 1") as err:
+            await eng.start()
+        assert err.value.details == "gguf_init_from_reader: invalid magic characters"
+    finally:
+        await eng.stop()
+
+
+async def test_chatty_stderr_does_not_block_llama_cli(tmp_path, fake_cfg):
+    """stderr is a pipe now; it must be drained or llama cli would stall on a full one."""
+    exe = tmp_path / "chatty"
+    exe.write_text(textwrap.dedent(f"""\
+        #!{sys.executable}
+        import sys
+        sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
+        for line in sys.stdin:
+            for _ in range(2000):
+                sys.stderr.write("0.1.2.3 I " + "x" * 200 + "\\n")
+            sys.stderr.flush()
+            sys.stdout.write("ok\\n\\n> "); sys.stdout.flush()
+        """))
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    fake_cfg.cli_bin = str(exe)
+    eng = LlamaCli(fake_cfg)
+    await eng.start()
+    try:
+        assert await asyncio.wait_for(collect(eng, "hi"), timeout=10) == "ok"
     finally:
         await eng.stop()
