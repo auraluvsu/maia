@@ -15,6 +15,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
+from textual.screen import ModalScreen
 from textual.widgets import Collapsible, Footer, Markdown, OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 from textual.worker import Worker, WorkerCancelled
@@ -279,6 +280,79 @@ class ChatLog(VerticalScroll):
             prompt = self.screen.query_one("#prompt", PromptArea)
             prompt.focus()
             prompt.insert(event.character)
+
+
+class ChatPicker(ModalScreen[str | None]):
+    """Saved chats, newest first: Enter resumes, d twice deletes, Esc closes.
+
+    Dismisses with the chosen chat's id, or None.
+    """
+
+    BINDINGS = [
+        Binding("escape", "dismiss_none", "Close", show=False),
+        Binding("d,delete", "delete", "Delete", show=False),
+    ]
+
+    def __init__(self, store: ChatStore, current: str | None = None) -> None:
+        super().__init__()
+        self.store = store
+        self.current = current
+        self.chats: list[Chat] = []
+        self._armed: str | None = None  # id awaiting a second "d"
+        self.deleted: list[str] = []
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="picker"):
+            yield Static("Saved chats", id="picker-title")
+            yield OptionList(id="picker-list")
+            yield Static("Enter resume · d delete · Esc close", id="picker-help")
+
+    def on_mount(self) -> None:
+        self._refresh()
+        self.query_one("#picker-list").focus()
+
+    def _row(self, c: Chat) -> Text:
+        row = Text()
+        row.append(c.title or c.id, style="bold")
+        row.append(f"   {_when(c.updated)} · {len(c.messages)} messages", style="dim")
+        if c.id == self.current:
+            row.append("   (open)", style="dim italic")
+        if c.id == self._armed:
+            row.append("   press d again to delete", style="bold red")
+        return row
+
+    def _refresh(self, keep: int = 0) -> None:
+        self.chats = self.store.all()
+        box = self.query_one("#picker-list", OptionList)
+        box.clear_options()
+        if not self.chats:
+            box.add_option(Option(Text("No saved chats yet.", style="dim"), disabled=True))
+            return
+        box.add_options([Option(self._row(c), id=c.id) for c in self.chats])
+        box.highlighted = min(keep, len(self.chats) - 1)
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        if event.option.id:
+            self.dismiss(event.option.id)
+
+    def action_delete(self) -> None:
+        box = self.query_one("#picker-list", OptionList)
+        if not self.chats or box.highlighted is None:
+            return
+        at = box.highlighted
+        chat = self.chats[at]
+        if self._armed != chat.id:  # first press: ask
+            self._armed = chat.id
+            self._refresh(at)
+            return
+        self._armed = None
+        self.store.delete(chat.id)
+        self.deleted.append(chat.id)
+        self._refresh(at)
+
+    def action_dismiss_none(self) -> None:
+        self.dismiss(None)
 
 
 class UserMessage(Horizontal):
@@ -629,6 +703,17 @@ class AuroraApp(App):
             if not self._save_failed:  # say it once, not after every reply
                 self._save_failed = True
                 self.notify(f"Could not save the chat: {e}", severity="error")
+
+    def action_chats(self) -> None:
+        picker = ChatPicker(self.chats, self.chat.id if self.chat else None)
+
+        async def chosen(chat_id: str | None) -> None:
+            if self.chat is not None and self.chat.id in picker.deleted:
+                self.chat = None  # its file is gone; the next reply saves a new one
+            if chat_id is not None:
+                await self.action_resume(chat_id)
+
+        self.push_screen(picker, chosen)
 
     async def action_resume(self, text: str) -> None:
         text = text.strip()
