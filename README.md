@@ -57,7 +57,9 @@ or generating.
 | Command         | Does                                              | Shortcut |
 |-----------------|---------------------------------------------------|----------|
 | `/help`         | Print this list in the chat                       |          |
-| `/clear`        | Clear the chat and the model's memory of it       | `Ctrl+L` |
+| `/clear`, `/new` | Start a new chat (the last one stays saved)      | `Ctrl+L` |
+| `/chats`, `/sessions`, `/history` | Browse saved chats: `Enter` resume, `d` twice delete, `Esc` close | |
+| `/resume <chat>` | Bring back a saved chat (type a space for the list) |      |
 | `/stop`         | Stop the reply that is generating                 | `Ctrl+Q` |
 | `/regen`        | Replace the last reply with a freshly generated one |        |
 | `/copy`         | Copy the last reply's Markdown to the clipboard   | `Ctrl+Y` |
@@ -155,6 +157,8 @@ Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
 | `memory_budget_chars` | `1200`                  | Most the facts may add to the system prompt          |
 | `restore_history` | `true`                      | After a reload, give the model the chat so far       |
 | `history_budget_chars` | `6000`                 | Most of the chat that is restored (newest kept)      |
+| `save_chats`     | `true`                       | Save every chat so it can be resumed                 |
+| `chats_path`     | `~/.local/share/aurora/chats` | Where saved chats go (one JSON file each)           |
 
 ## How it works
 
@@ -244,6 +248,11 @@ the CLI's terminal output, so the engine has to parse it (below).
   line under the reply, e.g. `~204 tokens · 88.8 t/s · 2.6 s · prompt 141 t/s`, adds times
   measured up to the last output. The token count is an estimate (speed × time), since
   `llama cli` reports no counts.
+- **Saved chats.** `aurora/chats.py` writes one JSON file per chat to
+  `~/.local/share/aurora/chats`, named by start time and a slug of the first message
+  (`20261119-142233_how-do-i-bake-bread.json`), after every reply, atomically. Resuming
+  rebuilds the chat on screen, then sends `llama cli` `/clear` and `/read`s the transcript
+  into the running process, so the model is not restarted.
 - **Copying a reply.** `/copy` takes the reply's Markdown source (no thinking, no
   `[stopped]` marker) and hands it to `wl-copy` (Wayland), `xclip` or `xsel` (X11). With
   none of those, e.g. over ssh, it sends the terminal an OSC 52 escape, which most modern
@@ -274,8 +283,10 @@ headless end-to-end runs.
 - **Reply-end detection off Linux.** The stdin check needs `/proc/<pid>/syscall`. Without
   it, a reply that pauses longer than 0.35 s right after a blockquote's `>` can still be cut
   short.
-- **One conversation, in memory.** History lives inside the `llama cli` process and is
-  gone when Aurora quits. Only your remembered facts persist.
+- **Saved chats are text only.** A chat is saved after every reply as your messages and
+  the answers (no thinking, no stats). Resuming gives the model the newest part within
+  `history_budget_chars` as one block of text, like a reload; older messages stay on
+  screen only.
 - **Restored history is an imitation.** After a reload the model gets the chat as one block
   of text, not as real turns, without the thinking, and only the newest part within
   `history_budget_chars`. Replies right after a reload take a little longer (it reads the
@@ -295,7 +306,7 @@ Roughly in the order planned:
    with their values offered in the suggestion list).
 2. **Memory, next steps.** Past chats as a second `MemorySource` (summaries or search), and
    relevance search once the list of facts is long.
-3. **Saved conversations.** Persist and reload chats, with a simple picker.
+3. **Saved conversations.** Done: saved after every reply, `/chats` picker, `/resume`.
 4. **Sturdier turn detection.** Replace the idle-timer heuristic if a more reliable
    end-of-turn signal turns up (a sentinel or structured output mode).
 5. **Settings screen.** The settings commands exist; a modal to see and edit them together.
