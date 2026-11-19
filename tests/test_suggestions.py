@@ -112,7 +112,7 @@ async def test_down_then_enter_runs_the_chosen_command(tmp_path):
         assert box(env.app).highlighted == 1
         await pilot.press("enter")
         await wait_for(lambda: len(env.app.query("#chat > *")) == 0, pilot)
-        await wait_for(lambda: env.received() == ["hello", "/clear"], pilot)
+        await wait_for(lambda: env.app.engine.messages == [], pilot)  # the model forgot too
 
 
 async def test_up_moves_back_and_arrows_do_not_move_the_text_cursor(tmp_path):
@@ -199,7 +199,9 @@ async def test_vim_keys_move_the_highlight(tmp_path):
         assert box(env.app).highlighted == 1
         assert prompt(env.app).text == "/"  # no newline inserted, nothing deleted
         await pilot.press("enter")  # runs the highlighted one: /clear
-        await wait_for(lambda: env.received() == ["/clear"], pilot)
+        await wait_for(lambda: prompt(env.app).text == "", pilot)
+        await pilot.pause(0.2)
+        assert env.received() == []  # a command, not a message
 
 
 async def test_ctrl_j_still_inserts_a_newline_when_no_popup_is_open(tmp_path):

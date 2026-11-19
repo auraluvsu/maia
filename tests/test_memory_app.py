@@ -1,7 +1,5 @@
 """/remember, /memories, /forget and the restart that applies them."""
 
-from aurora.engine import build_command
-from aurora.config import Config
 from test_slash import Env, boot, say, settle, wait_for
 
 
@@ -12,15 +10,6 @@ def sys_prompt(argv):
 async def reloaded(env, pilot, starts):
     await wait_for(lambda: len(env.starts()) == starts and env.app.engine.ready, pilot)
     await pilot.pause(0.2)
-
-
-def test_build_command_prompt_override():
-    cfg = Config(model_path="/m.gguf", system_prompt="base")
-    assert build_command(cfg)[build_command(cfg).index("-sys") + 1] == "base"
-    over = build_command(cfg, "other")
-    assert over[over.index("-sys") + 1] == "other"
-    assert "-sys" not in build_command(Config(model_path="/m.gguf"))
-    assert "-sys" not in build_command(cfg, "")
 
 
 async def test_remember_saves_restarts_with_the_fact_and_keeps_the_chat(tmp_path):
@@ -38,11 +27,11 @@ async def test_remember_saves_restarts_with_the_fact_and_keeps_the_chat(tmp_path
         assert len(env.app.query(".user-row")) == 1  # chat still on screen
         await wait_for(lambda: len(env.app.query(".note")) == 1, pilot)  # says what happened
         assert "last 2 messages" in str(env.app.query(".note").last()._markdown)
-        got = env.received()  # the command itself never reached the model
-        assert got[0] == "hello" and got[1].startswith("/read ") and len(got) == 2
+        assert env.received() == ["hello"]  # the command itself never reached the model
+        assert "first:hello" in env.loaded()[-1]  # the chat was given back
         await say(pilot, "again")  # and the reloaded model works
         await settle(env, pilot)
-        assert env.received()[-1] == "again" and len(env.received()) == 3
+        assert env.received() == ["hello", "again"]
 
 
 async def test_remembered_facts_are_in_the_first_start_of_the_next_session(tmp_path):

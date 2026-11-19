@@ -22,7 +22,8 @@ DEFAULT_MODEL = (
 @dataclass
 class Config:
     model_path: str = DEFAULT_MODEL
-    # Runs: <cli_bin> <cli_subcommand> -m <model> ...  (i.e. `llama cli -m ...`)
+    # Aurora runs `<cli_bin> server` (i.e. `llama server`). With cli_subcommand = "" it
+    # runs cli_bin itself, with "llama-cli" in its name changed to "llama-server".
     cli_bin: str = "llama"
     cli_subcommand: str = "cli"
     system_prompt: str = ""
@@ -32,7 +33,12 @@ class Config:
     reasoning: str = "auto"
     # Short names for models, for /model: {"gemma" = "~/models/gemma.gguf"}
     models: dict[str, str] = field(default_factory=dict)
-    # Extra flags passed straight to `llama cli`, e.g. ["-c", "8192", "-ngl", "99"]
+    # The model's working memory, in tokens (-c). Each token of it takes VRAM up front
+    # (16 KiB for Gemma 4 E4B); 0 means the model's maximum. See docs/troubleshooting.md.
+    context_size: int = 32768
+    # Keep that working memory in system RAM instead of VRAM (-nkvo): slower, smaller.
+    low_vram: bool = False
+    # Extra flags passed straight to `llama server`, e.g. ["-ngl", "99"]
     cli_args: list[str] = field(default_factory=list)
     # Accessibility: no grey text, clear focus borders, the state in words in the
     # status line. See README.

@@ -1,3 +1,5 @@
+"""The engine: a private llama server, driven over HTTP on a Unix socket."""
+
 import asyncio
 import os
 import signal
@@ -9,330 +11,272 @@ import pytest
 
 from aurora.config import Config
 from aurora.engine import (
+    THINK_END,
+    THINK_START,
     EngineError,
-    LlamaCli,
+    LlamaServer,
+    Timings,
     build_command,
     describe_exit,
-    encode_prompt,
     error_lines,
-    Timings,
-    parse_syscall,
-    split_reply,
-    split_timings,
-    waiting_on_stdin,
+    parse_timings,
+    server_program,
+    sse_data,
 )
+from aurora.history import build as build_history
+from test_slash import Env
 
 
-def test_build_command_matches_llama_cli_usage():
-    cfg = Config(model_path="/m.gguf", system_prompt="be brief", temperature=0.5,
-                 cli_args=["-c", "4096"])
-    cmd = build_command(cfg)
-    assert cmd[:4] == ["llama", "cli", "-m", "/m.gguf"]
-    assert "--simple-io" in cmd
-    assert cmd[cmd.index("-sys") + 1] == "be brief"
-    assert cmd[cmd.index("--temp") + 1] == "0.5"
-    assert cmd[-2:] == ["-c", "4096"]
-
-
-def test_encode_prompt_continues_multiline_with_backslash():
-    assert encode_prompt("hi") == b"hi\n"
-    assert encode_prompt("a\nb") == b"a\\\nb\n"
-
-
-def test_messages_starting_with_a_slash_cannot_become_llama_cli_commands():
-    # Verified against the real llama cli: "/exit" quits it, " /exit" is just text.
-    assert encode_prompt("/exit") == b" /exit\n"
-    assert encode_prompt("/read secrets.txt") == b" /read secrets.txt\n"
-    assert encode_prompt("/exit\nsecond") == b" /exit\\\nsecond\n"
-    assert encode_prompt("hello /exit") == b"hello /exit\n"  # only the start matters
-
-
-def test_split_reply():
-    assert split_reply("Hello.\n\n> ") == "Hello."
-    assert split_reply("Hello.\n> ") == "Hello."
-    assert split_reply("> ") == ""
-
-
-def test_parse_syscall_spots_a_blocking_read_on_stdin():
-    assert parse_syscall("0 0x0 0x55d0 0x1000 0x0 0x0 0x0 0x7ffd 0x7f12\n", 0) is True
-    assert parse_syscall("0 0x3 0x55d0 0x1000 0x0 0x0 0x0 0x7ffd 0x7f12\n", 0) is False
-    assert parse_syscall("7 0x7ffdbdca35e8 0x1 0x64 0x0 0x0 0x0 0x7ffd 0x7f12\n", 0) is False
-    assert parse_syscall("running\n", 0) is False
-    assert parse_syscall("-1 0x7ffd 0x7f12\n", 0) is False
-    assert parse_syscall("63 0x0 0x1 0x2 0x0 0x0 0x0 0x7ffd 0x7f12\n", 63) is True
-    assert parse_syscall("", 0) is None
-
-
-async def test_waiting_on_stdin_tells_reading_from_busy(tmp_path):
-    import asyncio
-    import platform
-    if platform.system() != "Linux":
-        pytest.skip("reads /proc")
-    reader = await asyncio.create_subprocess_exec(
-        sys.executable, "-c", "import sys; sys.stdin.read()",
-        stdin=asyncio.subprocess.PIPE)
-    sleeper = await asyncio.create_subprocess_exec(
-        sys.executable, "-c", "import time; time.sleep(30)",
-        stdin=asyncio.subprocess.PIPE)
-    try:
-        await asyncio.sleep(0.5)  # let both reach their blocking call
-        if waiting_on_stdin(reader.pid) is None:
-            pytest.skip("/proc/<pid>/syscall not readable here")
-        assert waiting_on_stdin(reader.pid) is True
-        assert waiting_on_stdin(sleeper.pid) is False
-    finally:
-        for p in (reader, sleeper):
-            p.kill()
-            await p.wait()
-    assert waiting_on_stdin(reader.pid) is None  # gone
-
-
-FAKE = textwrap.dedent(
-    """\
-    #!{py}
-    import sys, time
-    sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
-    for line in sys.stdin:
-        line = line.rstrip("\\n")
-        if line == "/clear":
-            sys.stdout.write("\\n> "); sys.stdout.flush(); continue
-        for word in ("You", " said:", " " + line, "\\n> quoted"):
-            sys.stdout.write(word); sys.stdout.flush(); time.sleep(0.02)
-        sys.stdout.write("\\n\\n> "); sys.stdout.flush()
-    """
-)
+async def collect(eng, text):
+    return "".join([p async for p in eng.ask(text)])
 
 
 @pytest.fixture
-def fake_cfg(tmp_path):
-    exe = tmp_path / "fakellama"
-    exe.write_text(FAKE.format(py=sys.executable))
-    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
-    model = tmp_path / "m.gguf"
-    model.write_text("x")
-    return Config(cli_bin=str(exe), cli_subcommand="", model_path=str(model))
-
-
-async def collect(engine, text):
-    return "".join([p async for p in engine.ask(text)])
-
-
-async def test_streams_reply_and_keeps_inner_blockquote(fake_cfg):
-    eng = LlamaCli(fake_cfg)
-    await eng.start()
-    try:
-        assert await collect(eng, "hi") == "You said: hi\n> quoted"
-        assert await collect(eng, "again") == "You said: again\n> quoted"
-        await eng.clear()
-        assert await collect(eng, "x") == "You said: x\n> quoted"
-    finally:
-        await eng.stop()
-
-
-async def test_slow_blockquote_does_not_end_the_turn(tmp_path, fake_cfg):
-    """A reply that pauses right after a "\\n\\n> " blockquote must not be cut short."""
-    if waiting_on_stdin(os.getpid()) is None:
-        pytest.skip("needs /proc/<pid>/syscall")
-    slow = tmp_path / "quotellama"
-    slow.write_text(textwrap.dedent(f"""\
-        #!{sys.executable}
-        import sys, time
-        sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
-        for line in sys.stdin:
-            sys.stdout.write("Quote:\\n\\n> "); sys.stdout.flush()
-            time.sleep(1.0)  # well past IDLE, as a stalled GPU would
-            sys.stdout.write("wise words\\n\\nDone."); sys.stdout.flush()
-            sys.stdout.write("\\n\\n> "); sys.stdout.flush()
-        """))
-    slow.chmod(slow.stat().st_mode | stat.S_IEXEC)
-    fake_cfg.cli_bin = str(slow)
-    eng = LlamaCli(fake_cfg)
-    await eng.start()
-    try:
-        assert await collect(eng, "hi") == "Quote:\n\n> wise words\n\nDone."
-        assert await collect(eng, "again") == "Quote:\n\n> wise words\n\nDone."
-    finally:
-        await eng.stop()
-
-
-async def test_resync_waits_for_the_real_prompt(tmp_path, fake_cfg):
-    """A "> " in command output followed by a pause must not end a resync early,
-    or the rest of that output leaks into the next reply."""
-    if waiting_on_stdin(os.getpid()) is None:
-        pytest.skip("needs /proc/<pid>/syscall")
-    slow = tmp_path / "clearllama"
-    slow.write_text(textwrap.dedent(f"""\
-        #!{sys.executable}
-        import sys, time
-        sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
-        for line in sys.stdin:
-            if line.startswith("/clear"):
-                sys.stdout.write("note\\n> "); sys.stdout.flush()
-                time.sleep(1.0)
-                sys.stdout.write("cleared\\n\\n> "); sys.stdout.flush()
-            else:
-                sys.stdout.write("fresh\\n\\n> "); sys.stdout.flush()
-        """))
-    slow.chmod(slow.stat().st_mode | stat.S_IEXEC)
-    fake_cfg.cli_bin = str(slow)
-    eng = LlamaCli(fake_cfg)
-    await eng.start()
-    try:
-        await eng.clear()
-        assert await collect(eng, "hi") == "fresh"
-    finally:
-        await eng.stop()
-
-
-async def test_missing_binary_is_reported(fake_cfg):
-    fake_cfg.cli_bin = "definitely-not-a-binary"
-    with pytest.raises(EngineError, match="not found"):
-        await LlamaCli(fake_cfg).start()
-
-
-async def test_abandoned_stream_is_interrupted_and_resynced(tmp_path, fake_cfg):
-    """Breaking out of ask() early must not leak the old reply into the next turn."""
-    slow = tmp_path / "slowllama"
-    slow.write_text(textwrap.dedent(f"""\
-        #!{sys.executable}
-        import sys, time, signal
-        stop = False
-        def h(*a):
-            global stop; stop = True
-        signal.signal(signal.SIGINT, h)
-        sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
-        for line in sys.stdin:
-            stop = False
-            if line.startswith("long"):
-                for i in range(500):
-                    if stop: break
-                    sys.stdout.write(f"w{{i}} "); sys.stdout.flush(); time.sleep(0.01)
-            else:
-                sys.stdout.write("fresh")
-            sys.stdout.write("\\n\\n> "); sys.stdout.flush()
-        """))
-    slow.chmod(slow.stat().st_mode | stat.S_IEXEC)
-    fake_cfg.cli_bin = str(slow)
-    eng = LlamaCli(fake_cfg)
-    await eng.start()
-    try:
-        agen = eng.ask("long please")
-        await agen.__anext__()  # reply started streaming
-        await eng.interrupt()  # what the app does when the user presses Ctrl+C
-        await agen.aclose()
-        assert await collect(eng, "next") == "fresh"
-    finally:
-        await eng.stop()
-
-
-THINKER = textwrap.dedent(
-    """\
-    #!{py}
-    import os, sys, time
-    GATE = {gate!r}
-    sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
-    for line in sys.stdin:
-        for part in ("[Start thinking]\\n\\n", "hmm, let me ", "think\\n"):
-            sys.stdout.write(part); sys.stdout.flush(); time.sleep(0.02)
-        while not os.path.exists(GATE):  # hold here until the test releases us
-            time.sleep(0.01)
-        for part in ("[End thi", "nking]\\n\\n", "Done: ", line.strip()):
-            sys.stdout.write(part); sys.stdout.flush(); time.sleep(0.02)
-        sys.stdout.write("\\n\\n> "); sys.stdout.flush()
-    """
-)
-
-
-async def wait_for(predicate, pilot, timeout=5.0):
-    """Poll until predicate() is truthy (no fixed sleeps, so no timing races)."""
-    waited = 0.0
-    while not predicate():
-        assert waited < timeout, "timed out waiting for UI state"
-        await pilot.pause(0.05)
-        waited += 0.05
-
-
-async def test_ui_shows_collapsible_thinking_then_answer(tmp_path, fake_cfg):
-    from textual.widgets import Collapsible, Markdown
-
-    from aurora.app import AuroraApp
-
-    gate = tmp_path / "gate"
-    exe = tmp_path / "thinker"
-    exe.write_text(THINKER.format(py=sys.executable, gate=str(gate)))
-    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
-    fake_cfg.cli_bin = str(exe)
-
-    app = AuroraApp(fake_cfg)
-    async with app.run_test(size=(100, 30)) as pilot:
-        await wait_for(lambda: app.engine.ready, pilot)
-        await pilot.click("#prompt")
-        await pilot.press(*"go", "enter")
-
-        # The model is parked mid-thought: the block must exist and be open.
-        await wait_for(
-            lambda: app.query(Collapsible)
-            and "hmm" in app.query(Collapsible).first().query_one(Markdown)._markdown,
-            pilot,
-        )
-        box = app.query(Collapsible).first()
-        assert box.collapsed is False
-        assert box.title == "Thinking…"
-
-        gate.write_text("go")  # let the model finish thinking and answer
-        await wait_for(lambda: app._gen.is_finished, pilot)
-        await pilot.pause(0.2)
-        assert box.collapsed is True and box.title.startswith("Thought for")
-        texts = [m._markdown for m in app.query(Markdown)]
-        assert any("Done: go" in t for t in texts)
-        assert not any("[Start" in t or "[End" in t for t in texts)
-
-
-# ---- restoring history after a restart -------------------------------------
-async def test_restart_loads_history_and_cleans_up(tmp_path):
-    from test_slash import Env
-
+async def env(tmp_path):
     env = Env(tmp_path)
+    yield env
+    await env.app.engine.stop()
+
+
+# ---- the command line --------------------------------------------------------
+def test_build_command_starts_a_private_server():
+    cmd = build_command(Config(model_path="/m.gguf"), "/run/x/llama.sock")
+    assert cmd[:2] == ["llama", "server"]
+    assert cmd[cmd.index("-m") + 1] == "/m.gguf"
+    assert "--no-webui" in cmd  # no browser page
+    assert cmd[cmd.index("--host") + 1] == "/run/x/llama.sock"  # a socket, not a port
+    assert "--port" not in cmd
+    assert cmd[cmd.index("-c") + 1] == "32768"
+    assert cmd[cmd.index("-np") + 1] == "2" and "-kvu" in cmd
+    assert "-nkvo" not in cmd
+
+
+def test_build_command_options():
+    cfg = Config(model_path="/m.gguf", context_size=0, low_vram=True, reasoning="off",
+                 cli_args=["-ngl", "20"])
+    cmd = build_command(cfg, "/s")
+    assert "-c" not in cmd  # 0: the model's own maximum
+    assert "-nkvo" in cmd
+    assert cmd[cmd.index("-rea") + 1] == "off"
+    assert cmd[-2:] == ["-ngl", "20"]  # last, so they can override anything
+
+
+def test_server_program_for_older_builds():
+    assert server_program(Config(cli_bin="llama-cli", cli_subcommand="")) == ["llama-server"]
+    assert server_program(Config(cli_bin="/opt/b/llama-cli", cli_subcommand="")) == [
+        "/opt/b/llama-server"]
+    assert server_program(Config(cli_bin="/x/llama")) == ["/x/llama", "server"]
+
+
+# ---- reading the stream ------------------------------------------------------
+def test_sse_data():
+    assert sse_data('data: {"a": 1}') == {"a": 1}
+    assert sse_data("data: [DONE]") is None
+    assert sse_data("") is None and sse_data(": ping") is None
+    assert sse_data("data: not json") is None
+
+
+def test_parse_timings():
+    data = {"timings": {"prompt_per_second": 140.9, "predicted_per_second": 88.8,
+                        "predicted_n": 12}}
+    assert parse_timings(data) == Timings(140.9, 88.8, 12)
+    assert parse_timings({"choices": []}) is None
+
+
+# ---- chat --------------------------------------------------------------------
+async def test_streams_a_reply_with_timings(env):
     eng = env.app.engine
     await eng.start()
-    try:
-        ok = await eng.restart("NEW SYS", history="User: hi\n\nAssistant: yo")
-        assert ok and eng.ready
-        assert env.loaded() == ["User: hi\n\nAssistant: yo"]
-        assert env.received()[-1].startswith("/read ")
-        path = env.received()[-1][6:]
-        assert not __import__("os").path.exists(path)  # temp file removed
-        assert "NEW SYS" in env.starts()[1]
-        assert "".join([p async for p in eng.ask("still works")]) == "first:still works"
-    finally:
-        await eng.stop()
+    assert eng.ready
+    assert await collect(eng, "hello") == "first:hello"
+    assert eng.last_timings == Timings(140.9, 88.8, 1)
+    first, last = eng.last_times
+    assert 0 <= first <= last
+    assert eng.messages == [
+        {"role": "user", "content": "hello"},
+        {"role": "assistant", "content": "first:hello"},
+    ]
 
 
-async def test_restart_without_history_sends_no_read(tmp_path):
-    from test_slash import Env
+async def test_each_request_carries_the_whole_conversation(env):
+    eng = env.app.engine
+    eng.system_prompt = "SYS"
+    await eng.start()
+    await collect(eng, "one")
+    await collect(eng, "two")
+    _, body = env.requests()[-1]
+    assert body["stream"] is True
+    assert [m["role"] for m in body["messages"]] == ["system", "user", "assistant", "user"]
+    assert body["messages"][0]["content"] == "SYS"
+    assert body["messages"][-1]["content"] == "two"
 
-    env = Env(tmp_path)
+
+async def test_settings_go_with_each_request(env):
+    eng = env.app.engine
+    eng.cfg.temperature = 0.3
+    eng.cfg.max_tokens = 50
+    await eng.start()
+    await collect(eng, "hi")
+    _, body = env.requests()[-1]
+    assert body["temperature"] == 0.3 and body["max_tokens"] == 50
+
+
+async def test_the_system_prompt_is_read_at_start(env):
+    eng = env.app.engine
+    eng.system_prompt = "You are Aurora."
+    await eng.start()
+    (n, prime), = env.requests()
+    assert prime["messages"][0] == {"role": "system", "content": "You are Aurora."}
+    assert not prime.get("stream")
+    assert env.starts()[0][-2:] == ["-sys", "You are Aurora."]
+
+
+async def test_no_system_prompt_means_nothing_to_read(env):
+    await env.app.engine.start()
+    assert env.requests() == []
+
+
+async def test_regenerate_replaces_the_last_reply(env):
     eng = env.app.engine
     await eng.start()
-    try:
-        assert await eng.restart("S") is True
-        assert env.received() == [] and env.loaded() == []
-    finally:
-        await eng.stop()
+    await collect(eng, "hello")
+    assert "".join([p async for p in eng.regenerate()]) == "again:hello"
+    assert env.received() == ["hello", "hello"]
+    assert [m["role"] for m in eng.messages] == ["user", "assistant"]
 
 
-async def test_load_text_reports_failure(tmp_path, monkeypatch):
-    from test_slash import Env
-
-    env = Env(tmp_path)
+async def test_stopping_a_reply_stops_the_server_and_keeps_what_came(env):
     eng = env.app.engine
     await eng.start()
-    try:
-        monkeypatch.setattr("tempfile.mkstemp", lambda **k: (__import__("os").open(str(tmp_path / "has space.txt"), 65), str(tmp_path / "has space.txt")))
-        assert await eng.load_text("x") is False  # a path with a space cannot be /read
-        assert env.received() == []
-    finally:
-        await eng.stop()
+    agen = eng.ask("slow one")
+    pieces = []
+    async for p in agen:
+        pieces.append(p)
+        if len(pieces) == 5:
+            break
+    await eng.interrupt()
+    await agen.aclose()
+    assert eng.messages[-1] == {"role": "assistant", "content": "".join(pieces)}
+    # The next message is answered at once: nothing is still generating.
+    assert await asyncio.wait_for(collect(eng, "next"), timeout=3) == "first:next"
+
+
+async def test_a_failed_turn_does_not_leave_two_user_messages(env):
+    eng = env.app.engine
+    await eng.start()
+    eng.messages.append({"role": "user", "content": "lost"})  # its reply never came
+    await collect(eng, "again")
+    assert [m["content"] for m in eng.messages] == ["again", "first:again"]
+
+
+async def test_thinking_streams_between_markers(env):
+    eng = env.app.engine
+    await eng.start()
+    env._file(".gate").write_text("go")
+    out = await collect(eng, "think:x")
+    assert out == f"{THINK_START}hmm{THINK_END}Done: x"
+    assert eng.messages[-1]["content"] == "Done: x"  # thinking is not kept
+
+
+async def test_clear_forgets_the_conversation_and_history(env):
+    eng = env.app.engine
+    await eng.start()
+    await eng.load_text("old talk")
+    await collect(eng, "hi")
+    await eng.clear()
+    assert eng.messages == [] and eng.history == ""
+    await collect(eng, "fresh")
+    _, body = env.requests()[-1]
+    assert [m["role"] for m in body["messages"]] == ["user"]
+
+
+async def test_a_conversation_too_long_for_the_context_drops_its_oldest_part(env):
+    eng = env.app.engine
+    eng.cfg.context_size = 60  # characters, for the fake
+    await eng.start()
+    await eng.load_text("x" * 20)
+    await collect(eng, "one " * 3)  # 12 + its reply 18: fits with the history (50)
+    assert eng.history == "x" * 20
+    assert await collect(eng, "two " * 3) == "first:" + "two " * 3  # history goes first
+    assert eng.history == "" and eng.trimmed == 1
+    assert await collect(eng, "three " * 2) == "first:" + "three " * 2
+    assert eng.messages[0]["content"] == "two " * 3  # then the oldest exchange
+    assert eng.trimmed == 2
+
+
+async def test_a_message_too_long_on_its_own_is_an_error(env):
+    eng = env.app.engine
+    eng.cfg.context_size = 10
+    await eng.start()
+    with pytest.raises(EngineError, match="refused the request"):
+        await collect(eng, "far too long for it")
+
+
+# ---- giving history back -----------------------------------------------------
+async def test_restart_gives_history_back(env):
+    eng = env.app.engine
+    await eng.start()
+    restored = build_history([("user", "hi"), ("assistant", "yo")])
+    assert await eng.restart("NEW SYS", history=restored.text)
+    assert eng.ready and len(env.starts()) == 2
+    assert env.loaded() == [restored.text]
+    assert env.starts()[1][-2:] == ["-sys", "NEW SYS"]
+    assert await collect(eng, "still works") == "first:still works"
+    _, body = env.requests()[-1]
+    assert body["messages"][0]["content"] == "NEW SYS\n\n" + restored.text
+
+
+async def test_restart_without_history_gives_none(env):
+    eng = env.app.engine
+    await eng.start()
+    assert await eng.restart("S") is True
+    assert env.received() == [] and env.loaded() == []
+
+
+# ---- side jobs ---------------------------------------------------------------
+async def test_oneshot_is_a_separate_quiet_request(env):
+    eng = env.app.engine
+    await eng.start()
+    await collect(eng, "I use Fedora")
+    env.set_learn("- Uses Fedora")
+    assert await eng.oneshot("EXTRACT", prompt="Facts:") == "- Uses Fedora"
+    _, body = env.requests()[-1]
+    assert body["messages"] == [
+        {"role": "system", "content": "EXTRACT"},
+        {"role": "user", "content": "Facts:"},
+    ]
+    assert body["reasoning"] == "off" and body["temperature"] == 0.2 and not body.get("stream")
+    assert len(eng.messages) == 2  # the chat never saw it
+    assert len(env.starts()) == 1  # and the model was not loaded again
+
+
+async def test_oneshot_before_the_model_is_ready(env):
+    with pytest.raises(EngineError, match="still loading"):
+        await env.app.engine.oneshot("x")
+
+
+# ---- the socket --------------------------------------------------------------
+async def test_the_socket_is_private_and_removed_on_stop(env):
+    eng = env.app.engine
+    await eng.start()
+    folder = os.path.dirname(eng.socket_path)
+    assert stat.S_IMODE(os.stat(folder).st_mode) == 0o700
+    assert stat.S_ISSOCK(os.stat(eng.socket_path).st_mode)
+    await eng.stop()
+    assert not os.path.exists(folder)
+
+
+# ---- failures ----------------------------------------------------------------
+async def test_missing_binary_is_reported(env):
+    env.app.engine.cfg.cli_bin = "definitely-not-a-binary"
+    with pytest.raises(EngineError, match="not found in PATH"):
+        await env.app.engine.start()
+
+
+async def test_missing_model_is_reported(env):
+    env.app.engine.cfg.model_path = "/nowhere/m.gguf"
+    with pytest.raises(EngineError, match="model not found"):
+        await env.app.engine.start()
 
 
 def test_describe_exit():
@@ -344,63 +288,39 @@ def test_describe_exit():
     assert describe_exit(None) == "stopped"
 
 
-@pytest.fixture
-def crash_cfg(tmp_path, fake_cfg):
-    """A llama cli that kills itself (as the OOM killer would) on "die"."""
-    exe = tmp_path / "crashllama"
-    exe.write_text(textwrap.dedent(f"""\
-        #!{sys.executable}
-        import os, signal, sys, time
-        sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
-        for line in sys.stdin:
-            if line.startswith("die"):
-                sys.stdout.write("half a rep"); sys.stdout.flush(); time.sleep(0.1)
-                os.kill(os.getpid(), signal.SIGKILL)
-            sys.stdout.write("ok\\n\\n> "); sys.stdout.flush()
-        """))
-    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
-    fake_cfg.cli_bin = str(exe)
-    return fake_cfg
-
-
-async def test_crash_mid_reply_is_reported_and_recoverable(crash_cfg):
-    eng = LlamaCli(crash_cfg)
+async def test_crash_mid_reply_is_reported_and_recoverable(env):
+    eng = env.app.engine
     seen = []
     eng.on_exit = seen.append
     await eng.start()
-    try:
-        with pytest.raises(EngineError, match=r"killed \(SIGKILL\), possibly out of memory"):
-            await collect(eng, "die")
-        await asyncio.sleep(0.1)
-        assert not eng.ready
-        assert seen == ["llama cli was killed (SIGKILL), possibly out of memory"]
-        assert eng.exit_reason == seen[0]
-        await eng.restart()
-        assert eng.ready and eng.exit_reason is None
-        assert await collect(eng, "hi") == "ok"
-    finally:
-        await eng.stop()
+    with pytest.raises(EngineError, match=r"killed \(SIGKILL\), possibly out of memory"):
+        await collect(eng, "die")
+    await asyncio.sleep(0.1)
+    assert not eng.ready
+    assert seen == ["llama server was killed (SIGKILL), possibly out of memory"]
+    assert eng.exit_reason == seen[0]
+    await eng.restart()
+    assert eng.ready and eng.exit_reason is None
+    assert await collect(eng, "hi") == "first:hi"
+    await eng.stop()
     assert len(seen) == 1  # a requested stop is not a crash
 
 
-async def test_crash_while_idle_is_noticed(crash_cfg):
-    eng = LlamaCli(crash_cfg)
+async def test_crash_while_idle_is_noticed(env):
+    eng = env.app.engine
     seen = []
     eng.on_exit = seen.append
     await eng.start()
-    try:
-        os.kill(eng.proc.pid, signal.SIGSEGV)
-        for _ in range(50):
-            if seen:
-                break
-            await asyncio.sleep(0.05)
-        assert seen == ["llama cli crashed (SIGSEGV)"] and not eng.ready
-        with pytest.raises(EngineError, match="crashed"):
-            await collect(eng, "hi")  # refused with the reason, not hung
-        await eng.restart()
-        assert await collect(eng, "hi") == "ok"
-    finally:
-        await eng.stop()
+    os.kill(eng.proc.pid, signal.SIGSEGV)
+    for _ in range(50):
+        if seen:
+            break
+        await asyncio.sleep(0.05)
+    assert seen == ["llama server crashed (SIGSEGV)"] and not eng.ready
+    with pytest.raises(EngineError, match="crashed"):
+        await collect(eng, "hi")  # refused with the reason, not hung
+    await eng.restart()
+    assert await collect(eng, "hi") == "first:hi"
 
 
 def test_error_lines_picks_llama_cpp_errors_without_timestamps():
@@ -423,7 +343,6 @@ def test_error_lines_picks_llama_cpp_errors_without_timestamps():
 
 
 def test_error_lines_ignores_colour_codes():
-    # As the real llama cli writes them into a pipe, even with "-co off".
     stderr = [
         "\x1b[0m\x1b[34m0.00.166.813\x1b[0m \x1b[31mE srv    load_model: failed to load model",
         "\x1b[0mllama_server exited with code 1",
@@ -431,18 +350,18 @@ def test_error_lines_ignores_colour_codes():
     assert error_lines(stderr) == "srv    load_model: failed to load model"
 
 
-async def test_failed_load_reports_llama_cli_errors(tmp_path, fake_cfg):
+async def test_failed_load_reports_the_servers_errors(tmp_path):
     exe = tmp_path / "badmodel"
     exe.write_text(textwrap.dedent(f"""\
         #!{sys.executable}
         import sys
-        sys.stdout.write("Loading model... "); sys.stdout.flush()
         sys.stderr.write("0.00.256.180 E gguf_init_from_reader: invalid magic characters\\n")
         sys.exit(1)
         """))
     exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
-    fake_cfg.cli_bin = str(exe)
-    eng = LlamaCli(fake_cfg)
+    model = tmp_path / "m.gguf"
+    model.write_text("x")
+    eng = LlamaServer(Config(cli_bin=str(exe), cli_subcommand="", model_path=str(model)))
     try:
         with pytest.raises(EngineError, match="exited with code 1") as err:
             await eng.start()
@@ -451,74 +370,45 @@ async def test_failed_load_reports_llama_cli_errors(tmp_path, fake_cfg):
         await eng.stop()
 
 
-async def test_chatty_stderr_does_not_block_llama_cli(tmp_path, fake_cfg):
-    """stderr is a pipe now; it must be drained or llama cli would stall on a full one."""
-    exe = tmp_path / "chatty"
-    exe.write_text(textwrap.dedent(f"""\
-        #!{sys.executable}
-        import sys
-        sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
-        for line in sys.stdin:
-            for _ in range(2000):
-                sys.stderr.write("0.1.2.3 I " + "x" * 200 + "\\n")
-            sys.stderr.flush()
-            sys.stdout.write("ok\\n\\n> "); sys.stdout.flush()
-        """))
-    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
-    fake_cfg.cli_bin = str(exe)
-    eng = LlamaCli(fake_cfg)
+async def test_chatty_log_does_not_block_the_server(env):
+    """The log is a pipe; it must be drained or the server would stall on a full one."""
+    eng = env.app.engine
     await eng.start()
-    try:
-        assert await asyncio.wait_for(collect(eng, "hi"), timeout=10) == "ok"
-    finally:
-        await eng.stop()
+    assert await asyncio.wait_for(collect(eng, "chatty"), timeout=10) == "first:chatty"
 
 
-def test_split_timings():
-    assert split_timings("Hi.\n\n[ Prompt: 140.9 t/s | Generation: 88.8 t/s ]") == (
-        "Hi.", Timings(140.9, 88.8))
-    assert split_timings("Hi.") == ("Hi.", None)
-    assert split_timings("[ Prompt: 1 t/s | Generation: 2 t/s ] is how it looks\n\nok")[1] is None
+# ---- in the app --------------------------------------------------------------
+async def wait_for(predicate, pilot, timeout=5.0):
+    waited = 0.0
+    while not predicate():
+        assert waited < timeout, "timed out waiting for UI state"
+        await pilot.pause(0.05)
+        waited += 0.05
 
 
-async def test_speed_line_is_read_and_never_streamed(tmp_path, fake_cfg):
-    exe = tmp_path / "timedllama"
-    exe.write_text(textwrap.dedent(f"""\
-        #!{sys.executable}
-        import sys, time
-        sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
-        for line in sys.stdin:
-            out = "Hello [there].\\n\\n[ Prompt: 140.9 t/s | Generation: 88.8 t/s ]\\n\\n> "
-            for ch in out:  # one character at a time: every split point is seen
-                sys.stdout.write(ch); sys.stdout.flush(); time.sleep(0.002)
-        """))
-    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
-    fake_cfg.cli_bin = str(exe)
-    eng = LlamaCli(fake_cfg)
-    await eng.start()
-    try:
-        pieces = [p async for p in eng.ask("hi")]
-        assert "".join(pieces) == "Hello [there]."
-        assert not any("Prompt" in p or "t/s" in p for p in pieces)
-        assert eng.last_timings == Timings(140.9, 88.8)
-        assert await collect(eng, "again") == "Hello [there]."
-    finally:
-        await eng.stop()
+async def test_ui_shows_collapsible_thinking_then_answer(env):
+    from textual.widgets import Collapsible, Markdown
 
+    app = env.app
+    async with app.run_test(size=(100, 30)) as pilot:
+        await wait_for(lambda: app.engine.ready, pilot)
+        await pilot.click("#prompt")
+        await pilot.press(*"think:go", "enter")
 
-async def test_no_speed_line_means_no_timings(fake_cfg):
-    eng = LlamaCli(fake_cfg)
-    await eng.start()
-    try:
-        assert await collect(eng, "hi") == "You said: hi\n> quoted"
-        assert eng.last_timings is None
-    finally:
-        await eng.stop()
+        # The model is parked mid-thought: the block must exist and be open.
+        await wait_for(
+            lambda: app.query(Collapsible)
+            and "hmm" in app.query(Collapsible).first().query_one(Markdown)._markdown,
+            pilot,
+        )
+        box = app.query(Collapsible).first()
+        assert box.collapsed is False
+        assert box.title == "Thinking…"
 
-
-def test_timings_are_requested_from_the_chat_but_not_side_jobs():
-    from aurora.engine import build_oneshot_command
-
-    cfg = Config(model_path="/m.gguf")
-    assert "--no-show-timings" not in build_command(cfg)
-    assert "--no-show-timings" in build_oneshot_command(cfg, "sys", "p")
+        env._file(".gate").write_text("go")  # let the model finish thinking and answer
+        await wait_for(lambda: app._gen.is_finished, pilot)
+        await pilot.pause(0.2)
+        assert box.collapsed is True and box.title.startswith("Thought for")
+        texts = [m._markdown for m in app.query(Markdown)]
+        assert any("Done: go" in t for t in texts)
+        assert not any("[Start" in t or "[End" in t for t in texts)

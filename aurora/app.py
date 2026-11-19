@@ -51,7 +51,7 @@ from .config import (
     resolve_model,
     update_config_file,
 )
-from .engine import EngineError, LlamaCli, Timings
+from .engine import EngineError, LlamaServer, Timings
 from .history import build as build_history, format_turns
 from .chats import Chat, ChatStore
 from .memory import (
@@ -221,16 +221,19 @@ def _suggestion_text(m: Suggestion, value_width: int = 0) -> Text:
 
 
 def format_stats(timings: Timings | None, first: float, last: float) -> str:
-    """The line under a reply, e.g. "~212 tokens · 88.8 t/s · 2.6 s · prompt 141 t/s".
+    """The line under a reply, e.g. "212 tokens · 88.8 t/s · 2.6 s · prompt 141 t/s".
 
-    llama cli reports speeds but not counts, so tokens are estimated from the
-    generation speed and how long output kept coming.
+    The server counts the tokens. Without a count (an older server), they are
+    estimated from the generation speed and how long output kept coming.
     """
     parts = []
-    if timings is not None and timings.generation_tps > 0:
+    if timings is not None and timings.tokens:
+        parts.append(f"{timings.tokens} tokens")
+    elif timings is not None and timings.generation_tps > 0:
         tokens = round(timings.generation_tps * max(0.0, last - first))
         if tokens:
             parts.append(f"~{tokens} tokens")
+    if timings is not None and timings.generation_tps > 0:
         parts.append(f"{timings.generation_tps:.1f} t/s")
     parts.append(f"{last:.1f} s")
     if timings is not None and timings.prompt_tps > 0:
@@ -381,12 +384,22 @@ class ChatPicker(ModalScreen[str | None]):
         self.dismiss(None)
 
 
-# What the settings screen edits; changing any but show_stats reloads llama cli.
+# What the settings screen edits; changing any in RELOAD_FIELDS restarts the model.
+# Temperature and max tokens go with each message, so they apply at once.
 SETTINGS_FIELDS = (
     "temperature", "max_tokens", "reasoning", "system_prompt",
-    "show_stats", "high_contrast", "bell_on_reply",
+    "context_size", "low_vram", "show_stats", "high_contrast", "bell_on_reply",
 )
-RELOAD_FIELDS = ("temperature", "max_tokens", "reasoning", "system_prompt")
+RELOAD_FIELDS = ("reasoning", "system_prompt", "context_size", "low_vram")
+
+# Context sizes offered in /settings: (label, tokens). VRAM is for Gemma 4 E4B.
+CONTEXT_SIZES = (
+    ("8k tokens: least memory", 8192),
+    ("16k tokens", 16384),
+    ("32k tokens: recommended", 32768),
+    ("64k tokens", 65536),
+    ("model maximum: most memory", 0),
+)
 
 
 class SettingsScreen(ModalScreen[dict | None]):
@@ -427,6 +440,16 @@ class SettingsScreen(ModalScreen[dict | None]):
                     [("auto: the model decides", "auto"), ("on: always think first", "on"),
                      ("off: never think", "off")],
                     value=c.reasoning or "auto", allow_blank=False, id="reasoning",
+                )
+                yield Static("Context size", classes="label")
+                sizes = list(CONTEXT_SIZES)
+                if c.context_size not in [v for _, v in sizes]:
+                    sizes.append((f"{c.context_size} tokens (from the config file)", c.context_size))
+                yield Select(sizes, value=c.context_size, allow_blank=False, id="context_size")
+                yield Static("Low VRAM", classes="label")
+                yield Select(
+                    [("off", False), ("on: context in system RAM, slower", True)],
+                    value=c.low_vram, allow_blank=False, id="low_vram",
                 )
                 yield Static("Stats under replies", classes="label")
                 yield Select(
@@ -480,6 +503,8 @@ class SettingsScreen(ModalScreen[dict | None]):
             "max_tokens": int(tokens_text) if tokens_text else None,
             "reasoning": self.query_one("#reasoning", Select).value,
             "system_prompt": self.query_one("#system_prompt", TextArea).text.strip(),
+            "context_size": self.query_one("#context_size", Select).value,
+            "low_vram": self.query_one("#low_vram", Select).value,
             "show_stats": self.query_one("#show_stats", Select).value,
             "high_contrast": self.query_one("#high_contrast", Select).value,
             "bell_on_reply": self.query_one("#bell_on_reply", Select).value,
@@ -664,7 +689,7 @@ class AuroraApp(App):
         # The settings as loaded, for "/temp default" and friends. Runtime changes
         # (/system, /temp, /reasoning, /model) only touch self.cfg, never the file.
         self.cfg_defaults = dataclasses.replace(self.cfg)
-        self.engine = LlamaCli(self.cfg)
+        self.engine = LlamaServer(self.cfg)
         self.engine.on_exit = self._engine_exited
         self.memory = MemoryStore(self.cfg.memory_path)
         self.chats = ChatStore(self.cfg.chats_path)
@@ -723,12 +748,12 @@ class AuroraApp(App):
         return self._booter is not None and not self._booter.is_finished
 
     def _reload(self, why: str) -> None:
-        """Restart llama cli, giving it the chat back; ``why`` opens the note after."""
+        """Restart the model, giving it the chat back; ``why`` opens the note after."""
         self._booter = self._boot(reload=True, why=why)
 
     @work(exclusive=True, group="boot")
     async def _boot(self, reload: bool = False, why: str = "") -> None:
-        """Start llama cli with the current memories; ``reload`` restarts a running one."""
+        """Start the model with the current memories; ``reload`` restarts a running one."""
         self._set_status(f"[yellow]◌[/] Loading Aurora…")
         restored = None
         turns = self.history() if reload else []
@@ -762,10 +787,10 @@ class AuroraApp(App):
                     f"{why} It starts fresh: it no longer sees the messages above."
                 )
 
-    # ---- llama cli ending on its own ----------------------------------------
+    # ---- the model's server ending on its own -----------------------------
     @property
     def _crashed(self) -> bool:
-        """llama cli ended without being asked to, and no restart is under way."""
+        """The server ended without being asked to, and no restart is under way."""
         return self.engine.exit_reason is not None and not self.engine.ready and not self._booting
 
     def _error_status(self, e: EngineError | str) -> str:
@@ -833,7 +858,7 @@ class AuroraApp(App):
 
     async def _run_command(self, inv: Invocation) -> None:
         if inv.command is None:
-            # Never forward it: llama cli would hand "/bogus" to the model as text.
+            # Never forward it: an unknown command is almost always a typo.
             self.notify(
                 f"Unknown command /{inv.name}. Type /help for the list.",
                 severity="warning",
@@ -1027,8 +1052,8 @@ class AuroraApp(App):
 
     @work(group="summaries")
     async def _summarize_pending(self) -> None:
-        # Each summary is a one-shot llama cli (it loads the model a second time), so
-        # wait for the chat to be idle and do at most a few per run.
+        # Each summary is a side request to the model, so wait for the chat to be idle
+        # (it would slow a reply down) and do at most a few per run.
         try:
             for _ in range(self.MAX_SUMMARIES_PER_RUN):
                 while self._generating or self._booting or not self.engine.ready:
@@ -1075,9 +1100,12 @@ class AuroraApp(App):
 
     # ---- settings (/system, /temp, /reasoning, /model) -------------------
     def _apply_setting(self, attr: str, value: object, done: str) -> None:
-        """Set ``cfg.<attr>`` and reload so llama cli picks it up (chat kept)."""
+        """Set ``cfg.<attr>``, reloading if the model only reads it at start (chat kept)."""
         if getattr(self.cfg, attr) == value:
             self.notify(f"{done.removesuffix('.')}, already.")
+        elif attr not in RELOAD_FIELDS:  # sent with each message: applies at once
+            setattr(self.cfg, attr, value)
+            self.notify(done)
         elif self._can_reload():
             setattr(self.cfg, attr, value)
             self.notify(done)
@@ -1265,7 +1293,7 @@ class AuroraApp(App):
 
     # ---- memory -------------------------------------------------------
     def _can_reload(self) -> bool:
-        """A reload restarts llama cli, so it must not interrupt loading or a reply."""
+        """A reload restarts the model, so it must not interrupt loading or a reply."""
         if self._crashed:
             return True  # nothing to interrupt; the reload brings it back
         if not self.engine.ready:

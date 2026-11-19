@@ -1,6 +1,6 @@
-"""Split a raw `llama cli` reply into the model's thinking and its answer.
+"""Split a raw reply into the model's thinking and its answer.
 
-With reasoning on, llama cli prints::
+The engine streams the model's thinking first, between markers::
 
     [Start thinking]
 

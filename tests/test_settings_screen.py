@@ -51,10 +51,39 @@ async def test_apply_changes_and_reloads_with_the_chat_kept(tmp_path):
         await pilot.click("#apply")
         await reloaded(env, pilot, 2)
         argv = env.starts()[1]
-        assert flag(argv, "--temp") == "0.4" and flag(argv, "-n") == "512"
         assert flag(argv, "-rea") == "off"
         assert sys_prompt(argv).startswith("Answer like a pirate.")
         assert len(env.app.query(".user-row")) == 1  # chat kept
+        await say(pilot, "next")  # temperature and length go with each message
+        await settle(env, pilot)
+        body = env.requests()[-1][1]
+        assert body["temperature"] == 0.4 and body["max_tokens"] == 512
+
+
+async def test_context_size_and_low_vram_restart_the_server(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        assert flag(env.starts()[0], "-c") == "32768"
+        s = await open_settings(env, pilot)
+        s.query_one("#context_size", Select).value = 8192
+        s.query_one("#low_vram", Select).value = True
+        await pilot.click("#apply")
+        await reloaded(env, pilot, 2)
+        assert flag(env.starts()[1], "-c") == "8192" and "-nkvo" in env.starts()[1]
+
+
+async def test_temperature_alone_applies_without_a_reload(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        s = await open_settings(env, pilot)
+        s.query_one("#temperature", Input).value = "0.6"
+        await pilot.pause(0.1)
+        await pilot.click("#apply")
+        await wait_for(lambda: screen(env.app) is None, pilot)
+        await pilot.pause(0.3)
+        assert env.app.cfg.temperature == 0.6 and len(env.starts()) == 1
 
 
 async def test_display_only_changes_do_not_reload(tmp_path):
@@ -105,7 +134,7 @@ async def test_save_writes_the_config_file_keeping_what_was_there(tmp_path):
         assert env.app.config_path.read_text() == (
             "# mine\ncli_args = [\"-c\", \"8192\"]\ntemperature = 0.3\nreasoning = \"off\"\n"
         )  # built-in defaults (no max tokens, stats shown, empty prompt) are not written
-        assert flag(env.starts()[1], "--temp") == "0.3"
+        assert env.app.cfg.temperature == 0.3
         assert env.app.cfg_defaults.temperature == 0.3  # "/temp default" means the saved one
 
 
