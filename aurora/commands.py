@@ -35,6 +35,7 @@ COMMANDS: tuple[Command, ...] = (
     Command("clear", "Clear the chat and the model's memory of it", "clear", key="Ctrl+L"),
     Command("stop", "Stop the reply that is generating", "stop", key="Ctrl+Q"),
     Command("regen", "Regenerate the last reply", "regen"),
+    Command("copy", "Copy the last reply to the clipboard", "copy", key="Ctrl+Y"),
     Command("reload", "Restart the model, keeping the chat", "reload"),
     Command("system", "Show or set the system prompt", "system", args="[text]", values=(_DEFAULT,)),
     Command(
@@ -184,7 +185,7 @@ def help_markdown() -> str:
         "",
         "**Keys**",
         "",
-        "`Enter` send · `Ctrl+J` new line · `Ctrl+Q` stop · `Ctrl+L` clear · `Ctrl+C` quit",
+        "`Enter` send · `Ctrl+J` new line · `Ctrl+Q` stop · `Ctrl+L` clear · `Ctrl+Y` copy reply · `Ctrl+C` quit",
         "",
         "Type `/` to see suggestions: `↑`/`↓` or `Ctrl+K`/`Ctrl+J` choose, `Tab` complete, `Enter` run, `Esc` close.",
         "After a command and a space, the list offers its values (`/reasoning `, `/forget `, `/model ` …).",

@@ -29,6 +29,7 @@ The keys below still work, and `/help` lists them too.
 | `Ctrl+J`   | Newline in the message box                  |
 | `Ctrl+Q`   | Stop the reply that is currently generating |
 | `Ctrl+L`   | Clear the chat and the model's history      |
+| `Ctrl+Y`   | Copy the last reply (replaces the message box's redo; undo is `Ctrl+Z`) |
 | `Ctrl+C`   | Quit                                        |
 
 ## Slash commands
@@ -43,6 +44,7 @@ or generating.
 | `/clear`        | Clear the chat and the model's memory of it       | `Ctrl+L` |
 | `/stop`         | Stop the reply that is generating                 | `Ctrl+Q` |
 | `/regen`        | Replace the last reply with a freshly generated one |        |
+| `/copy`         | Copy the last reply's Markdown to the clipboard   | `Ctrl+Y` |
 | `/reload`       | Restart the model, keeping the chat (e.g. after a crash) |   |
 | `/system [text]` | Show or replace the system prompt                |          |
 | `/temp [0-2]`   | Show or set the temperature                       |          |
@@ -219,6 +221,10 @@ the CLI's terminal output, so the engine has to parse it (below).
   `MemorySource`s (anything with `prompt_block(budget)`). Facts about you are the only one
   today; summaries or search of past chats can be added as another source without changing
   the engine or the app.
+- **Copying a reply.** `/copy` takes the reply's Markdown source (no thinking, no
+  `[stopped]` marker) and hands it to `wl-copy` (Wayland), `xclip` or `xsel` (X11). With
+  none of those, e.g. over ssh, it sends the terminal an OSC 52 escape, which most modern
+  terminals put on the clipboard.
 - **Your messages are plain text.** They are shown with `markup=False`, so brackets in
   your input are never interpreted.
 
@@ -270,5 +276,5 @@ Roughly in the order planned:
 4. **Sturdier turn detection.** Replace the idle-timer heuristic if a more reliable
    end-of-turn signal turns up (a sentinel or structured output mode).
 5. **Settings screen.** The settings commands exist; a modal to see and edit them together.
-6. **Polish.** Per-reply timing and token stats, copy-last-reply, scroll shortcuts,
+6. **Polish.** Per-reply timing and token stats, scroll shortcuts,
    and a look at the interface in a real terminal.
