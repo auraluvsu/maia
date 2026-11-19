@@ -22,7 +22,7 @@ async def test_settings_show_current_values(tmp_path):
     env = Env(tmp_path)
     env.app.cfg.temperature = 0.6
     env.app.cfg.system_prompt = "Be brief."
-    async with env.app.run_test(size=(110, 40)) as pilot:
+    async with env.app.run_test(size=(110, 50)) as pilot:
         await boot(env, pilot)
         s = await open_settings(env, pilot, "/config")  # the alias
         assert s.query_one("#temperature", Input).value == "0.6"
@@ -39,7 +39,7 @@ async def test_settings_show_current_values(tmp_path):
 
 async def test_apply_changes_and_reloads_with_the_chat_kept(tmp_path):
     env = Env(tmp_path)
-    async with env.app.run_test(size=(110, 40)) as pilot:
+    async with env.app.run_test(size=(110, 50)) as pilot:
         await boot(env, pilot)
         await say(pilot, "hello")
         await settle(env, pilot)
@@ -62,7 +62,7 @@ async def test_apply_changes_and_reloads_with_the_chat_kept(tmp_path):
 
 async def test_context_size_and_low_vram_restart_the_server(tmp_path):
     env = Env(tmp_path)
-    async with env.app.run_test(size=(110, 40)) as pilot:
+    async with env.app.run_test(size=(110, 50)) as pilot:
         await boot(env, pilot)
         assert flag(env.starts()[0], "-c") == "32768"
         s = await open_settings(env, pilot)
@@ -75,7 +75,7 @@ async def test_context_size_and_low_vram_restart_the_server(tmp_path):
 
 async def test_temperature_alone_applies_without_a_reload(tmp_path):
     env = Env(tmp_path)
-    async with env.app.run_test(size=(110, 40)) as pilot:
+    async with env.app.run_test(size=(110, 50)) as pilot:
         await boot(env, pilot)
         s = await open_settings(env, pilot)
         s.query_one("#temperature", Input).value = "0.6"
@@ -88,7 +88,7 @@ async def test_temperature_alone_applies_without_a_reload(tmp_path):
 
 async def test_display_only_changes_do_not_reload(tmp_path):
     env = Env(tmp_path)
-    async with env.app.run_test(size=(110, 40)) as pilot:
+    async with env.app.run_test(size=(110, 50)) as pilot:
         await boot(env, pilot)
         s = await open_settings(env, pilot)
         s.query_one("#show_stats", Select).value = False
@@ -100,7 +100,7 @@ async def test_display_only_changes_do_not_reload(tmp_path):
 
 async def test_bad_values_keep_the_screen_open_with_a_message(tmp_path):
     env = Env(tmp_path)
-    async with env.app.run_test(size=(110, 40)) as pilot:
+    async with env.app.run_test(size=(110, 50)) as pilot:
         await boot(env, pilot)
         s = await open_settings(env, pilot)
         for field, text, says in (("#temperature", "hot", "Temperature"),
@@ -123,7 +123,8 @@ async def test_save_writes_the_config_file_keeping_what_was_there(tmp_path):
     env.app.config_path = tmp_path / "config.toml"
     env.app.config_path.write_text("# mine\ncli_args = [\"-c\", \"8192\"]\ntemperature = 0.9\n")
     env.app.cfg.temperature = 0.9
-    async with env.app.run_test(size=(110, 40)) as pilot:
+    env.app.cfg.tools = "read"  # the built-in default, so Save leaves it out
+    async with env.app.run_test(size=(110, 50)) as pilot:
         await boot(env, pilot)
         s = await open_settings(env, pilot)
         s.query_one("#temperature", Input).value = "0.3"
@@ -142,7 +143,7 @@ async def test_a_failed_save_applies_nothing(tmp_path):
     env = Env(tmp_path)
     env.app.config_path = tmp_path / "config.toml"
     env.app.config_path.write_text("temperature = [broken\n")
-    async with env.app.run_test(size=(110, 40)) as pilot:
+    async with env.app.run_test(size=(110, 50)) as pilot:
         await boot(env, pilot)
         s = await open_settings(env, pilot)
         s.query_one("#temperature", Input).value = "0.3"
@@ -152,3 +153,16 @@ async def test_a_failed_save_applies_nothing(tmp_path):
         await pilot.pause(0.3)
         assert env.app.config_path.read_text() == "temperature = [broken\n"
         assert env.app.cfg.temperature is None and len(env.starts()) == 1
+
+
+async def test_tools_can_be_turned_off_in_settings(tmp_path):
+    env = Env(tmp_path)
+    env.app.cfg.tools = "read"
+    async with env.app.run_test(size=(110, 50)) as pilot:
+        await boot(env, pilot)
+        s = await open_settings(env, pilot)
+        assert s.query_one("#tools", Select).value == "read"
+        s.query_one("#tools", Select).value = "off"
+        await pilot.click("#apply")
+        await reloaded(env, pilot, 2)
+        assert env.app.cfg.tools == "off" and env.app.engine.tools is None

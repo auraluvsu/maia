@@ -460,6 +460,12 @@ class SettingsScreen(ModalScreen[dict | None]):
                      ("off: never think", "off")],
                     value=c.reasoning or "auto", allow_blank=False, id="reasoning",
                 )
+                yield Static("Tools", classes="label")
+                yield Select(
+                    [("read: read files, read-only commands", "read"), ("off: no tools", "off")],
+                    value=c.tools if c.tools in ("read", "off") else "read",
+                    allow_blank=False, id="tools",
+                )
                 yield Static("Context size", classes="label")
                 sizes = list(CONTEXT_SIZES)
                 if c.context_size not in [v for _, v in sizes]:
@@ -522,6 +528,7 @@ class SettingsScreen(ModalScreen[dict | None]):
             "max_tokens": int(tokens_text) if tokens_text else None,
             "reasoning": self.query_one("#reasoning", Select).value,
             "system_prompt": self.query_one("#system_prompt", TextArea).text.strip(),
+            "tools": self.query_one("#tools", Select).value,
             "context_size": self.query_one("#context_size", Select).value,
             "low_vram": self.query_one("#low_vram", Select).value,
             "show_stats": self.query_one("#show_stats", Select).value,
