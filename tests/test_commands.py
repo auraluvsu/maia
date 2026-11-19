@@ -104,3 +104,44 @@ def test_complete_but_ambiguous_word_still_suggests():
 
 def test_help_mentions_the_vim_style_keys():
     assert "Ctrl+K" in help_markdown() and "Ctrl+J" in help_markdown()
+
+
+def values(text, source=None):
+    from aurora.commands import suggest
+
+    return [(s.value, s.completion) for s in suggest(text, source)]
+
+
+def test_argument_values_are_suggested_after_a_space():
+    assert values("/reasoning ") == [
+        ("auto", "/reasoning auto"),
+        ("on", "/reasoning on"),
+        ("off", "/reasoning off"),
+        ("default", "/reasoning default"),
+    ]
+    assert [v for v, _ in values("/reasoning o")] == ["on", "off"]
+    assert [v for v, _ in values("/REASONING OF")] == ["off"]
+    assert [v for v, _ in values("/temp 0.")] == ["0.2", "0.7"]
+
+
+def test_no_value_suggestions_when_complete_unknown_or_argumentless():
+    assert values("/reasoning on") == []  # exactly typed, nothing left
+    assert values("/reasoning OFF") == []  # in any case
+    assert values("/reasoning nope") == []
+    assert values("/clear ") == []  # takes no arguments
+    assert values("/bogus ") == []
+    assert values("/remember ") == []  # free text, nothing to offer
+    assert values("/temp 0.2 extra") == []  # only the first argument word
+
+
+def test_app_supplies_values_that_depend_on_its_state():
+    def source(cmd):
+        return [("1", "Uses Fedora"), ("10", "Likes tea")] if cmd.name == "forget" else []
+
+    from aurora.commands import suggest
+
+    got = suggest("/forget ", source)
+    assert [(s.value, s.hint) for s in got] == [("1", "Uses Fedora"), ("10", "Likes tea")]
+    assert [s.value for s in suggest("/forget 1", source)] == ["1", "10"]  # 1 is a prefix of 10
+    assert values("/model ", source) == [("default", "/model default")]
+    assert values("/forget ") == []  # no source, no state
