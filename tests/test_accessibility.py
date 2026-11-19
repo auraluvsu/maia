@@ -105,3 +105,26 @@ async def test_no_bell_by_default(tmp_path):
         await say(pilot, "hello")
         await settle(env, pilot)
         assert rings == []
+
+
+async def test_high_contrast_and_bell_can_be_switched_in_settings(tmp_path):
+    from textual.widgets import Select
+
+    from aurora.app import SettingsScreen
+
+    env = Env(tmp_path)
+    env.app.config_path = tmp_path / "config.toml"
+    async with env.app.run_test(size=(110, 50)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "/settings")
+        await wait_for(lambda: isinstance(env.app.screen, SettingsScreen), pilot)
+        env.app.screen.query_one("#high_contrast", Select).value = True
+        env.app.screen.query_one("#bell_on_reply", Select).value = True
+        await pilot.pause(0.1)
+        await pilot.press("ctrl+s")
+        await wait_for(lambda: env.app.has_class("-high-contrast"), pilot)
+        assert env.app.cfg.bell_on_reply is True
+        assert status(env.app) == "● Ready · Aurora"
+        assert len(env.starts()) == 1  # no reload needed
+        text = env.app.config_path.read_text()
+        assert "high_contrast = true" in text and "bell_on_reply = true" in text

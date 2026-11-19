@@ -253,13 +253,13 @@ the CLI's terminal output, so the engine has to parse it (below).
 - **Memory has sources.** `compose_system_prompt` takes a list of `MemorySource`s
   (anything with `prompt_block(budget)`, optionally its own `budget_chars`): facts about
   you, and summaries of past chats.
-- **Accessibility.** `high_contrast = true` replaces the grey text (the colour most easily
+- **Accessibility.** High contrast (in `/settings`, or `high_contrast = true`) replaces the grey text (the colour most easily
   lost on a transparent or light background) with your terminal's foreground, makes
   unfocused borders white and gives whatever has focus a heavy yellow border or reverse
   video, in the dialogs too; the status line then says "Ready" in words as well. Every
   feature works from the keyboard. `bell_on_reply = true` rings the terminal bell when a
   reply finishes or fails, which terminals and screen readers can turn into a sound or a
-  notification. Textual has no screen-reader API, so that bell and the plain-text status
+  notification (also in `/settings`). Textual has no screen-reader API, so that bell and the plain-text status
   line are the announcements on offer.
 - **About you, in your own words.** `/about` opens an editor for
   `~/.local/share/aurora/about-me.md` (or edit that file with anything). Write or paste
