@@ -1,0 +1,54 @@
+"""high_contrast: no grey text, clear focus, state in words; bell_on_reply."""
+
+from textual.color import Color
+
+from test_slash import Env, boot, say, settle, wait_for
+
+GREY = Color.parse("ansi_bright_black")
+
+
+def colour(widget):
+    return widget.styles.color
+
+
+async def test_default_look_is_unchanged(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "/help")
+        await wait_for(lambda: env.app.query(".note"), pilot)
+        assert not env.app.has_class("-high-contrast")
+        assert colour(env.app.query_one(".note")) == GREY
+
+
+async def test_high_contrast_drops_grey_text_and_marks_focus(tmp_path):
+    env = Env(tmp_path)
+    env.app.cfg.high_contrast = True
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        assert env.app.has_class("-high-contrast")
+        await say(pilot, "hello")
+        await settle(env, pilot)
+        await say(pilot, "/help")
+        await wait_for(lambda: env.app.query(".note"), pilot)
+        for widget in (env.app.query_one(".note"), env.app.query_one("#status"),
+                       env.app.query_one(".stats")):
+            assert colour(widget) != GREY, widget
+        prompt = env.app.query_one("#prompt")
+        assert prompt.styles.border_top[0] == "heavy"  # focused: heavy yellow
+        await pilot.press("escape")  # read the chat: it gets a heavy edge too
+        await pilot.pause(0.1)
+        assert env.app.query_one("#chat").styles.border_left[0] == "heavy"
+        assert prompt.styles.border_top[0] == "round"
+
+
+async def test_high_contrast_reaches_the_dialogs(tmp_path):
+    env = Env(tmp_path)
+    env.app.cfg.high_contrast = True
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "/about")
+        await wait_for(lambda: env.app.screen.query("#about"), pilot)
+        assert colour(env.app.screen.query_one("#about-intro")) != GREY
+        assert env.app.screen.query_one("#about").styles.border_top[0] == "heavy"
+        await pilot.press("escape")

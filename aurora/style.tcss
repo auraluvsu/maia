@@ -344,3 +344,78 @@ AboutScreen {
 #about-buttons Button {
     margin: 0 1 0 0;
 }
+
+/* ---- high contrast (high_contrast = true) ------------------------------
+   Grey (ansi_bright_black) is the colour most often lost against a transparent
+   or light background, and magenta-only focus is easy to miss. Here every piece
+   of text uses the terminal's own foreground, unfocused borders are plain white,
+   and whatever has focus gets a heavy yellow border or reverse video, so it shows
+   in any palette. */
+App.-high-contrast #status,
+App.-high-contrast .stats,
+App.-high-contrast .note,
+App.-high-contrast .thinking,
+App.-high-contrast .thinking CollapsibleTitle,
+App.-high-contrast .thinking Markdown,
+App.-high-contrast #picker-help,
+App.-high-contrast #settings-info,
+App.-high-contrast #settings-help,
+App.-high-contrast #about-intro,
+App.-high-contrast #about-help,
+App.-high-contrast #about-count {
+    color: ansi_default;
+    text-style: none;
+}
+
+App.-high-contrast .note {
+    border-left: thick ansi_white;
+}
+
+App.-high-contrast .thinking CollapsibleTitle,
+App.-high-contrast #about-count.over,
+App.-high-contrast #settings-error {
+    text-style: bold;
+}
+
+App.-high-contrast #prompt,
+App.-high-contrast #suggestions,
+App.-high-contrast #settings Input,
+App.-high-contrast #settings SelectCurrent,
+App.-high-contrast #system_prompt,
+App.-high-contrast #about-text {
+    border: round ansi_white;
+}
+
+App.-high-contrast #prompt:focus,
+App.-high-contrast #settings Input:focus,
+App.-high-contrast #settings Select:focus > SelectCurrent,
+App.-high-contrast #settings TextArea:focus,
+App.-high-contrast #about-text:focus {
+    border: heavy ansi_bright_yellow;
+}
+
+App.-high-contrast #picker,
+App.-high-contrast #settings,
+App.-high-contrast #about {
+    border: heavy ansi_bright_yellow;
+}
+
+App.-high-contrast #chat {
+    scrollbar-color: ansi_white;
+}
+
+App.-high-contrast #chat:focus {
+    scrollbar-color: ansi_bright_yellow;
+    border-left: heavy ansi_bright_yellow;
+}
+
+App.-high-contrast #suggestions > .option-list--option-highlighted,
+App.-high-contrast #picker-list > .option-list--option-highlighted {
+    background: ansi_default;
+    color: ansi_default;
+    text-style: reverse bold;
+}
+
+App.-high-contrast Button:focus {
+    text-style: reverse bold;
+}

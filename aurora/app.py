@@ -690,6 +690,7 @@ class AuroraApp(App):
         yield Footer()
 
     async def on_mount(self) -> None:
+        self.set_class(self.cfg.high_contrast, "-high-contrast")
         self.query_one("#prompt", PromptArea).focus()
         self._booter = self._boot()
 
