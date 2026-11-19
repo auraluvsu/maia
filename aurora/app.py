@@ -5,6 +5,7 @@ import dataclasses
 import inspect
 import os
 import time
+from datetime import datetime
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -211,6 +212,20 @@ def format_stats(timings: Timings | None, first: float, last: float) -> str:
     if timings is not None and timings.prompt_tps > 0:
         parts.append(f"prompt {timings.prompt_tps:.0f} t/s")
     return " · ".join(parts)
+
+
+def _when(iso: str) -> str:
+    """A saved chat's time, short: "14:22" today, "Nov 18" this year, else "2025-11-18"."""
+    try:
+        t = datetime.fromisoformat(iso)
+    except ValueError:
+        return iso
+    now = datetime.now()
+    if t.date() == now.date():
+        return f"{t:%H:%M}"
+    if t.year == now.year:
+        return f"{t:%b} {t.day}"
+    return f"{t:%Y-%m-%d}"
 
 
 def _at_bottom(scroll: VerticalScroll) -> bool:
@@ -471,7 +486,7 @@ class AuroraApp(App):
 
     def _refuse_not_ready(self) -> bool:
         """Tell the user why the model can't take a turn now; False if it can."""
-        if self.engine.ready:
+        if self.engine.ready and not self._booting:
             return False
         if self._crashed:
             self.notify(f"{self.engine.exit_reason}. Type /reload to restart it.", severity="error")
@@ -615,11 +630,71 @@ class AuroraApp(App):
                 self._save_failed = True
                 self.notify(f"Could not save the chat: {e}", severity="error")
 
+    async def action_resume(self, text: str) -> None:
+        text = text.strip()
+        if not text:
+            self.notify("Usage: /resume <chat> (type a space for the list)", severity="warning")
+            return
+        try:
+            chat = self.chats.load(text)
+        except (OSError, ValueError, KeyError, TypeError):
+            self.notify(f"No saved chat {text}.", severity="warning")
+            return
+        await self.resume(chat)
+
+    async def resume(self, chat: Chat) -> None:
+        """Show a saved chat and give it back to the model, replacing the current one."""
+        if self._refuse_not_ready():
+            return
+        if self._generating:
+            self.notify("Still generating (Ctrl+Q to stop)", severity="warning")
+            return
+        log = self.query_one("#chat", VerticalScroll)
+        await log.remove_children()
+        for role, text in chat.messages:
+            if role == "user":
+                await log.mount(UserMessage(text))
+            else:
+                reply = AssistantMessage()
+                await log.mount(reply)
+                await reply.show(text)
+        log.scroll_end(animate=False)
+        self.chat = chat  # new messages are saved to the same file
+        self._booter = self._load_into_model(chat)
+
+    @work(exclusive=True, group="boot")
+    async def _load_into_model(self, chat: Chat) -> None:
+        """Replace the model's conversation with ``chat``, without restarting it."""
+        self._set_status("[yellow]◌[/] Loading chat…")
+        restored = build_history(chat.messages, self.cfg.history_budget_chars)
+        try:
+            await self.engine.clear()
+            ok = await self.engine.load_text(restored.text) if restored.text else True
+        except EngineError as e:
+            self._set_status(self._error_status(e))
+            return
+        self._set_status("[green]●[/] · Aurora")
+        head = f"Resumed “{chat.title}” ({len(chat.messages)} messages)."
+        if not ok:
+            await self._note(f"{head} The model could not be given it: it starts fresh.")
+        elif restored.dropped:
+            await self._note(
+                f"{head} The model was given the last {restored.kept}; "
+                f"the {restored.dropped} older ones are only on screen."
+            )
+        else:
+            await self._note(f"{head} The model was given all of it.")
+
     # ---- argument suggestions -----------------------------------------------
     def argument_values(self, cmd: Command) -> list[tuple[str, str]]:
         """Values for the suggestion list that depend on what Aurora holds right now."""
         if cmd.name == "forget":
             return [(str(i), _snippet(f)) for i, f in enumerate(self.memory.all(), 1)]
+        if cmd.name == "resume":
+            return [
+                (c.id, f"{c.title} · {_when(c.updated)} · {len(c.messages)} messages")
+                for c in self.chats.all()[:20]
+            ]
         if cmd.name == "accept" and self._pending:
             n = len(self._pending)
             every = [("all", f"save all {n} suggestions")] if n > 1 else []

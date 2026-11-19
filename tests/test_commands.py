@@ -76,7 +76,7 @@ def test_bare_slash_lists_every_command_by_primary_name():
 def test_prefix_filters_case_insensitively():
     assert labels("/cl") == ["clear"]
     assert labels("/CL") == ["clear"]
-    assert labels("/re") == ["regen", "reload", "reasoning", "remember"]
+    assert labels("/re") == ["regen", "reload", "reasoning", "remember", "resume"]
     assert labels("/reg") == ["regen"]
 
 
@@ -98,7 +98,7 @@ def test_exact_match_has_nothing_left_to_suggest():
 def test_complete_but_ambiguous_word_still_suggests():
     # "/re" is a whole word of no command but a prefix of two; "/forget" is complete
     # yet still the only match, so it has nothing left to suggest.
-    assert labels("/r") == ["regen", "reload", "reasoning", "remember"]
+    assert labels("/r") == ["regen", "reload", "reasoning", "remember", "resume"]
     assert labels("/forget") == []
 
 

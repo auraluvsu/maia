@@ -80,3 +80,68 @@ async def test_an_unwritable_folder_is_reported_once_and_chat_goes_on(tmp_path):
             await settle(env, pilot)
         assert len(errors) == 1 and errors[0].startswith("Could not save the chat")
         assert env.received() == ["one", "two"]
+
+
+async def make_two_chats(env, pilot):
+    await say(pilot, "about bread")
+    await settle(env, pilot)
+    await say(pilot, "more bread")
+    await settle(env, pilot)
+    await say(pilot, "/new")
+    await pilot.pause(0.3)
+    await say(pilot, "about cats")
+    await settle(env, pilot)
+    return {c.title: c for c in saved(env)}
+
+
+async def test_resume_brings_a_chat_back_on_screen_and_to_the_model(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        chats = await make_two_chats(env, pilot)
+        bread = chats["about bread"]
+        await say(pilot, f"/resume {bread.id}")
+        await wait_for(lambda: any("Resumed" in str(n._markdown) for n in env.app.query(".note")), pilot)
+        note = str(env.app.query(".note").last()._markdown)
+        assert note == "Resumed “about bread” (4 messages). The model was given all of it."
+        assert env.app.history() == bread.messages  # on screen
+        loaded = env.loaded()[-1]
+        assert "User: about bread" in loaded and "Assistant: first:more bread" in loaded
+        assert "about cats" not in loaded
+        assert env.received()[-2] == "/clear"  # no restart: cleared, then /read
+        assert env.received()[-1].startswith("/read ")
+        assert len(env.starts()) == 1
+        await say(pilot, "and baguettes?")
+        await settle(env, pilot)
+        again = {c.title: c for c in saved(env)}
+        assert len(again) == 2 and len(again["about bread"].messages) == 6  # same file grew
+
+
+async def test_resume_offers_saved_chats_and_refuses_unknown_ones(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        chats = await make_two_chats(env, pilot)
+        from aurora.commands import find
+        offered = env.app.argument_values(find("resume"))
+        assert [v for v, _ in offered] == [chats["about cats"].id, chats["about bread"].id]
+        assert offered[1][1].startswith("about bread · ") and offered[1][1].endswith("· 4 messages")
+        before = env.app.history()
+        for bad in ("/resume", "/resume nope", "/resume ../../etc/passwd"):
+            await say(pilot, bad)
+            await pilot.pause(0.2)
+        assert env.app.history() == before
+
+
+async def test_resume_waits_for_a_reply_to_finish(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        chats = await make_two_chats(env, pilot)
+        await say(pilot, "slow one")
+        await wait_for(lambda: env.app._generating, pilot)
+        await say(pilot, f"/resume {chats['about bread'].id}")
+        await pilot.pause(0.3)
+        assert env.app.history()[0] == ("user", "about cats")
+        await pilot.press("ctrl+q")
+        await settle(env, pilot)
