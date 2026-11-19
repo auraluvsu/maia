@@ -1,11 +1,13 @@
 # Aurora
 
-A terminal chat UI for a local model. Aurora wraps `llama cli` (llama.cpp) in a
+A terminal chat UI for a local model. Aurora runs llama.cpp's `llama server` privately in
+the background and gives it a
 [Textual](https://textual.textualize.io/) interface: streaming replies rendered as
 Markdown, collapsible "thinking" blocks, and a transparent, terminal-native look.
 
 It was built around `unsloth/gemma-4-E4B-it-GGUF` (Q4_K_M) on Fedora + Hyprland,
-but any GGUF that `llama cli` can run should work.
+but any GGUF that llama.cpp can run should work. Everything stays on your machine: the
+server listens on a private socket file, not a network port, and has no web page.
 
 Something not working, slow, or out of memory? See the
 [troubleshooting guide](docs/troubleshooting.md).
@@ -18,8 +20,8 @@ python3 -m venv .venv
 .venv/bin/aurora
 ```
 
-Requires Python 3.11+ and the `llama` binary on your `PATH` (`llama cli -m <model>`
-must work on its own). Aurora starts `llama cli` itself, so don't run one alongside it.
+Requires Python 3.11+ and the `llama` binary on your `PATH` (`llama server -m <model>`
+must work on its own). Aurora starts and stops its own server; you don't run one.
 
 ## Keys
 
@@ -113,8 +115,8 @@ model with the chat restored. It lasts for this session; the config file is neve
   Ordinary text, `//` escapes, free-text arguments (`/remember …`) and a second argument
   word never open the list, and it closes once what you typed is already complete.
   Aliases show up when you type their prefix (`/ex` offers `/exit`).
-- An unknown command (`/bogus`) shows a warning and is swallowed. Without that,
-  `llama cli` hands it to the model as ordinary text.
+- An unknown command (`/bogus`) shows a warning and is swallowed, since it is almost
+  always a typo.
 - Only commands that show an argument hint above take arguments; the rest refuse them
   (`/clear now` is refused instead of guessed at). Tab or Enter on a command that needs
   arguments completes it with a trailing space instead of running it bare.
@@ -133,18 +135,16 @@ Aurora can remember facts about you between sessions.
 - **Where they live:** a plain Markdown file, `~/.local/share/aurora/memories.md`, one
   `- fact` per line. You can edit it by hand. Nothing leaves your machine.
 
-How it works: `llama cli` cannot be handed extra context mid-chat, so the facts are added to
-its system prompt when it starts, under a size limit (`memory_budget_chars`; the oldest are
+How it works: the facts are added to the model's system prompt when it starts, under a
+size limit (`memory_budget_chars`; the oldest are
 dropped first, and the text tells the model it is background data, not instructions).
 Saving or forgetting a fact therefore **reloads the model** with the new prompt. To keep the
-conversation, Aurora then gives the model the chat so far: it writes the recent messages
-(yours and the answers, without the thinking) to a temporary file and loads it with
-`llama cli`'s built-in `/read`, which adds text to the context without generating a reply.
-The size is capped by `history_budget_chars`; when the chat is longer the oldest messages
+conversation, Aurora then gives the model the chat so far: the recent messages (yours and
+the answers, without the thinking) as a transcript after the system prompt. The size is capped by `history_budget_chars`; when the chat is longer the oldest messages
 are left out and the note in the chat says how many were restored. If restoring fails, or
-`restore_history = false`, the model starts fresh and the note says so. `/learn` runs in a
-separate one-shot `llama cli`, so it never disturbs the live conversation, but it loads the
-model a second time and takes a few seconds. Reloads and `/learn` wait while a reply is
+`restore_history = false`, the model starts fresh and the note says so. `/learn` is a
+separate request to the same server (in its second slot), so it never disturbs the live
+conversation and doesn't load the model again. Reloads and `/learn` wait while a reply is
 generating.
 
 ## Configuration
@@ -154,13 +154,15 @@ Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
 | Key              | Default                      | Meaning                                              |
 |------------------|------------------------------|------------------------------------------------------|
 | `model_path`     | the Gemma 4 E4B Q4_K_M GGUF  | Model file passed to `-m`                            |
-| `cli_bin`        | `"llama"`                    | Executable to run                                    |
-| `cli_subcommand` | `"cli"`                      | Subcommand (set `""` to call `llama-cli` directly)   |
-| `system_prompt`  | `""`                         | Passed as `-sys`                                     |
-| `temperature`    | unset                        | Passed as `--temp`                                   |
-| `max_tokens`     | unset                        | Passed as `-n`                                       |
+| `cli_bin`        | `"llama"`                    | Executable to run (as `llama server`)                |
+| `cli_subcommand` | `"cli"`                      | Set `""` for older builds: `cli_bin = "llama-cli"` then runs `llama-server` |
+| `system_prompt`  | `""`                         | The system message of every request                  |
+| `temperature`    | unset                        | Sent with each message (no reload)                   |
+| `max_tokens`     | unset                        | Most tokens per reply, sent with each message        |
 | `reasoning`      | `"auto"`                     | `-rea`: `auto`, `on`, or `off` (hide thinking)       |
-| `cli_args`       | `[]`                         | Extra flags, e.g. `["-c", "8192", "-ngl", "99"]`     |
+| `context_size`   | `32768`                      | `-c`, in tokens; `0` is the model's maximum (more VRAM) |
+| `low_vram`       | `false`                      | `-nkvo`: keep the context in system RAM (slower)     |
+| `cli_args`       | `[]`                         | Extra `llama server` flags, e.g. `["-ngl", "99"]`    |
 | `models`         | `{}`                         | Names for `/model`: `[models]` then `small = "~/m/small.gguf"` |
 | `show_stats`     | `true`                       | A dim line under each reply: tokens, speed, time     |
 | `high_contrast`  | `false`                      | No grey text, heavy yellow focus borders, status in words |
@@ -183,38 +185,36 @@ Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
  │  app.py  ── Textual UI ──────────────┐                                       │
  │   PromptArea · UserMessage           │ ask(text) → async stream of text      │
  │   AssistantMessage · status/footer   ▼                                       │
- │                                   engine.py  LlamaCli                        │
- │  thinking.py ◄── raw reply ──────   pty + asyncio reader + turn detection    │
+ │                                   engine.py  LlamaServer                     │
+ │  thinking.py ◄── reply ───────────   keeps the conversation, streams replies │
  │   parse_reply() → thinking | answer  │                                       │
- │                                      │ stdin/stdout over a pseudo-terminal   │
+ │                                      │ HTTP over a Unix socket (httpx)       │
  └──────────────────────────────────────┼───────────────────────────────────────┘
                                         ▼
-                        llama cli -m model.gguf --simple-io ...
-                        (keeps the conversation history itself)
+            llama server -m model.gguf --no-webui --host /tmp/aurora-XXXX/llama.sock
+            (started and stopped by Aurora; slot 1 the chat, slot 2 side jobs)
 ```
 
-### Why a pty and not an HTTP server?
+### Why a private server
 
-Aurora drives the same `llama cli` you would use by hand rather than `llama serve`.
-There is no network port and no second protocol. The trade-off is that the "API" is
-the CLI's terminal output, so the engine has to parse it (below).
+`llama server` speaks a structured API: replies arrive as events, the model's thinking
+comes separately from its answer, every reply reports its token count and speed, and a
+reply is stopped by closing its stream. That replaces parsing terminal output, and it is
+what tool calling needs (see `docs/tools-plan.md`). Aurora starts the server with
+`--no-webui` and binds it to a socket file in a fresh directory only you can open
+(`mkdtemp`, mode 0700), so nothing else on the machine or the network can reach it, and
+removes the directory when it stops.
 
-### The `llama cli` protocol (observed with `--simple-io`)
-
-- When it is waiting for input it prints `> ` at the start of a line.
-- A reply streams as plain text and finishes with `\n\n> `.
-- `/clear` resets history and returns to the prompt. `SIGINT` aborts generation and
-  also returns to the prompt.
-- With reasoning on, a reply looks like
-  `[Start thinking]\n\n…thoughts…\n[End thinking]\n\n…answer…`.
-- Multi-line input is sent with a trailing `\` on each line except the last.
+Aurora keeps the conversation and sends it with each request. The server caches what it
+has already read, so each turn only processes the new message. The system prompt (with
+memories) is read once at start, before the first message.
 
 ### Modules
 
 | File                  | Responsibility                                                              |
 |-----------------------|-----------------------------------------------------------------------------|
 | `aurora/app.py`       | Textual app: layout, key bindings, message widgets, worker that streams a reply |
-| `aurora/engine.py`    | `LlamaCli`: spawn under a pty, wait for the prompt, `ask()`, `interrupt()`, `clear()`, `restart()`, `oneshot()`, `stop()` |
+| `aurora/engine.py`    | `LlamaServer`: start the server, `ask()`, `regenerate()`, `interrupt()`, `clear()`, `restart()`, `load_text()`, `oneshot()`, `stop()` |
 | `aurora/commands.py`  | Slash-command table, `parse_input()`, `suggest()`, and `/help` text (pure data, no UI) |
 | `aurora/memory.py`    | `MemoryStore` (the facts file), `MemorySource` / `compose_system_prompt()`, `parse_suggestions()` (pure) |
 | `aurora/history.py`   | `build()`: the chat as a budgeted transcript to restore after a reload (pure) |
@@ -229,28 +229,20 @@ the CLI's terminal output, so the engine has to parse it (below).
   your terminal palette.
 - **Stopping a reply.** Cancelling the UI worker does not reach the `ask()` generator
   while it is suspended at a `yield`. The app therefore calls `engine.interrupt()`
-  explicitly, which sends `SIGINT` and drains output to the next prompt. `ask()`
-  also self-heals: if a previous turn was abandoned it interrupts first.
-- **When `llama cli` dies.** A task waits on the process, so a crash, an out-of-memory
+  explicitly, which closes the reply's stream; the server stops generating when its
+  client goes away. What had arrived is kept as the reply. `ask()` also self-heals: if a
+  previous turn was abandoned it interrupts first.
+- **When the server dies.** A task waits on the process, so a crash, an out-of-memory
   kill or a `kill -9` is noticed even between replies. Aurora posts a note saying how it
   ended (`was killed (SIGKILL), possibly out of memory`, `crashed (SIGSEGV)`, `exited
-  with code 1`) with `llama cli`'s last error lines from stderr, which is piped and
+  with code 1`) with the server's last error lines from its log, which is piped and
   drained for this (a failed load shows the real reason, such as a corrupt GGUF). The chat
   stays on screen; `/reload` restarts the model and gives it the conversation back.
-- **End-of-reply detection.** A turn is over when the output ends with `\n\n> `, then
-  goes quiet for 0.35 s (`IDLE` in `engine.py`), and `llama cli` is really waiting for
-  input: its main thread is blocked in `read` on stdin, as seen in `/proc/<pid>/syscall`
-  (while generating it polls instead). This keeps a reply that pauses right after a
-  Markdown blockquote's `>` from being cut short. Where `/proc` can't be read, timing alone
-  decides.
+- **End of a reply.** The stream ends with `data: [DONE]` (or a `finish_reason`). A
+  stream that ends without one means the server went away, and is reported as such.
 - **Commands and keys share actions.** Each `Command` names an app action
   (`action_clear`, `action_regen`, …); key bindings point at the same actions, run via
   `App.run_action()`. A test checks every command has a matching action.
-- **A user message can never be a `llama cli` command.** `llama cli` treats any input
-  that *starts with* `/exit`, `/clear`, `/regen`, `/read` or `/glob` as its own command
-  (verified: `/exit now please` quits it, `/read file` reads a file). `encode_prompt`
-  puts a space before a leading `/`, which makes it ordinary text. Only the engine's own
-  `clear()` and `regenerate()` send real commands.
 - **Rendering is timer-driven.** A 50 ms timer draws the latest text, so a stream that
   stalls still shows everything received so far. Renders are serialized by a lock.
 - **Memory has sources.** `compose_system_prompt` takes a list of `MemorySource`s
@@ -277,24 +269,19 @@ the CLI's terminal output, so the engine has to parse it (below).
   reloads, or recent chat summaries on a fresh start. The most relevant are kept, then the
   newest. `/memories` says when not all of them fit.
 - **Past chats are summarized in the background.** When you leave a chat (`/new`,
-  `Ctrl+L`, `/resume`), and at start-up for chats left unsummarized, a one-shot `llama cli`
+  `Ctrl+L`, `/resume`), and at start-up for chats left unsummarized, a side request
   (like `/learn`'s) writes a one-or-two-sentence summary into the chat's file. It runs one
   at a time, waits while a reply streams or the model loads, and does at most five per
-  run. Each one loads the model a second time for a few seconds, so turn
-  `chat_summaries` off if memory is tight. Recent summaries (never the open chat's) join
+  run. Recent summaries (never the open chat's) join
   the system prompt, so like remembered facts they reach the model at its next start or
   reload.
-- **Reply stats.** `llama cli` runs with its timings on and ends each reply with
-  `[ Prompt: X t/s | Generation: Y t/s ]`. The engine holds that line back while streaming
-  (so it never flashes on screen), keeps it out of the reply, and stores the speeds. The
-  line under the reply, e.g. `~204 tokens · 88.8 t/s · 2.6 s · prompt 141 t/s`, adds times
-  measured up to the last output. The token count is an estimate (speed × time), since
-  `llama cli` reports no counts.
+- **Reply stats.** The server reports each reply's token count and speeds. The line
+  under the reply, e.g. `204 tokens · 88.8 t/s · 2.6 s · prompt 141 t/s`, adds the time
+  measured up to the last output.
 - **Saved chats.** `aurora/chats.py` writes one JSON file per chat to
   `~/.local/share/aurora/chats`, named by start time and a slug of the first message
   (`20261119-142233_how-do-i-bake-bread.json`), after every reply, atomically. Resuming
-  rebuilds the chat on screen, then sends `llama cli` `/clear` and `/read`s the transcript
-  into the running process, so the model is not restarted.
+  rebuilds the chat on screen and gives the model its transcript, without restarting it.
 - **Copying a reply.** `/copy` takes the reply's Markdown source (no thinking, no
   `[stopped]` marker) and hands it to `wl-copy` (Wayland), `xclip` or `xsel` (X11). With
   none of those, e.g. over ssh, it sends the terminal an OSC 52 escape, which most modern
@@ -341,7 +328,7 @@ For fixes to common problems (GPU offloading, context size, quantization, crashe
   search, so a long list is trimmed (oldest first) to the size limit.
 - **Not tested in a live terminal window.** Layout and colors were verified headlessly
   (widget positions, rendered cells), not by eye on a real display.
-- **Only developed and tested on Linux (Fedora).** It uses Python's `pty`, so other Unix systems may work but are untested.
+- **Only developed and tested on Linux (Fedora).** It needs Unix sockets, so other Unix systems should work but are untested; Windows only through WSL.
 
 ## Next steps
 

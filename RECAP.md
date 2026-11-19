@@ -5,7 +5,8 @@ See `README.md` for architecture, config and the full roadmap.
 
 ## Where things stand
 
-Aurora is a Textual TUI that drives `llama cli` (not `llama serve`) over a pty.
+Aurora is a Textual TUI over a private `llama server` (since #35; it drove `llama cli` over a
+pty before, which the findings below describe). See "Engine on llama server" below.
 It runs your Gemma 4 E4B Q4_K_M model and was checked end to end against the real
 model, headlessly. It has not been looked at by eye in a real terminal yet.
 
@@ -102,6 +103,21 @@ The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
   leave a chat and at start-up. Checked with the real model: summary in about 8 s, recalled
   after a reload.
 
+## Engine on llama server (#35)
+
+- `LlamaServer` starts `llama server --no-webui --host <socket>` in a `mkdtemp` folder (0700),
+  `-np 2 -kvu` (chat + one side job share one context pool), `-c` from `context_size` (32768;
+  `0` = model max), `-nkvo` with `low_vram`. Talks HTTP over the socket with httpx.
+- Measured (Gemma 4 E4B Q4_K_M, RTX 5060): weights 2884 MiB on GPU, KV 16 KiB/token (4 global
+  layers) + 40 MiB sliding window. Old default (model max 131072) was ~5.2 GB; 32768 is ~3.6-3.9 GB.
+- Aurora keeps `messages`; history after reload/resume goes after the system prompt; the system
+  prompt is primed at start (a 1-token request) so it is cached. Thinking arrives as
+  `reasoning_content` and is wrapped in the old `[Start thinking]` markers for `thinking.py`.
+- Stop = close the stream (the server cancels). A stream without `[DONE]` = server gone.
+- Temperature and max tokens go per request: no reload. Side jobs use the second slot: no
+  second model load. Tests use `tests/fake_server.py` (Unix-socket HTTP fake); suite much faster.
+- Tool calling (#36-#39) builds on this; plan in `docs/tools-plan.md`.
+
 ## Next steps
 
 1. **Commands that change start-up flags** (#2): done. Session-only (`cfg_defaults` keeps the
@@ -118,7 +134,7 @@ The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
    Still to do: a visual check in the Hyprland terminal (nothing has been looked at by eye yet).
 
 Docs: `docs/troubleshooting.md` (#15) is the user-facing guide; keep its flags in step with
-`llama cli --help` when llama.cpp is updated.
+`llama server --help` when llama.cpp is updated.
 
 ## How to resume
 
