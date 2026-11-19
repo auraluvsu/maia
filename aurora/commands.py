@@ -8,6 +8,7 @@ command and its shortcut can never drift apart.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 
@@ -21,6 +22,12 @@ class Command:
     # Hint such as "<fact>". Non-empty means the command accepts arguments, which are
     # passed to the action as one string; empty means any argument is refused.
     args: str = ""
+    # Argument values the suggestion list offers, as (value, hint). Values that depend
+    # on the app's state (memory numbers, model names) come from the app instead.
+    values: tuple[tuple[str, str], ...] = ()
+
+
+_DEFAULT = ("default", "the value from your config file")
 
 
 COMMANDS: tuple[Command, ...] = (
@@ -29,10 +36,21 @@ COMMANDS: tuple[Command, ...] = (
     Command("stop", "Stop the reply that is generating", "stop", key="Ctrl+Q"),
     Command("regen", "Regenerate the last reply", "regen"),
     Command("reload", "Restart the model, keeping the chat", "reload"),
-    Command("system", "Show or set the system prompt", "system", args="[text]"),
-    Command("temp", "Show or set the temperature", "temp", args="[0-2]"),
-    Command("reasoning", "Show or set thinking: auto, on or off", "reasoning", args="[auto|on|off]"),
-    Command("model", "Show or switch the model", "model", args="[name|path]"),
+    Command("system", "Show or set the system prompt", "system", args="[text]", values=(_DEFAULT,)),
+    Command(
+        "temp", "Show or set the temperature", "temp", args="[0-2]",
+        values=(("0.2", "focused"), ("0.7", "balanced"), ("1.0", "more varied"), _DEFAULT),
+    ),
+    Command(
+        "reasoning", "Show or set thinking: auto, on or off", "reasoning", args="[auto|on|off]",
+        values=(
+            ("auto", "the model decides"),
+            ("on", "always think first"),
+            ("off", "never think"),
+            _DEFAULT,
+        ),
+    ),
+    Command("model", "Show or switch the model", "model", args="[name|path]", values=(_DEFAULT,)),
     Command("remember", "Remember a fact about you for future chats", "remember", args="<fact>"),
     Command("memories", "List what Aurora remembers", "memories"),
     Command("forget", "Forget a remembered fact by its number", "forget", args="<number>"),
@@ -82,19 +100,41 @@ def parse_input(text: str) -> Invocation | str:
 class Suggestion:
     label: str  # the name to complete to, without the slash (a command name or alias)
     command: Command
+    value: str | None = None  # set when this suggests an argument value, not a command
+    hint: str = ""  # what the value means, e.g. the fact behind a memory number
+
+    @property
+    def completion(self) -> str:
+        """What the message box holds after choosing this suggestion.
+
+        A command that takes arguments gets a trailing space, ready for them.
+        """
+        if self.value is not None:
+            return f"/{self.label} {self.value}"
+        return f"/{self.label}" + (" " if self.command.args else "")
+
+
+# Gives the app's own values for a command: memory numbers for /forget, and so on.
+ValueSource = Callable[[Command], Sequence[tuple[str, str]]]
 
 
 # Only a lone, still-being-typed command word gets suggestions: "/", "/cl", "/qu".
 _PARTIAL = re.compile(r"^/([A-Za-z0-9_-]*)$")
+# A command followed by one still-being-typed argument word: "/reasoning ", "/temp 0.".
+_ARGUMENT = re.compile(r"^/([A-Za-z][A-Za-z0-9_-]*)\s+(\S*)$")
 
 
-def suggest(text: str) -> list[Suggestion]:
-    """Commands to offer while the user is typing a slash command.
+def suggest(text: str, values: ValueSource | None = None) -> list[Suggestion]:
+    """What to offer while the user is typing a slash command.
 
-    Empty when the text is not a lone ``/word`` (so ordinary messages, ``//``
-    escapes and ``/clear now`` get no popup), when nothing matches, or when the
-    only match is exactly what is already typed (nothing left to suggest).
+    A lone ``/word`` gets matching command names; a command and one argument word
+    get matching argument values (the command's own, then those from ``values``).
+    Empty for anything else (ordinary messages, ``//`` escapes, several argument
+    words), when nothing matches, or when the only match is exactly what is
+    already typed (nothing left to suggest).
     """
+    if a := _ARGUMENT.match(text):
+        return _suggest_values(a.group(1).lower(), a.group(2), values)
     m = _PARTIAL.match(text)
     if not m:
         return []
@@ -107,6 +147,22 @@ def suggest(text: str) -> list[Suggestion]:
         if label is not None:
             found.append(Suggestion(label, cmd))
     if len(found) == 1 and found[0].label == typed:
+        return []
+    return found
+
+
+def _suggest_values(name: str, typed: str, values: ValueSource | None) -> list[Suggestion]:
+    cmd = find(name)
+    if cmd is None or not cmd.args:
+        return []
+    offered = list(cmd.values) + list(values(cmd) if values else [])
+    typed_low = typed.lower()
+    found = [
+        Suggestion(name, cmd, value, hint)
+        for value, hint in offered
+        if value.lower().startswith(typed_low)
+    ]
+    if len(found) == 1 and found[0].value.lower() == typed_low:
         return []
     return found
 
@@ -131,5 +187,6 @@ def help_markdown() -> str:
         "`Enter` send · `Ctrl+J` new line · `Ctrl+Q` stop · `Ctrl+L` clear · `Ctrl+C` quit",
         "",
         "Type `/` to see suggestions: `↑`/`↓` or `Ctrl+K`/`Ctrl+J` choose, `Tab` complete, `Enter` run, `Esc` close.",
+        "After a command and a space, the list offers its values (`/reasoning `, `/forget `, `/model ` …).",
     ]
     return "\n".join(lines)

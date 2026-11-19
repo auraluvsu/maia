@@ -57,7 +57,9 @@ ad357dc Add README with architecture, config and next steps
 Slash commands (typed in the message box, never sent to the model): `/help`, `/clear`,
 `/stop`, `/regen`, `/reload`, `/system`, `/temp`, `/reasoning`, `/model`, `/remember`, `/memories`, `/forget`, `/learn`, `/accept`, `/quit` (alias `/exit`). `//text` sends a literal leading slash.
 Typing `/` opens a suggestion list: `↑`/`↓` or `Ctrl+K`/`Ctrl+J` (vim-style) choose, `Tab` complete,
-`Enter` run, `Esc` close.
+`Enter` run, `Esc` close. After a command and a space it offers argument values (#10): static
+ones from `Command.values`, state-dependent ones from `AuroraApp.argument_values`. For a value,
+`Enter` fills it in before running it.
 The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
 
 ## Decisions and notes to remember
