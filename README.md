@@ -21,6 +21,18 @@ python3 -m venv .venv
 Requires Python 3.11+ and the `llama` binary on your `PATH` (`llama cli -m <model>`
 must work on its own). Aurora starts `llama cli` itself, so don't run one alongside it.
 
+### Run `aurora` from any directory
+
+Install it as a command on your `PATH` (into `~/.local/bin`), straight from this checkout:
+
+```sh
+uv tool install --editable .     # or: pipx install --editable .
+```
+
+Then `aurora` works anywhere. Because the install is editable, `git pull` and local
+changes take effect immediately. Re-run the command with `--force` only when the
+dependencies in `pyproject.toml` change. `uv tool uninstall aurora` removes it.
+
 ## Keys
 
 The footer only shows the command-palette hint (`^p`), to keep the screen clean.
