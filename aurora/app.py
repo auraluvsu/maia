@@ -236,6 +236,7 @@ class AuroraApp(App):
         super().__init__()
         self.cfg = cfg or load_config()
         self.engine = LlamaCli(self.cfg)
+        self.engine.on_exit = self._engine_exited
         self.memory = MemoryStore(self.cfg.memory_path)
         # Where memories come from. Past chats could be added as another source.
         self.memory_sources = [FactsSource(self.memory)] if self.cfg.memory else []
@@ -296,7 +297,7 @@ class AuroraApp(App):
                 self.engine.system_prompt = self._system_prompt()
                 await self.engine.start()
         except EngineError as e:
-            self._set_status(f"[red]●[/] {e}")
+            self._set_status(self._error_status(e))
             return
         self._set_status(f"[green]●[/] · Aurora")
         if reload and turns:
@@ -314,6 +315,41 @@ class AuroraApp(App):
                     f"{why} It starts fresh: it no longer sees the messages above."
                 )
 
+    # ---- llama cli ending on its own ----------------------------------------
+    @property
+    def _crashed(self) -> bool:
+        """llama cli ended without being asked to, and no restart is under way."""
+        return self.engine.exit_reason is not None and not self.engine.ready and not self._booting
+
+    def _error_status(self, e: EngineError | str) -> str:
+        hint = " · /reload to restart" if self.engine.exit_reason else ""
+        return f"[red]●[/] {e}{hint}"
+
+    def _engine_exited(self, reason: str) -> None:
+        # Called by the engine's exit watcher, outside any message handler.
+        self.call_later(self._report_exit, reason, self.engine.exit_details)
+
+    async def _report_exit(self, reason: str, details: str) -> None:
+        self._set_status(self._error_status(reason))
+        text = f"**{reason}.**"  # starts with the program name, kept lower-case
+        if details:  # no backticks inside, so the fence can't be closed early
+            text += "\n\n```text\n" + details.replace("`", "'") + "\n```"
+        text += (
+            "\n\nYour chat is kept. `/reload` starts the model again and gives it the "
+            "conversation so far."
+        )
+        await self._note(text)
+
+    def _refuse_not_ready(self) -> bool:
+        """Tell the user why the model can't take a turn now; False if it can."""
+        if self.engine.ready:
+            return False
+        if self._crashed:
+            self.notify(f"{self.engine.exit_reason}. Type /reload to restart it.", severity="error")
+        else:
+            self.notify("Model is still loading…", severity="warning")
+        return True
+
     async def _note(self, text: str) -> None:
         chat = self.query_one("#chat", VerticalScroll)
         await chat.mount(SystemNote(text))
@@ -328,8 +364,7 @@ class AuroraApp(App):
         if isinstance(parsed, Invocation):
             await self._run_command(parsed)
             return
-        if not self.engine.ready:
-            self.notify("Model is still loading…", severity="warning")
+        if self._refuse_not_ready():
             return
         if self._generating:
             self.notify("Still generating (Ctrl+Q to stop)", severity="warning")
@@ -392,7 +427,7 @@ class AuroraApp(App):
         except EngineError as e:
             timer.stop()
             await widget.error(str(e))
-            self._set_status(f"[red]●[/] {e}")
+            self._set_status(self._error_status(e))
             return
         except asyncio.CancelledError:
             timer.stop()
@@ -427,6 +462,8 @@ class AuroraApp(App):
     # ---- memory -------------------------------------------------------
     def _can_reload(self) -> bool:
         """A reload restarts llama cli, so it must not interrupt loading or a reply."""
+        if self._crashed:
+            return True  # nothing to interrupt; the reload brings it back
         if not self.engine.ready:
             self.notify("Model is still loading…", severity="warning")
         elif self._generating:
@@ -535,8 +572,7 @@ class AuroraApp(App):
             self._reload("Memory updated and the model reloaded.")
 
     async def action_regen(self) -> None:
-        if not self.engine.ready:
-            self.notify("Model is still loading…", severity="warning")
+        if self._refuse_not_ready():
             return
         if self._generating:
             self.notify("Still generating (Ctrl+Q to stop)", severity="warning")
