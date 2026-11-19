@@ -92,3 +92,20 @@ async def test_summaries_can_be_turned_off(tmp_path):
         await say(pilot, "/reload")
         await reloaded(env, pilot, 2)
         assert "Summaries of earlier" not in (sys_prompt(env.starts()[1]) or "")
+
+
+async def test_reload_keeps_the_facts_that_matter_to_the_conversation(tmp_path):
+    env = Env(tmp_path)
+    env.app.cfg.memory_budget_chars = 400
+    env.app.memory.add("Has a cat called Miso")  # oldest: dropped first without relevance
+    for i in range(20):
+        env.app.memory.add(f"Filler fact number {i} about nothing in particular")
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        assert "Miso" not in sys_prompt(env.starts()[0])
+        await say(pilot, "my cat seems unwell today")
+        await settle(env, pilot)
+        await say(pilot, "/reload")
+        await reloaded(env, pilot, 2)
+        prompt = sys_prompt(env.starts()[1])
+        assert "- Has a cat called Miso" in prompt

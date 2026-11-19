@@ -18,6 +18,8 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from .relevance import pick
+
 if TYPE_CHECKING:
     from .chats import Chat
 
@@ -104,23 +106,26 @@ class MemorySource(Protocol):
 
 
 class FactsSource:
-    """Every stored fact about the user, newest kept first when space runs out."""
+    """Stored facts about the user; when they don't all fit, the most relevant ones.
 
-    def __init__(self, store: MemoryStore) -> None:
+    ``query`` gives what the model will be talking about (the conversation so far, or
+    recent chat summaries). Facts sharing words with it are kept first (BM25), then the
+    newest; with no query that is simply newest first.
+    """
+
+    def __init__(self, store: MemoryStore, query: Callable[[], str] = lambda: "") -> None:
         self.store = store
+        self.query = query
 
     def prompt_block(self, budget_chars: int) -> str:
-        kept: list[str] = []
-        used = len(HEADER) + 1
-        for fact in reversed(self.store.all()):  # newest first, oldest dropped
-            cost = len(fact) + 3  # "- " and newline
-            if used + cost > budget_chars:
-                break
-            kept.append(fact)
-            used += cost
-        if not kept:
+        facts = self.store.all()
+        room = budget_chars - len(HEADER) - 1
+        cost = lambda fact: len(fact) + 3  # noqa: E731  ("- " and a newline)
+        if sum(cost(f) for f in facts) > room:  # only rank when something must go
+            facts = [facts[i] for i in pick(facts, self.query(), room, cost)]
+        if not facts:
             return ""
-        return HEADER + "\n" + "\n".join(f"- {f}" for f in reversed(kept))
+        return HEADER + "\n" + "\n".join(f"- {f}" for f in facts)
 
 
 SUMMARIES_HEADER = (
