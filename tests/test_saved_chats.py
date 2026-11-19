@@ -145,3 +145,65 @@ async def test_resume_waits_for_a_reply_to_finish(tmp_path):
         assert env.app.history()[0] == ("user", "about cats")
         await pilot.press("ctrl+q")
         await settle(env, pilot)
+
+
+def picker(app):
+    from aurora.app import ChatPicker
+
+    return app.screen if isinstance(app.screen, ChatPicker) else None
+
+
+def picker_rows(app):
+    box = picker(app).query_one("#picker-list")
+    return [str(box.get_option_at_index(i).prompt) for i in range(box.option_count)]
+
+
+async def test_chats_picker_lists_and_resumes(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await make_two_chats(env, pilot)
+        await say(pilot, "/chats")
+        await wait_for(lambda: picker(env.app), pilot)
+        rows = picker_rows(env.app)
+        assert rows[0].startswith("about cats") and "(open)" in rows[0]
+        assert rows[1].startswith("about bread") and "4 messages" in rows[1]
+        await pilot.press("down", "enter")
+        await wait_for(lambda: picker(env.app) is None, pilot)
+        await wait_for(lambda: env.app.history()[:1] == [("user", "about bread")], pilot)
+        assert env.app.chat.title == "about bread"
+
+
+async def test_chats_picker_deletes_after_a_second_press_and_escape_closes(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await make_two_chats(env, pilot)
+        await say(pilot, "/history")  # an alias
+        await wait_for(lambda: picker(env.app), pilot)
+        await pilot.press("d")
+        await pilot.pause(0.1)
+        assert "press d again" in picker_rows(env.app)[0]
+        assert len(saved(env)) == 2  # not yet
+        await pilot.press("d")
+        await pilot.pause(0.1)
+        assert [c.title for c in saved(env)] == ["about bread"]
+        assert picker_rows(env.app)[0].startswith("about bread")
+        await pilot.press("escape")
+        await wait_for(lambda: picker(env.app) is None, pilot)
+        assert env.app.chat is None  # the open chat's file is gone: the next reply saves anew
+        assert env.app.history()[0] == ("user", "about cats")  # still on screen
+        await say(pilot, "still here?")
+        await settle(env, pilot)
+        assert sorted(c.title for c in saved(env)) == ["about bread", "about cats"]
+
+
+async def test_chats_picker_when_empty(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "/chats")
+        await wait_for(lambda: picker(env.app), pilot)
+        assert picker_rows(env.app) == ["No saved chats yet."]
+        await pilot.press("d", "enter", "escape")
+        await wait_for(lambda: picker(env.app) is None, pilot)
