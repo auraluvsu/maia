@@ -37,6 +37,10 @@ class Config:
     memory: bool = True
     memory_path: str = field(default_factory=lambda: str(_memory.DEFAULT_PATH))
     memory_budget_chars: int = 1200  # most the facts may add to the system prompt
+    # Summarize finished chats (in the background) and give recent summaries to the
+    # model in later chats, within their own share of the system prompt.
+    chat_summaries: bool = True
+    summary_budget_chars: int = 800
     # Save every conversation (as JSON, one file per chat) so it can be resumed later.
     save_chats: bool = True
     chats_path: str = field(default_factory=lambda: str(_chats.DEFAULT_DIR))
