@@ -101,7 +101,8 @@ The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
 
 1. **Commands that change start-up flags** (#2): done. Session-only (`cfg_defaults` keeps the
    loaded values for `default`); `[models]` in the config names models for `/model`.
-2. **Memory, next:** relevance search once the facts outgrow the size cap (#5).
+2. **Memory, next:** relevance is done (#5: `aurora/relevance.py`, BM25; `FactsSource(query=...)`
+   ranks only when facts overflow; query = chat on screen, else recent summaries).
 3. **Saved conversations** (#3): done. `aurora/chats.py` (`ChatStore`, JSON per chat), saved after
    every reply (`_save_chat`), `/new` alias of `/clear`, `/resume <id>` (clear + `/read`, no
    restart), `/chats` picker (`ChatPicker`). Tests use a temp folder (conftest), like memories.
