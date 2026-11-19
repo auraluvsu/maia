@@ -32,6 +32,7 @@ COMMANDS: tuple[Command, ...] = (
     Command("system", "Show or set the system prompt", "system", args="[text]"),
     Command("temp", "Show or set the temperature", "temp", args="[0-2]"),
     Command("reasoning", "Show or set thinking: auto, on or off", "reasoning", args="[auto|on|off]"),
+    Command("model", "Show or switch the model", "model", args="[name|path]"),
     Command("remember", "Remember a fact about you for future chats", "remember", args="<fact>"),
     Command("memories", "List what Aurora remembers", "memories"),
     Command("forget", "Forget a remembered fact by its number", "forget", args="<number>"),

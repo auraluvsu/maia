@@ -9,7 +9,8 @@ def flag(argv, name):
 
 
 def last_note(app):
-    return str(app.query(".note").last()._markdown)
+    notes = app.query(".note")
+    return str(notes.last()._markdown) if notes else ""
 
 
 async def test_temp_shows_sets_and_restores_the_default(tmp_path):
@@ -87,3 +88,41 @@ async def test_settings_wait_for_a_reply_to_finish(tmp_path):
         assert len(env.starts()) == 1 and env.app.cfg.temperature is None
         await pilot.press("ctrl+q")
         await settle(env, pilot)
+
+
+async def test_model_switches_by_path_or_name_and_back(tmp_path):
+    env = Env(tmp_path)
+    first = env.app.cfg.model_path
+    small = tmp_path / "small-q4.gguf"
+    small.write_text("x")
+    env.app.cfg.models = {"tiny": str(small)}
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "hello")
+        await settle(env, pilot)
+        await say(pilot, "/model tiny")
+        await reloaded(env, pilot, 2)
+        assert flag(env.starts()[1], "-m") == str(small)
+        assert env.app.model_name == "tiny"
+        await wait_for(lambda: "last 2 messages" in last_note(env.app), pilot)
+        assert last_note(env.app).startswith("Switched to tiny.")
+
+        await say(pilot, "/model")
+        await wait_for(lambda: "**Model:** tiny" in last_note(env.app), pilot)
+        assert "- `tiny`: " in last_note(env.app) and "(loaded)" in last_note(env.app)
+
+        await say(pilot, "/model default")
+        await reloaded(env, pilot, 3)
+        assert flag(env.starts()[2], "-m") == first
+        assert env.app.model_name == "m"  # the file stem when it has no name
+
+
+async def test_model_refuses_missing_files_and_the_loaded_one(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, f"/model {tmp_path}/nope.gguf")
+        await pilot.pause(0.2)
+        await say(pilot, f"/model {env.app.cfg.model_path}")
+        await pilot.pause(0.3)
+        assert len(env.starts()) == 1

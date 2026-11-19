@@ -19,7 +19,14 @@ from textual.widgets.option_list import Option
 from textual.worker import Worker, WorkerCancelled
 
 from .commands import COMMANDS, Invocation, Suggestion, find, help_markdown, parse_input, suggest
-from .config import Config, load_config, parse_reasoning, parse_temperature
+from .config import (
+    Config,
+    load_config,
+    model_label,
+    parse_reasoning,
+    parse_temperature,
+    resolve_model,
+)
 from .engine import EngineError, LlamaCli
 from .history import build as build_history, format_turns
 from .memory import FactsSource, MemoryStore, compose_system_prompt, parse_suggestions
@@ -237,14 +244,14 @@ class AuroraApp(App):
         super().__init__()
         self.cfg = cfg or load_config()
         # The settings as loaded, for "/temp default" and friends. Runtime changes
-        # (/system, /temp, /reasoning) only touch self.cfg, never the config file.
+        # (/system, /temp, /reasoning, /model) only touch self.cfg, never the file.
         self.cfg_defaults = dataclasses.replace(self.cfg)
         self.engine = LlamaCli(self.cfg)
         self.engine.on_exit = self._engine_exited
         self.memory = MemoryStore(self.cfg.memory_path)
         # Where memories come from. Past chats could be added as another source.
         self.memory_sources = [FactsSource(self.memory)] if self.cfg.memory else []
-        self.model_name = Path(os.path.expanduser(self.cfg.model_path)).stem
+        self.model_name = model_label(self.cfg.model_path, self.cfg.models)
         self.theme = "ansi-dark"  # use the terminal's own colors and background
         self._gen: Worker | None = None
         self._booter: Worker | None = None
@@ -460,7 +467,7 @@ class AuroraApp(App):
         else:
             self._reload("The model was restarted.")
 
-    # ---- settings (/system, /temp, /reasoning) ---------------------------
+    # ---- settings (/system, /temp, /reasoning, /model) -------------------
     def _apply_setting(self, attr: str, value: object, done: str) -> None:
         """Set ``cfg.<attr>`` and reload so llama cli picks it up (chat kept)."""
         if getattr(self.cfg, attr) == value:
@@ -521,6 +528,42 @@ class AuroraApp(App):
             return
         value = self.cfg_defaults.system_prompt if text.lower() == "default" else text
         self._apply_setting("system_prompt", value, "System prompt updated.")
+
+    async def action_model(self, text: str) -> None:
+        aliases = self.cfg.models
+        if not text:
+            rows = "\n".join(
+                f"- `{name}`: {path}" + (" (loaded)" if name == self.model_name else "")
+                for name, path in sorted(aliases.items())
+            )
+            known = (
+                f"\n\n**Named models** (`[models]` in the config file):\n\n{rows}"
+                if rows
+                else "\n\nName models in the config file to switch by name:\n"
+                "`[models]` then `small = \"~/models/small.gguf\"`."
+            )
+            await self._note(
+                f"**Model:** {self.model_name}\n\n`{self.cfg.model_path}`{known}\n\n"
+                "`/model <name or path>` switches, `/model default` goes back to the one "
+                "in your config file."
+            )
+            return
+        try:
+            path = (
+                self.cfg_defaults.model_path
+                if text.lower() == "default"
+                else resolve_model(text, aliases)
+            )
+        except ValueError as e:
+            self.notify(f"{e}.", severity="warning")
+            return
+        if os.path.expanduser(path) == os.path.expanduser(self.cfg.model_path):
+            self.notify(f"{self.model_name} is loaded already.")
+        elif self._can_reload():
+            self.cfg.model_path = path
+            self.model_name = model_label(path, aliases)
+            self.notify(f"Switching to {self.model_name}…")
+            self._reload(f"Switched to {self.model_name}.")
 
     async def action_commands_help(self) -> None:
         await self._note(help_markdown())
