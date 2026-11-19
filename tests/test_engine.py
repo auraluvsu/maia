@@ -420,6 +420,15 @@ def test_error_lines_picks_llama_cpp_errors_without_timestamps():
     assert error_lines([]) == ""
 
 
+def test_error_lines_ignores_colour_codes():
+    # As the real llama cli writes them into a pipe, even with "-co off".
+    stderr = [
+        "\x1b[0m\x1b[34m0.00.166.813\x1b[0m \x1b[31mE srv    load_model: failed to load model",
+        "\x1b[0mllama_server exited with code 1",
+    ]
+    assert error_lines(stderr) == "srv    load_model: failed to load model"
+
+
 async def test_failed_load_reports_llama_cli_errors(tmp_path, fake_cfg):
     exe = tmp_path / "badmodel"
     exe.write_text(textwrap.dedent(f"""\

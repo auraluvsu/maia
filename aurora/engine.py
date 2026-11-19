@@ -39,13 +39,16 @@ class EngineError(Exception):
 
 # A llama.cpp log line: "0.00.256.180 E gguf_init_from_reader: ..." (time, level, text).
 _LOG_LINE = re.compile(r"^[\d.]+ ([A-Z]) +(.*)$")
+# llama.cpp colours its log even with "-co off" (that flag is for the chat output).
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
-def error_lines(stderr: list[str], limit: int = 6) -> str:
+def error_lines(stderr: list[str], limit: int = 8) -> str:
     """The error lines from the end of llama cli's stderr, without timestamps.
 
     Falls back to the last few lines when none are marked as errors.
     """
+    stderr = [_ANSI.sub("", line) for line in stderr]
     errors = []
     for line in stderr:
         if (m := _LOG_LINE.match(line.strip())) and m.group(1) == "E":
