@@ -194,10 +194,6 @@ def _suggestion_text(m: Suggestion, value_width: int = 0) -> Text:
     return row
 
 
-def _at_bottom(scroll: VerticalScroll) -> bool:
-    return scroll.max_scroll_y - scroll.scroll_y <= 1
-
-
 def _snippet(text: str, width: int = 60) -> str:
     text = " ".join(text.split())
     return text if len(text) <= width else text[: width - 1] + "…"
@@ -222,6 +218,13 @@ class ChatLog(VerticalScroll):
         Binding("i,enter,escape", "back", "Back to the message box", show=False),
     ]
     _BOUND = set("jkgGi[]")
+
+    def on_mount(self) -> None:
+        # Stay at the bottom as replies grow, until you scroll away (keys, wheel or
+        # scrollbar); scrolling back to the end, or sending a message, follows again.
+        # Textual tracks this on the scroll target, so a redraw landing between your
+        # scroll and its paint can't undo it, as a "was I at the bottom" check could.
+        self.anchor()
 
     def action_step(self, direction: int) -> None:
         """Bring the previous or next message's top to the top of the view."""
@@ -509,22 +512,17 @@ class AuroraApp(App):
     async def _generate(
         self, agen: AsyncIterator[str], widget: AssistantMessage
     ) -> None:
-        chat = self.query_one("#chat", VerticalScroll)
+        # Following the reply down is the chat's anchor (see ChatLog), so a reply
+        # never pulls you back down while you scroll up to read.
         text = ""
         shown = ""
-        # Follow the reply down only while you are at the bottom; once you scroll
-        # up to read, new text no longer pulls you back.
-        follow = True
 
         async def flush() -> None:
             # Runs on a timer, so the latest text is drawn even if the stream stalls.
-            nonlocal shown, follow
+            nonlocal shown
             if text != shown:
                 shown = text
-                follow = _at_bottom(chat)
                 await widget.show(shown)
-                if follow:
-                    chat.scroll_end(animate=False)
 
         self._set_status(f"[cyan]●[/] generating · {self.model_name}")
         timer = self.set_interval(0.05, flush)
@@ -532,7 +530,6 @@ class AuroraApp(App):
             async for piece in agen:
                 text += piece
             timer.stop()
-            follow = _at_bottom(chat)
             await widget.show(text)
         except EngineError as e:
             timer.stop()
@@ -547,8 +544,6 @@ class AuroraApp(App):
         finally:
             timer.stop()
             await agen.aclose()
-            if follow:
-                chat.scroll_end(animate=False)
             if self.engine.ready:
                 self._set_status(f"[green]●[/] · Aurora")
 
