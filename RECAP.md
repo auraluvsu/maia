@@ -93,6 +93,8 @@ The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
   colour from before the reload, and the new fact.
 - Checked against the real model headlessly: it used a remembered fact after a reload and in
   a new session, and `/learn` produced sensible suggestions in about 7 s.
+- Accessibility (#14): `high_contrast` adds the `-high-contrast` class to the App (CSS at the end of
+  `style.tcss`, reaches modals), `_ready_status()` says "Ready" in it; `bell_on_reply` rings `App.bell()`.
 - `about-me.md` (#28): free-form Markdown about the user, `AboutSource`, passed verbatim first in the
   memory block; `/about` edits it in the app (`AboutScreen`). Made for users who won't edit TOML.
 - Past chats are a second `MemorySource` (#4): `ChatSummarySource` reads summaries stored in

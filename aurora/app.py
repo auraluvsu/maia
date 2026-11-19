@@ -382,7 +382,10 @@ class ChatPicker(ModalScreen[str | None]):
 
 
 # What the settings screen edits; changing any but show_stats reloads llama cli.
-SETTINGS_FIELDS = ("temperature", "max_tokens", "reasoning", "system_prompt", "show_stats")
+SETTINGS_FIELDS = (
+    "temperature", "max_tokens", "reasoning", "system_prompt",
+    "show_stats", "high_contrast", "bell_on_reply",
+)
 RELOAD_FIELDS = ("temperature", "max_tokens", "reasoning", "system_prompt")
 
 
@@ -430,6 +433,16 @@ class SettingsScreen(ModalScreen[dict | None]):
                     [("shown", True), ("hidden", False)],
                     value=c.show_stats, allow_blank=False, id="show_stats",
                 )
+                yield Static("High contrast", classes="label")
+                yield Select(
+                    [("off", False), ("on: no grey text, clear focus", True)],
+                    value=c.high_contrast, allow_blank=False, id="high_contrast",
+                )
+                yield Static("Bell after a reply", classes="label")
+                yield Select(
+                    [("off", False), ("on: ring when a reply ends", True)],
+                    value=c.bell_on_reply, allow_blank=False, id="bell_on_reply",
+                )
             yield Static("System prompt", classes="label")
             yield TextArea(c.system_prompt, id="system_prompt", soft_wrap=True)
             yield Static(
@@ -468,6 +481,8 @@ class SettingsScreen(ModalScreen[dict | None]):
             "reasoning": self.query_one("#reasoning", Select).value,
             "system_prompt": self.query_one("#system_prompt", TextArea).text.strip(),
             "show_stats": self.query_one("#show_stats", Select).value,
+            "high_contrast": self.query_one("#high_contrast", Select).value,
+            "bell_on_reply": self.query_one("#bell_on_reply", Select).value,
         }
 
     def action_submit(self, save: bool) -> None:
@@ -690,6 +705,7 @@ class AuroraApp(App):
         yield Footer()
 
     async def on_mount(self) -> None:
+        self.set_class(self.cfg.high_contrast, "-high-contrast")
         self.query_one("#prompt", PromptArea).focus()
         self._booter = self._boot()
 
@@ -728,7 +744,7 @@ class AuroraApp(App):
         except EngineError as e:
             self._set_status(self._error_status(e))
             return
-        self._set_status(f"[green]●[/] · Aurora")
+        self._set_status(self._ready_status())
         if not reload:
             self._summarize_soon()  # chats left unsummarized last time
         if reload and turns:
@@ -785,6 +801,10 @@ class AuroraApp(App):
         chat = self.query_one("#chat", VerticalScroll)
         await chat.mount(SystemNote(text))
         chat.scroll_end(animate=False)
+
+    def _ready_status(self) -> str:
+        # High contrast says the state in words too, not by the dot's colour alone.
+        return "[green]●[/] Ready · Aurora" if self.cfg.high_contrast else "[green]●[/] · Aurora"
 
     def _set_status(self, text: str) -> None:
         self.query_one("#status", Static).update(text)
@@ -859,10 +879,14 @@ class AuroraApp(App):
                 await widget.show_stats(
                     format_stats(self.engine.last_timings, *self.engine.last_times)
                 )
+            if self.cfg.bell_on_reply:
+                self.bell()
         except EngineError as e:
             timer.stop()
             await widget.error(str(e))
             self._set_status(self._error_status(e))
+            if self.cfg.bell_on_reply:
+                self.bell()
             return
         except asyncio.CancelledError:
             timer.stop()
@@ -874,7 +898,7 @@ class AuroraApp(App):
             await agen.aclose()
             self._save_chat()
             if self.engine.ready:
-                self._set_status(f"[green]●[/] · Aurora")
+                self._set_status(self._ready_status())
 
     # ---- actions ------------------------------------------------------
     def action_stop(self) -> None:
@@ -964,7 +988,7 @@ class AuroraApp(App):
         except EngineError as e:
             self._set_status(self._error_status(e))
             return
-        self._set_status("[green]●[/] · Aurora")
+        self._set_status(self._ready_status())
         head = f"Resumed “{chat.title}” ({len(chat.messages)} messages)."
         if not ok:
             await self._note(f"{head} The model could not be given it: it starts fresh.")
@@ -1193,6 +1217,10 @@ class AuroraApp(App):
             return
         for key, value in changed.items():
             setattr(self.cfg, key, value)
+        if "high_contrast" in changed:  # takes effect at once, no reload
+            self.set_class(self.cfg.high_contrast, "-high-contrast")
+            if self.engine.ready and not self._generating and not self._booting:
+                self._set_status(self._ready_status())
         if needs_reload:
             self._reload("Settings applied. The model was reloaded.")
         self.notify("Settings saved and applied." if result["save"] else "Settings applied.")
