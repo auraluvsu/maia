@@ -122,6 +122,12 @@ class PromptArea(TextArea):
                 event.stop()
                 self._close_popup()
                 return
+        elif event.key == "escape" and not self.text.strip():
+            # Nothing typed: Esc moves to the chat to read it with the keyboard.
+            event.prevent_default()
+            event.stop()
+            self.screen.query_one("#chat").focus()
+            return
 
         if event.key == "enter":
             event.prevent_default()
@@ -195,6 +201,50 @@ def _at_bottom(scroll: VerticalScroll) -> bool:
 def _snippet(text: str, width: int = 60) -> str:
     text = " ".join(text.split())
     return text if len(text) <= width else text[: width - 1] + "…"
+
+
+class ChatLog(VerticalScroll):
+    """The conversation. Focus it (Esc from an empty message box) to read by keyboard.
+
+    Arrows, PageUp/PageDown and Home/End scroll as in any scroll view; on top of that
+    j/k scroll, g/G jump to the top/bottom, [ and ] step between messages, and i,
+    Enter or Esc go back to the message box. Any other letter does too, carrying the
+    letter with it, so typing is never lost.
+    """
+
+    BINDINGS = [
+        Binding("j", "scroll_down", "Down", show=False),
+        Binding("k", "scroll_up", "Up", show=False),
+        Binding("g", "scroll_home", "Top", show=False),
+        Binding("G", "scroll_end", "Bottom", show=False),
+        Binding("left_square_bracket", "step(-1)", "Previous message", show=False),
+        Binding("right_square_bracket", "step(1)", "Next message", show=False),
+        Binding("i,enter,escape", "back", "Back to the message box", show=False),
+    ]
+    _BOUND = set("jkgGi[]")
+
+    def action_step(self, direction: int) -> None:
+        """Bring the previous or next message's top to the top of the view."""
+        tops = sorted({c.virtual_region.y for c in self.children if c.display})
+        here = round(self.scroll_y)
+        if direction > 0:
+            target = next((y for y in tops if y > here), None)
+            if target is None or target > self.max_scroll_y:
+                self.scroll_end(animate=False)
+                return
+        else:
+            target = next((y for y in reversed(tops) if y < here), 0)
+        self.scroll_to(y=target, animate=False)
+
+    def action_back(self) -> None:
+        self.screen.query_one("#prompt").focus()
+
+    def on_key(self, event: events.Key) -> None:
+        if event.is_printable and event.character and event.character not in self._BOUND:
+            event.stop()
+            prompt = self.screen.query_one("#prompt", PromptArea)
+            prompt.focus()
+            prompt.insert(event.character)
 
 
 class UserMessage(Horizontal):
@@ -303,7 +353,7 @@ class AuroraApp(App):
     # ---- layout -------------------------------------------------------
     def compose(self) -> ComposeResult:
         yield Static("starting…", id="status")
-        yield VerticalScroll(id="chat")
+        yield ChatLog(id="chat")
         with Vertical(id="input-bar"):
             yield OptionList(id="suggestions")
             yield PromptArea(
