@@ -467,7 +467,9 @@ class AuroraApp(App):
         self.chats = ChatStore(self.cfg.chats_path)
         self.chat: Chat | None = None  # the conversation on screen, once saved
         # Where memories come from: facts about you, and summaries of past chats.
-        self.memory_sources: list = [FactsSource(self.memory)] if self.cfg.memory else []
+        self.memory_sources: list = (
+            [FactsSource(self.memory, self._memory_query)] if self.cfg.memory else []
+        )
         if self.cfg.memory:
             self.memory_sources.append(
                 ChatSummarySource(
@@ -784,6 +786,18 @@ class AuroraApp(App):
             )
         else:
             await self._note(f"{head} The model was given all of it.")
+
+    def _memory_query(self) -> str:
+        """What the model is about to talk about, to pick facts by (see FactsSource)."""
+        try:
+            turns = self.history()
+        except Exception:  # not mounted yet
+            turns = []
+        if turns:
+            return format_turns(turns)[-4000:]
+        if self._summaries_on:  # a fresh start: what recent chats were about
+            return " ".join(c.summary for c in self.chats.all()[:5] if c.summary)
+        return ""
 
     # ---- summaries of past chats (memory) -----------------------------------
     MAX_SUMMARIES_PER_RUN = 5

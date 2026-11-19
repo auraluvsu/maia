@@ -176,3 +176,23 @@ def test_parse_summary():
     assert parse_summary("none") == "" and parse_summary("None.") == "" and parse_summary("  ") == ""
     long = parse_summary("x" * 400)
     assert len(long) == 300 and long.endswith("…")
+
+
+def test_facts_that_fit_are_all_kept_in_order_whatever_the_query(tmp_path):
+    s = MemoryStore(tmp_path / "m.md")
+    for f in ("Uses Fedora", "Has a cat called Miso", "Likes tea"):
+        s.add(f)
+    block = FactsSource(s, lambda: "tell me about my cat").prompt_block(1200)
+    assert block == HEADER + "\n- Uses Fedora\n- Has a cat called Miso\n- Likes tea"
+
+
+def test_when_facts_overflow_relevant_ones_win_over_newer_ones(tmp_path):
+    s = MemoryStore(tmp_path / "m.md")
+    s.add("Has a cat called Miso")  # oldest
+    for i in range(30):
+        s.add(f"Filler fact number {i} about nothing in particular")
+    budget = len(HEADER) + 1 + 4 * 55
+    no_query = FactsSource(s).prompt_block(budget)
+    assert "Miso" not in no_query and "number 29" in no_query  # newest first
+    on_topic = FactsSource(s, lambda: "User: my cat is sick").prompt_block(budget)
+    assert "Miso" in on_topic and len(on_topic) <= budget
