@@ -5,6 +5,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import chats as _chats
 from . import memory as _memory
 
 CONFIG_PATH = Path.home() / ".config" / "aurora" / "config.toml"
@@ -36,6 +37,9 @@ class Config:
     memory: bool = True
     memory_path: str = field(default_factory=lambda: str(_memory.DEFAULT_PATH))
     memory_budget_chars: int = 1200  # most the facts may add to the system prompt
+    # Save every conversation (as JSON, one file per chat) so it can be resumed later.
+    save_chats: bool = True
+    chats_path: str = field(default_factory=lambda: str(_chats.DEFAULT_DIR))
     # After a reload, give the model the chat so far (newest messages, up to this size).
     restore_history: bool = True
     history_budget_chars: int = 6000

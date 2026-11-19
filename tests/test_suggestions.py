@@ -45,7 +45,7 @@ async def test_popup_opens_on_slash_and_filters_as_you_type(tmp_path):
         assert shown(env.app) == ["clear"]
         await pilot.press("backspace")  # "/c"
         await pilot.pause(0.1)
-        assert shown(env.app) == ["clear", "copy"]
+        assert shown(env.app) == ["clear", "copy", "chats"]
         await pilot.press("backspace")  # "/"
         await pilot.pause(0.1)
         assert shown(env.app) == ALL
@@ -73,7 +73,7 @@ async def test_popup_rows_really_render_on_screen(tmp_path):
         screen = rendered(env.app)
         for name in ("/help", "/clear", "/stop", "/regen", "/copy", "/reload", "/temp [0-2]"):
             assert name in screen, name
-        assert "Clear the chat" in screen and "Ctrl+L" in screen
+        assert "Start a new chat" in screen and "Ctrl+L" in screen
 
 
 async def test_long_list_scrolls_to_the_highlight(tmp_path):
@@ -152,7 +152,7 @@ async def test_escape_closes_the_popup_and_typing_continues(tmp_path):
     async with env.app.run_test(size=(100, 30)) as pilot:
         await boot(env, pilot)
         await type_text(pilot, "/c")
-        assert shown(env.app) == ["clear", "copy"]
+        assert shown(env.app) == ["clear", "copy", "chats"]
         await pilot.press("escape")
         await pilot.pause(0.1)
         assert shown(env.app) == []

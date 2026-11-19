@@ -5,6 +5,7 @@ import dataclasses
 import inspect
 import os
 import time
+from datetime import datetime
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
+from textual.screen import ModalScreen
 from textual.widgets import Collapsible, Footer, Markdown, OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 from textual.worker import Worker, WorkerCancelled
@@ -38,6 +40,7 @@ from .config import (
 )
 from .engine import EngineError, LlamaCli, Timings
 from .history import build as build_history, format_turns
+from .chats import Chat, ChatStore
 from .memory import FactsSource, MemoryStore, compose_system_prompt, parse_suggestions
 from .thinking import parse_reply
 
@@ -212,6 +215,20 @@ def format_stats(timings: Timings | None, first: float, last: float) -> str:
     return " · ".join(parts)
 
 
+def _when(iso: str) -> str:
+    """A saved chat's time, short: "14:22" today, "Nov 18" this year, else "2025-11-18"."""
+    try:
+        t = datetime.fromisoformat(iso)
+    except ValueError:
+        return iso
+    now = datetime.now()
+    if t.date() == now.date():
+        return f"{t:%H:%M}"
+    if t.year == now.year:
+        return f"{t:%b} {t.day}"
+    return f"{t:%Y-%m-%d}"
+
+
 def _at_bottom(scroll: VerticalScroll) -> bool:
     return scroll.max_scroll_y - scroll.scroll_y <= 1
 
@@ -263,6 +280,79 @@ class ChatLog(VerticalScroll):
             prompt = self.screen.query_one("#prompt", PromptArea)
             prompt.focus()
             prompt.insert(event.character)
+
+
+class ChatPicker(ModalScreen[str | None]):
+    """Saved chats, newest first: Enter resumes, d twice deletes, Esc closes.
+
+    Dismisses with the chosen chat's id, or None.
+    """
+
+    BINDINGS = [
+        Binding("escape", "dismiss_none", "Close", show=False),
+        Binding("d,delete", "delete", "Delete", show=False),
+    ]
+
+    def __init__(self, store: ChatStore, current: str | None = None) -> None:
+        super().__init__()
+        self.store = store
+        self.current = current
+        self.chats: list[Chat] = []
+        self._armed: str | None = None  # id awaiting a second "d"
+        self.deleted: list[str] = []
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="picker"):
+            yield Static("Saved chats", id="picker-title")
+            yield OptionList(id="picker-list")
+            yield Static("Enter resume · d delete · Esc close", id="picker-help")
+
+    def on_mount(self) -> None:
+        self._refresh()
+        self.query_one("#picker-list").focus()
+
+    def _row(self, c: Chat) -> Text:
+        row = Text()
+        row.append(c.title or c.id, style="bold")
+        row.append(f"   {_when(c.updated)} · {len(c.messages)} messages", style="dim")
+        if c.id == self.current:
+            row.append("   (open)", style="dim italic")
+        if c.id == self._armed:
+            row.append("   press d again to delete", style="bold red")
+        return row
+
+    def _refresh(self, keep: int = 0) -> None:
+        self.chats = self.store.all()
+        box = self.query_one("#picker-list", OptionList)
+        box.clear_options()
+        if not self.chats:
+            box.add_option(Option(Text("No saved chats yet.", style="dim"), disabled=True))
+            return
+        box.add_options([Option(self._row(c), id=c.id) for c in self.chats])
+        box.highlighted = min(keep, len(self.chats) - 1)
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        if event.option.id:
+            self.dismiss(event.option.id)
+
+    def action_delete(self) -> None:
+        box = self.query_one("#picker-list", OptionList)
+        if not self.chats or box.highlighted is None:
+            return
+        at = box.highlighted
+        chat = self.chats[at]
+        if self._armed != chat.id:  # first press: ask
+            self._armed = chat.id
+            self._refresh(at)
+            return
+        self._armed = None
+        self.store.delete(chat.id)
+        self.deleted.append(chat.id)
+        self._refresh(at)
+
+    def action_dismiss_none(self) -> None:
+        self.dismiss(None)
 
 
 class UserMessage(Horizontal):
@@ -370,6 +460,9 @@ class AuroraApp(App):
         self._gen: Worker | None = None
         self._booter: Worker | None = None
         self._pending: list[str] = []  # suggested facts waiting for /accept
+        self.chats = ChatStore(self.cfg.chats_path)
+        self.chat: Chat | None = None  # the conversation on screen, once saved
+        self._save_failed = False
 
     # ---- layout -------------------------------------------------------
     def compose(self) -> ComposeResult:
@@ -467,7 +560,7 @@ class AuroraApp(App):
 
     def _refuse_not_ready(self) -> bool:
         """Tell the user why the model can't take a turn now; False if it can."""
-        if self.engine.ready:
+        if self.engine.ready and not self._booting:
             return False
         if self._crashed:
             self.notify(f"{self.engine.exit_reason}. Type /reload to restart it.", severity="error")
@@ -574,6 +667,7 @@ class AuroraApp(App):
             await agen.aclose()
             if follow:
                 chat.scroll_end(animate=False)
+            self._save_chat()
             if self.engine.ready:
                 self._set_status(f"[green]●[/] · Aurora")
 
@@ -592,11 +686,100 @@ class AuroraApp(App):
         else:
             self._reload("The model was restarted.")
 
+    # ---- saved chats ----------------------------------------------------------
+    def _save_chat(self) -> None:
+        """Save the conversation on screen; called after every reply."""
+        if not self.cfg.save_chats:
+            return
+        turns = self.history()
+        first = next((text for role, text in turns if role == "user"), None)
+        if first is None:
+            return
+        try:
+            if self.chat is None:
+                self.chat = self.chats.new(first, model=self.model_name)
+            self.chats.save(self.chat, turns)
+        except OSError as e:
+            if not self._save_failed:  # say it once, not after every reply
+                self._save_failed = True
+                self.notify(f"Could not save the chat: {e}", severity="error")
+
+    def action_chats(self) -> None:
+        picker = ChatPicker(self.chats, self.chat.id if self.chat else None)
+
+        async def chosen(chat_id: str | None) -> None:
+            if self.chat is not None and self.chat.id in picker.deleted:
+                self.chat = None  # its file is gone; the next reply saves a new one
+            if chat_id is not None:
+                await self.action_resume(chat_id)
+
+        self.push_screen(picker, chosen)
+
+    async def action_resume(self, text: str) -> None:
+        text = text.strip()
+        if not text:
+            self.notify("Usage: /resume <chat> (type a space for the list)", severity="warning")
+            return
+        try:
+            chat = self.chats.load(text)
+        except (OSError, ValueError, KeyError, TypeError):
+            self.notify(f"No saved chat {text}.", severity="warning")
+            return
+        await self.resume(chat)
+
+    async def resume(self, chat: Chat) -> None:
+        """Show a saved chat and give it back to the model, replacing the current one."""
+        if self._refuse_not_ready():
+            return
+        if self._generating:
+            self.notify("Still generating (Ctrl+Q to stop)", severity="warning")
+            return
+        log = self.query_one("#chat", VerticalScroll)
+        await log.remove_children()
+        for role, text in chat.messages:
+            if role == "user":
+                await log.mount(UserMessage(text))
+            else:
+                reply = AssistantMessage()
+                await log.mount(reply)
+                await reply.show(text)
+        log.scroll_end(animate=False)
+        self.chat = chat  # new messages are saved to the same file
+        self._booter = self._load_into_model(chat)
+
+    @work(exclusive=True, group="boot")
+    async def _load_into_model(self, chat: Chat) -> None:
+        """Replace the model's conversation with ``chat``, without restarting it."""
+        self._set_status("[yellow]◌[/] Loading chat…")
+        restored = build_history(chat.messages, self.cfg.history_budget_chars)
+        try:
+            await self.engine.clear()
+            ok = await self.engine.load_text(restored.text) if restored.text else True
+        except EngineError as e:
+            self._set_status(self._error_status(e))
+            return
+        self._set_status("[green]●[/] · Aurora")
+        head = f"Resumed “{chat.title}” ({len(chat.messages)} messages)."
+        if not ok:
+            await self._note(f"{head} The model could not be given it: it starts fresh.")
+        elif restored.dropped:
+            await self._note(
+                f"{head} The model was given the last {restored.kept}; "
+                f"the {restored.dropped} older ones are only on screen."
+            )
+        else:
+            await self._note(f"{head} The model was given all of it.")
+
     # ---- argument suggestions -----------------------------------------------
     def argument_values(self, cmd: Command) -> list[tuple[str, str]]:
         """Values for the suggestion list that depend on what Aurora holds right now."""
         if cmd.name == "forget":
             return [(str(i), _snippet(f)) for i, f in enumerate(self.memory.all(), 1)]
+        if cmd.name == "resume":
+            return [
+                (c.id, f"{c.title} · {_when(c.updated)} · {len(c.messages)} messages")
+                for c in self.chats.all()[:20]
+            ]
         if cmd.name == "accept" and self._pending:
             n = len(self._pending)
             every = [("all", f"save all {n} suggestions")] if n > 1 else []
@@ -874,6 +1057,7 @@ class AuroraApp(App):
             except WorkerCancelled:
                 pass
         await self.query_one("#chat", VerticalScroll).remove_children()
+        self.chat = None  # the next message starts a new saved chat
         if self.engine.ready:
             try:
                 await self.engine.clear()

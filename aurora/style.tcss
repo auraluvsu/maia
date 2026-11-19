@@ -174,3 +174,41 @@ Footer FooterKey {
 Footer FooterLabel {
     background: ansi_default;
 }
+
+/* ---- saved chats picker (/chats) -------------------------------------- */
+ChatPicker {
+    align: center middle;
+    background: ansi_default;
+}
+
+#picker {
+    width: 90%;
+    max-width: 110;
+    height: auto;
+    max-height: 80%;
+    padding: 0 1;
+    border: round ansi_magenta;
+    background: ansi_default;
+}
+
+#picker-title {
+    text-style: bold;
+    padding: 0 1;
+}
+
+#picker-list {
+    height: auto;
+    max-height: 20;
+    border: none;
+    background: ansi_default;
+}
+
+#picker-list > .option-list--option-highlighted {
+    background: ansi_bright_black;
+    color: ansi_white;
+}
+
+#picker-help {
+    color: ansi_bright_black;
+    padding: 0 1;
+}

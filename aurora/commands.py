@@ -32,7 +32,10 @@ _DEFAULT = ("default", "the value from your config file")
 
 COMMANDS: tuple[Command, ...] = (
     Command("help", "Show the available commands", "commands_help"),
-    Command("clear", "Clear the chat and the model's memory of it", "clear", key="Ctrl+L"),
+    Command(
+        "clear", "Start a new chat (the last one stays saved)", "clear", key="Ctrl+L",
+        aliases=("new",),
+    ),
     Command("stop", "Stop the reply that is generating", "stop", key="Ctrl+Q"),
     Command("regen", "Regenerate the last reply", "regen"),
     Command("copy", "Copy the last reply to the clipboard", "copy", key="Ctrl+Y"),
@@ -55,6 +58,8 @@ COMMANDS: tuple[Command, ...] = (
     Command("remember", "Remember a fact about you for future chats", "remember", args="<fact>"),
     Command("memories", "List what Aurora remembers", "memories"),
     Command("forget", "Forget a remembered fact by its number", "forget", args="<number>"),
+    Command("chats", "Browse, resume or delete saved chats", "chats", aliases=("sessions", "history")),
+    Command("resume", "Bring back a saved chat", "resume", args="<chat>"),
     Command("learn", "Suggest facts worth remembering from this chat", "learn"),
     Command("accept", "Save suggested facts (numbers, or all)", "accept", args="<numbers|all>"),
     Command("quit", "Quit Aurora", "quit", key="Ctrl+C", aliases=("exit",)),
