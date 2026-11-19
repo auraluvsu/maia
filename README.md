@@ -149,6 +149,7 @@ Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
 | `reasoning`      | `"auto"`                     | `-rea`: `auto`, `on`, or `off` (hide thinking)       |
 | `cli_args`       | `[]`                         | Extra flags, e.g. `["-c", "8192", "-ngl", "99"]`     |
 | `models`         | `{}`                         | Names for `/model`: `[models]` then `small = "~/m/small.gguf"` |
+| `show_stats`     | `true`                       | A dim line under each reply: tokens, speed, time     |
 | `memory`         | `true`                       | Turn long-term memory on or off                      |
 | `memory_path`    | `~/.local/share/aurora/memories.md` | Where the facts are stored                    |
 | `memory_budget_chars` | `1200`                  | Most the facts may add to the system prompt          |
@@ -237,6 +238,12 @@ the CLI's terminal output, so the engine has to parse it (below).
   `MemorySource`s (anything with `prompt_block(budget)`). Facts about you are the only one
   today; summaries or search of past chats can be added as another source without changing
   the engine or the app.
+- **Reply stats.** `llama cli` runs with its timings on and ends each reply with
+  `[ Prompt: X t/s | Generation: Y t/s ]`. The engine holds that line back while streaming
+  (so it never flashes on screen), keeps it out of the reply, and stores the speeds. The
+  line under the reply, e.g. `~204 tokens · 88.8 t/s · 2.6 s · prompt 141 t/s`, adds times
+  measured up to the last output. The token count is an estimate (speed × time), since
+  `llama cli` reports no counts.
 - **Copying a reply.** `/copy` takes the reply's Markdown source (no thinking, no
   `[stopped]` marker) and hands it to `wl-copy` (Wayland), `xclip` or `xsel` (X11). With
   none of those, e.g. over ssh, it sends the terminal an OSC 52 escape, which most modern
@@ -292,5 +299,5 @@ Roughly in the order planned:
 4. **Sturdier turn detection.** Replace the idle-timer heuristic if a more reliable
    end-of-turn signal turns up (a sentinel or structured output mode).
 5. **Settings screen.** The settings commands exist; a modal to see and edit them together.
-6. **Polish.** Per-reply timing and token stats,
-   and a look at the interface in a real terminal.
+6. **A look in a real terminal.** Copy, scroll keys and reply stats are done; nothing has
+   been checked by eye in the Hyprland terminal yet.

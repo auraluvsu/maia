@@ -103,8 +103,9 @@ The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
 3. **Saved conversations** with a picker (pairs with the past-chats memory source).
 4. **Sturdier turn detection.** Done for Linux (#1): a pause after a blockquote's `>` no
    longer ends the turn. Elsewhere timing alone still decides.
-5. **Polish and a real-terminal pass:** timing/token stats (copy #8 and scroll keys #7 are done),
-   and a visual check in the Hyprland terminal (nothing has been looked at by eye yet).
+5. **Polish and a real-terminal pass:** copy (#8), scroll keys (#7) and reply stats (#9: `llama cli`'s
+   speed line is parsed, `Timings`/`last_times` in the engine, `format_stats` in the app) are done.
+   Still to do: a visual check in the Hyprland terminal (nothing has been looked at by eye yet).
 
 ## How to resume
 
