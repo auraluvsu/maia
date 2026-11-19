@@ -1,8 +1,8 @@
 """Turning the on-screen chat back into text the model can be given again.
 
-``llama cli`` cannot load a saved conversation, but its ``/read`` command adds a text file
-to the context without generating anything. After a reload Aurora writes the transcript
-built here to a file and ``/read``s it. Pure text handling, no UI and no process control.
+After a reload or ``/resume`` the model is given the conversation back as a transcript,
+built here, placed after its system prompt as background. Pure text handling, no UI and
+no process control.
 """
 
 from __future__ import annotations

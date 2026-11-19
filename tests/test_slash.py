@@ -1,92 +1,108 @@
+import json
 import stat
 import sys
-import textwrap
+from pathlib import Path
 
 from aurora.app import AuroraApp
 from aurora.config import Config
+from aurora.history import HEADER
 
-# A fake `llama cli` that logs every line it receives (so tests can prove what did
-# and did not reach the model) and understands /clear and /regen like the real one.
-FAKE = textwrap.dedent(
-    """\
-    #!{py}
-    import sys, time, signal
-    LOG = {log!r}
-    if "-st" in sys.argv:  # one-shot side job: print the canned answer and exit
-        import os
-        argv = sys.argv[1:]
-        open(LOG + ".oneshot", "a").write(repr(argv) + "\\n")
-        ans = open(LOG + ".learn").read() if os.path.exists(LOG + ".learn") else "- none"
-        sys.stdout.write("\\n\\nLoading model... \\n\\nbanner\\n\\n> " + argv[argv.index("-p") + 1] + "\\n" + ans + "\\n\\n\\nExiting...\\n")
-        sys.stdout.flush(); sys.exit(0)
-    stop = False
-    def h(*a):
-        global stop; stop = True
-    signal.signal(signal.SIGINT, h)
-    last = ""
-    open(LOG + ".args", "a").write(repr(sys.argv[1:]) + "\\n")  # one line per start
-    sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
-    for line in sys.stdin:
-        line = line.rstrip("\\n"); stop = False
-        open(LOG, "a").write(line + "\\n")
-        if line.startswith("/read "):
-            path = line[6:]
-            try:
-                open(LOG + ".read", "a").write(open(path).read() + "\\n=====\\n")
-                sys.stdout.write("Loaded text from '" + path + "'\\n\\n> ")
-            except OSError:
-                sys.stdout.write("Failed to open file '" + path + "'\\n\\n> ")
-            sys.stdout.flush(); continue
-        if line == "/clear":
-            last = ""; sys.stdout.write("\\n> "); sys.stdout.flush(); continue
-        if line == "/regen":
-            out = "again:" + last
-        elif line.startswith("slow"):
-            last = line
-            for i in range(600):
-                if stop: break
-                sys.stdout.write(f"w{{i}} "); sys.stdout.flush(); time.sleep(0.02)
-            sys.stdout.write("\\n\\n> "); sys.stdout.flush(); continue
-        else:
-            last = line; out = "first:" + line
-        sys.stdout.write(out + "\\n\\n> "); sys.stdout.flush()
-    """
-)
+FAKE_SERVER = Path(__file__).with_name("fake_server.py")
+
+
+def make_fake(path: Path, log: Path) -> Path:
+    """An executable that runs the fake `llama server`, logging to ``log``."""
+    path.write_text(
+        f"#!/bin/sh\nexec {sys.executable} {FAKE_SERVER} {log} \"$@\"\n"
+    )
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return path
+
+
+def _split_system(system: str | None) -> tuple[str | None, str | None]:
+    """A request's system message as (system prompt, history given back)."""
+    if not system:
+        return None, None
+    if (at := system.find(HEADER)) < 0:
+        return system, None
+    return system[:at].rstrip("\n") or None, system[at:]
+
+
+def _system(body: dict) -> str | None:
+    msgs = body["messages"]
+    return msgs[0]["content"] if msgs and msgs[0]["role"] == "system" else None
+
+
+def _is_prime(body: dict) -> bool:
+    return not body.get("stream") and body.get("max_tokens") == 1 and body.get("temperature") == 0
 
 
 class Env:
     def __init__(self, tmp_path):
         self.log = tmp_path / "received.log"
         self.log.write_text("")
-        exe = tmp_path / "fakellama"
-        exe.write_text(FAKE.format(py=sys.executable, log=str(self.log)))
-        exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+        exe = make_fake(tmp_path / "fakellama", self.log)
         model = tmp_path / "m.gguf"
         model.write_text("x")
         self.app = AuroraApp(
             Config(cli_bin=str(exe), cli_subcommand="", model_path=str(model))
         )
 
+    def _file(self, suffix):
+        return self.log.with_name(self.log.name + suffix)
+
+    def requests(self):
+        """(start number, request body) for every request the fake server got."""
+        path = self._file(".requests")
+        if not path.exists():
+            return []
+        return [(r["start"], r["body"]) for r in map(json.loads, path.read_text().splitlines())]
+
     def received(self):
-        return self.log.read_text().splitlines()
+        """The user message of every chat request (what was sent to the model)."""
+        return [
+            [m for m in body["messages"] if m["role"] == "user"][-1]["content"]
+            for _, body in self.requests()
+            if body.get("stream")
+        ]
 
     def set_learn(self, answer):
-        """What the fake model answers to a one-shot (memory suggestion) request."""
-        self.log.with_name(self.log.name + ".learn").write_text(answer)
+        """What the fake model answers to a side job (memory suggestions, summaries)."""
+        self._file(".learn").write_text(answer)
 
     def loaded(self):
-        """Texts that were /read into the fake model, oldest first."""
-        path = self.log.with_name(self.log.name + ".read")
-        return path.read_text().split("\n=====\n")[:-1] if path.exists() else []
+        """Texts given back to the model as earlier conversation, oldest first."""
+        seen = []
+        for _, body in self.requests():
+            history = _split_system(_system(body))[1]
+            if history and history not in seen:
+                seen.append(history)
+        return seen
 
     def oneshots(self):
-        path = self.log.with_name(self.log.name + ".oneshot")
-        return [eval(line) for line in path.read_text().splitlines()] if path.exists() else []
+        """Side jobs, as argv-style lists (``-sys``, ``-p``) like llama cli's were."""
+        jobs = []
+        for _, body in self.requests():
+            if not body.get("stream") and not _is_prime(body):
+                msgs = body["messages"]
+                jobs.append(["-sys", msgs[0]["content"], "-p", msgs[-1]["content"]])
+        return jobs
 
     def starts(self):
-        """argv of every llama cli start, oldest first."""
-        path = self.log.with_name(self.log.name + ".args")
-        return [eval(line) for line in path.read_text().splitlines()] if path.exists() else []
+        """The arguments of every server start, oldest first, with ``-sys <prompt>``
+        added: the system prompt it was first given (without any history)."""
+        path = self._file(".args")
+        if not path.exists():
+            return []
+        starts = [eval(line) for line in path.read_text().splitlines()]
+        first: dict[int, str | None] = {}
+        for n, body in self.requests():
+            if body.get("stream") or _is_prime(body):
+                first.setdefault(n, _split_system(_system(body))[0])
+        for n, argv in enumerate(starts):
+            if first.get(n):
+                argv += ["-sys", first[n]]
+        return starts
 
 
 async def wait_for(predicate, pilot, timeout=5.0):
@@ -156,9 +172,9 @@ async def test_double_slash_sends_a_literal_slash_message(tmp_path):
         await boot(env, pilot)
         await say(pilot, "//clear")
         await settle(env, pilot)
-        # The engine pads a leading "/" with a space so llama cli sees plain text.
-        assert env.received() == [" /clear"]
-        assert last_reply(env.app) == "first: /clear"
+        # Sent exactly as typed: the server has no commands of its own.
+        assert env.received() == ["/clear"]
+        assert last_reply(env.app) == "first:/clear"
 
 
 async def test_regen_replaces_the_last_reply_in_place(tmp_path):
@@ -173,7 +189,7 @@ async def test_regen_replaces_the_last_reply_in_place(tmp_path):
         await settle(env, pilot)
         assert len(env.app.query(".assistant")) == 1  # replaced, not appended
         assert len(env.app.query(".user-row")) == 1
-        assert env.received() == ["hello", "/regen"]
+        assert env.received() == ["hello", "hello"]  # the same message, answered again
 
 
 async def test_regen_with_nothing_to_regenerate(tmp_path):
@@ -194,7 +210,10 @@ async def test_clear_command_clears_chat_and_model(tmp_path):
         await settle(env, pilot)
         await say(pilot, "/clear")
         await wait_for(lambda: len(env.app.query("#chat > *")) == 0, pilot)
-        await wait_for(lambda: env.received() == ["hello", "/clear"], pilot)
+        await say(pilot, "next")
+        await settle(env, pilot)
+        _, body = env.requests()[-1]
+        assert [m["content"] for m in body["messages"]] == ["next"]  # hello is forgotten
 
 
 async def test_stop_command_works_while_a_reply_is_generating(tmp_path):

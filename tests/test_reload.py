@@ -1,4 +1,4 @@
-"""/reload, and how Aurora reports and recovers from llama cli dying."""
+"""/reload, and how Aurora reports and recovers from the model's server dying."""
 
 import os
 import signal
@@ -61,7 +61,7 @@ async def test_crash_mid_reply_is_reported_and_reload_recovers(tmp_path):
         os.kill(env.app.engine.proc.pid, signal.SIGKILL)  # as the OOM killer would
         await settle(env, pilot)
         await wait_for(lambda: len(env.app.query(".note")) == 1, pilot)
-        assert "llama cli was killed (SIGKILL), possibly out of memory." in last_note(env.app)
+        assert "llama server was killed (SIGKILL), possibly out of memory." in last_note(env.app)
         assert "/reload" in last_note(env.app)
         assert env.app.query(".assistant").last().has_class("error")
         assert "/reload to restart" in status(env.app)
@@ -109,7 +109,7 @@ async def test_failed_start_shows_llama_cli_errors_and_reload_retries(tmp_path):
     async with env.app.run_test(size=(100, 30)) as pilot:
         await wait_for(lambda: len(env.app.query(".note")) == 1, pilot)
         note = last_note(env.app)
-        assert "llama cli exited with code 1." in note
+        assert "llama server exited with code 1." in note
         assert "gguf_init_from_reader: invalid magic characters" in note
         await wait_for(lambda: "/reload to restart" in status(env.app), pilot)
         env.app.cfg.cli_bin = good  # e.g. the user fixed the model path

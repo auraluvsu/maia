@@ -1,8 +1,7 @@
 """Long-term memory: facts about the user that survive between sessions.
 
-Pure data and text handling, no UI and no process control. ``llama cli`` can only be
-given extra context through its system prompt at start-up, so memory reaches the model
-as a block appended to that prompt (``compose_system_prompt``).
+Pure data and text handling, no UI and no process control. Memory reaches the model as
+a block appended to its system prompt (``compose_system_prompt``).
 
 Memory comes from *sources* (``MemorySource``): facts about the user (``FactsSource``) and
 summaries of past chats (``ChatSummarySource``). Another source just has to provide

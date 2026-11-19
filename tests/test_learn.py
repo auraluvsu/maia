@@ -1,31 +1,7 @@
 """Model-suggested memories: /learn proposes, /accept saves, nothing is saved unasked."""
 
-import pytest
-
-from aurora.engine import EngineError, build_oneshot_command, parse_oneshot
-from aurora.config import Config
 from test_memory_app import reloaded
 from test_slash import Env, boot, say, settle, wait_for
-
-RAW = "\n\nLoading model... \n\nbanner\n\n> Facts:\n- Uses Fedora\n- Likes Python\n\n\nExiting...\n"
-
-
-def test_parse_oneshot_takes_the_answer_between_echo_and_exit():
-    assert parse_oneshot(RAW, "Facts:") == "- Uses Fedora\n- Likes Python"
-
-
-def test_parse_oneshot_without_the_echo_is_an_error():
-    with pytest.raises(EngineError):
-        parse_oneshot("garbage", "Facts:")
-
-
-def test_oneshot_command_is_a_single_quiet_turn():
-    cmd = build_oneshot_command(Config(model_path="/m.gguf", cli_args=["-c", "4096"]), "SYS", "Facts:")
-    assert cmd[:2] == ["llama", "cli"]
-    for flag in ("-st", "-p", "-sys", "-rea", "--temp"):
-        assert flag in cmd
-    assert cmd[cmd.index("-sys") + 1] == "SYS" and cmd[cmd.index("-rea") + 1] == "off"
-    assert cmd[-2:] == ["-c", "4096"]
 
 
 async def chat_once(env, pilot):

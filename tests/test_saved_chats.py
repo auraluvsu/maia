@@ -108,9 +108,8 @@ async def test_resume_brings_a_chat_back_on_screen_and_to_the_model(tmp_path):
         loaded = env.loaded()[-1]
         assert "User: about bread" in loaded and "Assistant: first:more bread" in loaded
         assert "about cats" not in loaded
-        assert env.received()[-2] == "/clear"  # no restart: cleared, then /read
-        assert env.received()[-1].startswith("/read ")
-        assert len(env.starts()) == 1
+        assert env.app.engine.messages == []  # the other chat is gone from the model
+        assert len(env.starts()) == 1  # and it was not restarted
         await say(pilot, "and baguettes?")
         await settle(env, pilot)
         again = {c.title: c for c in saved(env)}
