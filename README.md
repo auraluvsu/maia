@@ -7,6 +7,9 @@ Markdown, collapsible "thinking" blocks, and a transparent, terminal-native look
 It was built around `unsloth/gemma-4-E4B-it-GGUF` (Q4_K_M) on Fedora + Hyprland,
 but any GGUF that `llama cli` can run should work.
 
+Something not working, slow, or out of memory? See the
+[troubleshooting guide](docs/troubleshooting.md).
+
 ## Quick start
 
 ```sh
@@ -318,6 +321,9 @@ touch your real memory file. Behaviour against the real Gemma model was checked 
 headless end-to-end runs.
 
 ## Known limitations
+
+For fixes to common problems (GPU offloading, context size, quantization, crashes), see
+[docs/troubleshooting.md](docs/troubleshooting.md).
 
 - **Reply-end detection off Linux.** The stdin check needs `/proc/<pid>/syscall`. Without
   it, a reply that pauses longer than 0.35 s right after a blockquote's `>` can still be cut
