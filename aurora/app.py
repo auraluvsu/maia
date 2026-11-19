@@ -864,10 +864,14 @@ class AuroraApp(App):
                 await widget.show_stats(
                     format_stats(self.engine.last_timings, *self.engine.last_times)
                 )
+            if self.cfg.bell_on_reply:
+                self.bell()
         except EngineError as e:
             timer.stop()
             await widget.error(str(e))
             self._set_status(self._error_status(e))
+            if self.cfg.bell_on_reply:
+                self.bell()
             return
         except asyncio.CancelledError:
             timer.stop()

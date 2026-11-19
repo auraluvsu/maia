@@ -77,3 +77,31 @@ async def test_default_status_is_unchanged(tmp_path):
     async with env.app.run_test(size=(100, 30)) as pilot:
         await boot(env, pilot)
         await wait_for(lambda: status(env.app) == "● · Aurora", pilot)
+
+
+async def test_bell_rings_when_a_reply_finishes_but_not_when_stopped(tmp_path):
+    env = Env(tmp_path)
+    env.app.cfg.bell_on_reply = True
+    rings = []
+    env.app.bell = lambda: rings.append(1)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "hello")
+        await settle(env, pilot)
+        assert len(rings) == 1
+        await say(pilot, "slow one")
+        await wait_for(lambda: env.app._generating, pilot)
+        await pilot.press("ctrl+q")
+        await settle(env, pilot)
+        assert len(rings) == 1  # you stopped it: no bell
+
+
+async def test_no_bell_by_default(tmp_path):
+    env = Env(tmp_path)
+    rings = []
+    env.app.bell = lambda: rings.append(1)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "hello")
+        await settle(env, pilot)
+        assert rings == []

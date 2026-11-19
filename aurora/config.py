@@ -37,6 +37,8 @@ class Config:
     # Accessibility: no grey text, clear focus borders, the state in words in the
     # status line. See README.
     high_contrast: bool = False
+    # Ring the terminal bell when a reply finishes or fails (not when you stop it).
+    bell_on_reply: bool = False
     # A quiet line under each reply: speed, approximate tokens, time.
     show_stats: bool = True
     # Long-term memory: facts about you, added to the system prompt at start-up.
