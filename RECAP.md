@@ -55,7 +55,7 @@ ad357dc Add README with architecture, config and next steps
 `Enter` send · `Ctrl+J` newline · `Ctrl+Q` stop · `Ctrl+L` clear · `Ctrl+C` quit
 
 Slash commands (typed in the message box, never sent to the model): `/help`, `/clear`,
-`/stop`, `/regen`, `/reload`, `/remember`, `/memories`, `/forget`, `/learn`, `/accept`, `/quit` (alias `/exit`). `//text` sends a literal leading slash.
+`/stop`, `/regen`, `/reload`, `/system`, `/temp`, `/reasoning`, `/model`, `/remember`, `/memories`, `/forget`, `/learn`, `/accept`, `/quit` (alias `/exit`). `//text` sends a literal leading slash.
 Typing `/` opens a suggestion list: `↑`/`↓` or `Ctrl+K`/`Ctrl+J` (vim-style) choose, `Tab` complete,
 `Enter` run, `Esc` close.
 The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
@@ -92,8 +92,8 @@ The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
 
 ## Next steps
 
-1. **Commands that change start-up flags** (`/system`, `/temp`, `/reasoning`, `/model`) using
-   the same reload; the suggestion list could offer values.
+1. **Commands that change start-up flags** (#2): done. Session-only (`cfg_defaults` keeps the
+   loaded values for `default`); `[models]` in the config names models for `/model`.
 2. **Memory, next:** past chats as a second source, relevance search once the facts outgrow
    the size cap.
 3. **Saved conversations** with a picker (pairs with the past-chats memory source).
