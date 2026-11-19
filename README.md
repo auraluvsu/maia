@@ -73,8 +73,14 @@ model with the chat restored. It lasts for this session; the config file is neve
   `Ctrl+J` only moves the highlight while the list is open; otherwise it inserts a
   newline, and `Ctrl+K` keeps its normal delete-to-end-of-line behavior.
 
-  The list only appears for a lone `/word`: ordinary text, `//` escapes and commands
-  with arguments never open it, and it closes once what you typed is already complete.
+  After a command and a space it lists that command's values instead: `/reasoning `
+  offers `auto`, `on`, `off` and `default`; `/temp ` offers presets; `/forget ` your
+  remembered facts by number; `/accept ` the pending `/learn` suggestions; `/model ` your
+  named models. For a value, `Enter` fills it in and a second `Enter` runs it, so a stray
+  `Enter` on `/forget ` never deletes anything.
+
+  Ordinary text, `//` escapes, free-text arguments (`/remember …`) and a second argument
+  word never open the list, and it closes once what you typed is already complete.
   Aliases show up when you type their prefix (`/ex` offers `/exit`).
 - An unknown command (`/bogus`) shows a warning and is swallowed. Without that,
   `llama cli` hands it to the model as ordinary text.
@@ -256,8 +262,8 @@ headless end-to-end runs.
 
 Roughly in the order planned:
 
-1. **Argument suggestions.** `/system`, `/temp`, `/reasoning` and `/model` are done; the
-   suggestion list could offer their values (and memory numbers for `/forget`).
+1. **Settings and argument suggestions** are done (`/system`, `/temp`, `/reasoning`, `/model`,
+   with their values offered in the suggestion list).
 2. **Memory, next steps.** Past chats as a second `MemorySource` (summaries or search), and
    relevance search once the list of facts is long.
 3. **Saved conversations.** Persist and reload chats, with a simple picker.
