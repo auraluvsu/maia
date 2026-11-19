@@ -464,6 +464,7 @@ async def test_a_tool_call_is_run_and_the_model_continues(env):
 async def test_without_a_runner_no_tools_are_offered(env):
     eng = env.app.engine
     eng.tools = SPECS  # but nothing to run them
+    eng.tool_runner = None
     await eng.start()
     await collect(eng, "hi")
     assert "tools" not in env.requests()[-1][1]

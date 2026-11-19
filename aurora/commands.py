@@ -55,6 +55,18 @@ COMMANDS: tuple[Command, ...] = (
         ),
     ),
     Command("model", "Show or switch the model", "model", args="[name|path]", values=(_DEFAULT,)),
+    Command(
+        "tools", "Show or set the model's tools: off or read", "tools", args="[off|read]",
+        values=(
+            ("read", "read files and run read-only commands"),
+            ("off", "no tools"),
+            _DEFAULT,
+        ),
+    ),
+    Command(
+        "permissions", "List or revoke folders the tools may read", "permissions",
+        args="[revoke <number>]",
+    ),
     Command("settings", "See and change settings in one place", "settings", aliases=("config",)),
     Command("remember", "Remember a fact about you for future chats", "remember", args="<fact>"),
     Command("memories", "List what Aurora remembers", "memories"),
