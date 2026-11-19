@@ -117,6 +117,9 @@ The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
    speed line is parsed, `Timings`/`last_times` in the engine, `format_stats` in the app) are done.
    Still to do: a visual check in the Hyprland terminal (nothing has been looked at by eye yet).
 
+Docs: `docs/troubleshooting.md` (#15) is the user-facing guide; keep its flags in step with
+`llama cli --help` when llama.cpp is updated.
+
 ## How to resume
 
 ```sh
