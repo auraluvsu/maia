@@ -464,7 +464,9 @@ class AuroraApp(App):
         self.chats = ChatStore(self.cfg.chats_path)
         self.chat: Chat | None = None  # the conversation on screen, once saved
         # Where memories come from: facts about you, and summaries of past chats.
-        self.memory_sources: list = [FactsSource(self.memory)] if self.cfg.memory else []
+        self.memory_sources: list = (
+            [FactsSource(self.memory, self._memory_query)] if self.cfg.memory else []
+        )
         if self.cfg.memory:
             self.memory_sources.append(
                 ChatSummarySource(
@@ -790,6 +792,18 @@ class AuroraApp(App):
         else:
             await self._note(f"{head} The model was given all of it.")
 
+    def _memory_query(self) -> str:
+        """What the model is about to talk about, to pick facts by (see FactsSource)."""
+        try:
+            turns = self.history()
+        except Exception:  # not mounted yet
+            turns = []
+        if turns:
+            return format_turns(turns)[-4000:]
+        if self._summaries_on:  # a fresh start: what recent chats were about
+            return " ".join(c.summary for c in self.chats.all()[:5] if c.summary)
+        return ""
+
     # ---- summaries of past chats (memory) -----------------------------------
     MAX_SUMMARIES_PER_RUN = 5
 
@@ -1079,7 +1093,17 @@ class AuroraApp(App):
             await self._note("**Memories**\n\nNothing yet. Use `/remember <fact>`.")
             return
         rows = "\n".join(f"{i}. {f}" for i, f in enumerate(facts, 1))
-        await self._note(f"**Memories**\n\n{rows}\n\n`/forget <number>` removes one.")
+        fit = ""
+        if self.memory_sources:
+            block = self.memory_sources[0].prompt_block(self.cfg.memory_budget_chars)
+            shown = sum(1 for line in block.splitlines() if line.startswith("- "))
+            if shown < len(facts):
+                fit = (
+                    f"\n\nOnly {shown} of {len(facts)} fit in `memory_budget_chars` "
+                    f"({self.cfg.memory_budget_chars}); the model gets the ones most "
+                    "relevant to the chat, then the newest."
+                )
+        await self._note(f"**Memories**\n\n{rows}{fit}\n\n`/forget <number>` removes one.")
 
     async def action_forget(self, text: str) -> None:
         if not text.strip().isdigit():
