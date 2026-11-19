@@ -1,0 +1,66 @@
+"""What you have allowed the model's tools to do, remembered between sessions.
+
+Pure data and file handling, no UI. Stored as JSON in
+``~/.local/share/aurora/permissions.json``. Today it holds folders the tools may read
+outside the one Aurora was started in; you add them by answering "always" when asked,
+and remove them with ``/permissions``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from pathlib import Path
+
+DEFAULT_PATH = Path.home() / ".local" / "share" / "aurora" / "permissions.json"
+
+
+class Permissions:
+    def __init__(self, path: str | Path = DEFAULT_PATH) -> None:
+        self.path = Path(os.path.expanduser(str(path)))
+
+    def _load(self) -> dict:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def folders(self) -> list[str]:
+        """Folders the tools may read, as absolute paths, in the order they were added."""
+        folders = self._load().get("read_folders", [])
+        return [f for f in folders if isinstance(f, str)] if isinstance(folders, list) else []
+
+    def allows(self, path: Path) -> bool:
+        """Whether ``path`` (already resolved) is inside a folder you allowed."""
+        return any(path.is_relative_to(folder) for folder in self.folders())
+
+    def grant(self, folder: Path) -> None:
+        folders = self.folders()
+        if str(folder) not in folders:
+            self._save({**self._load(), "read_folders": folders + [str(folder)]})
+
+    def revoke(self, folder: str) -> bool:
+        folders = self.folders()
+        if folder not in folders:
+            return False
+        folders.remove(folder)
+        self._save({**self._load(), "read_folders": folders})
+        return True
+
+    def _save(self, data: dict) -> None:
+        """Write atomically: a crash mid-write never leaves a broken file."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".permissions-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+                f.write("\n")
+            os.replace(tmp, self.path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise

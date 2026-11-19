@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import inspect
+import json
 import os
 import time
 from datetime import datetime
@@ -51,7 +52,8 @@ from .config import (
     resolve_model,
     update_config_file,
 )
-from .engine import EngineError, LlamaServer, Timings
+from . import tools as _tools
+from .engine import EngineError, LlamaServer, Timings, ToolCall, ToolDone
 from .history import build as build_history, format_turns
 from .chats import Chat, ChatStore
 from .memory import (
@@ -65,6 +67,7 @@ from .memory import (
     parse_suggestions,
     parse_summary,
 )
+from .permissions import Permissions
 from .thinking import parse_reply
 
 
@@ -241,6 +244,22 @@ def format_stats(timings: Timings | None, first: float, last: float) -> str:
     return " · ".join(parts)
 
 
+def describe_call(call: ToolCall) -> str:
+    """A tool call in a few words, e.g. "running rg -n main" or "reading src/app.py"."""
+    try:
+        args = json.loads(call.arguments or "{}")
+    except ValueError:
+        args = {}
+    args = args if isinstance(args, dict) else {}
+    if call.name == "run_command":
+        what = f"running {args.get('command', '')}"
+    elif call.name == "read_file":
+        what = f"reading {args.get('path', '')}"
+    else:
+        what = f"using {call.name}"
+    return what if len(what) <= 80 else what[:79] + "…"
+
+
 def _when(iso: str) -> str:
     """A saved chat's time, short: "14:22" today, "Nov 18" this year, else "2025-11-18"."""
     try:
@@ -387,10 +406,10 @@ class ChatPicker(ModalScreen[str | None]):
 # What the settings screen edits; changing any in RELOAD_FIELDS restarts the model.
 # Temperature and max tokens go with each message, so they apply at once.
 SETTINGS_FIELDS = (
-    "temperature", "max_tokens", "reasoning", "system_prompt",
+    "temperature", "max_tokens", "reasoning", "system_prompt", "tools",
     "context_size", "low_vram", "show_stats", "high_contrast", "bell_on_reply",
 )
-RELOAD_FIELDS = ("reasoning", "system_prompt", "context_size", "low_vram")
+RELOAD_FIELDS = ("reasoning", "system_prompt", "tools", "context_size", "low_vram")
 
 # Context sizes offered in /settings: (label, tokens). VRAM is for Gemma 4 E4B.
 CONTEXT_SIZES = (
@@ -440,6 +459,12 @@ class SettingsScreen(ModalScreen[dict | None]):
                     [("auto: the model decides", "auto"), ("on: always think first", "on"),
                      ("off: never think", "off")],
                     value=c.reasoning or "auto", allow_blank=False, id="reasoning",
+                )
+                yield Static("Tools", classes="label")
+                yield Select(
+                    [("read: read files, read-only commands", "read"), ("off: no tools", "off")],
+                    value=c.tools if c.tools in ("read", "off") else "read",
+                    allow_blank=False, id="tools",
                 )
                 yield Static("Context size", classes="label")
                 sizes = list(CONTEXT_SIZES)
@@ -503,6 +528,7 @@ class SettingsScreen(ModalScreen[dict | None]):
             "max_tokens": int(tokens_text) if tokens_text else None,
             "reasoning": self.query_one("#reasoning", Select).value,
             "system_prompt": self.query_one("#system_prompt", TextArea).text.strip(),
+            "tools": self.query_one("#tools", Select).value,
             "context_size": self.query_one("#context_size", Select).value,
             "low_vram": self.query_one("#low_vram", Select).value,
             "show_stats": self.query_one("#show_stats", Select).value,
@@ -529,6 +555,53 @@ class SettingsScreen(ModalScreen[dict | None]):
             self.action_cancel()
         else:
             self.action_submit(event.button.id == "save")
+
+
+class PermissionScreen(ModalScreen[str]):
+    """Ask whether a tool may read outside the project folder.
+
+    Dismisses with "once", "always" (remembered for that folder) or "deny".
+    """
+
+    BINDINGS = [
+        Binding("escape,n", "choose('deny')", "Deny", show=False),
+        Binding("o,y", "choose('once')", "Once", show=False),
+        Binding("a", "choose('always')", "Always", show=False),
+    ]
+
+    def __init__(self, folder: Path, purpose: str, root: Path) -> None:
+        super().__init__()
+        self.folder = folder
+        self.purpose = purpose
+        self.root = root
+
+    def compose(self) -> ComposeResult:
+        home = str(Path.home())
+        folder = str(self.folder).replace(home, "~", 1)
+        root = str(self.root).replace(home, "~", 1)
+        with Vertical(id="permission"):
+            yield Static("Allow reading outside the project?", id="permission-title")
+            yield Static(
+                f"The model wants to {self.purpose}\n\nThat is in {folder}, outside the "
+                f"project folder ({root}).",
+                id="permission-detail", markup=False,
+            )
+            with Horizontal(id="permission-buttons"):
+                yield Button("Allow once (o)", id="once", variant="primary")
+                yield Button(f"Always allow {folder} (a)", id="always")
+                yield Button("Deny (n)", id="deny")
+            yield Static("Esc denies · /permissions lists and revokes what you allowed",
+                         id="permission-help")
+
+    def on_mount(self) -> None:
+        self.query_one("#deny").focus()
+
+    def action_choose(self, answer: str) -> None:
+        self.dismiss(answer)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.dismiss(event.button.id or "deny")
 
 
 class AboutScreen(ModalScreen[str | None]):
@@ -620,6 +693,8 @@ class AssistantMessage(Vertical):
         self._think_done = False
         self._t0 = time.monotonic()
         self._lock = asyncio.Lock()  # renders must not interleave
+        self._tools: dict[str, tuple[Collapsible, Static]] = {}  # by tool call id
+        self.tool_log: list[dict] = []  # what the tools did, for saving the chat
 
     def compose(self) -> ComposeResult:
         yield self._answer
@@ -651,6 +726,33 @@ class AssistantMessage(Vertical):
             self._think.collapsed = True  # tidy up; click the header to reopen
         elif stopped and not done:
             self._think.title = "Stopped while thinking"
+
+    async def tool_started(self, call: ToolCall) -> None:
+        """A line for a tool the model is using; it opens to show the result."""
+        async with self._lock:
+            body = Static("", markup=False, classes="tool-output")
+            box = Collapsible(body, title=f"⋯ {describe_call(call)}", collapsed=True, classes="tool")
+            self._tools[call.id] = (box, body)
+            await self.mount(box, before=self._answer)
+
+    async def tool_done(self, done: ToolDone) -> None:
+        async with self._lock:
+            if done.call.id not in self._tools:
+                return
+            box, body = self._tools[done.call.id]
+            box.title = done.summary
+            box.set_class(not done.ok, "failed")
+            body.update(done.output)
+            self.tool_log.append({"summary": done.summary, "output": done.output, "ok": done.ok})
+
+    async def restore_tools(self, log: list[dict]) -> None:
+        """Show the tool lines of a saved reply (``tool_log`` entries)."""
+        for entry in log:
+            body = Static(str(entry.get("output", "")), markup=False, classes="tool-output")
+            box = Collapsible(body, title=str(entry.get("summary", "")), collapsed=True, classes="tool")
+            box.set_class(not entry.get("ok", True), "failed")
+            await self.mount(box, before=self._answer)
+        self.tool_log = list(log)
 
     async def show_stats(self, text: str) -> None:
         await self.mount(Static(text, markup=False, classes="stats"))
@@ -691,6 +793,10 @@ class AuroraApp(App):
         self.cfg_defaults = dataclasses.replace(self.cfg)
         self.engine = LlamaServer(self.cfg)
         self.engine.on_exit = self._engine_exited
+        # The model's tools work in the folder Aurora was started in.
+        self.permissions = Permissions(self.cfg.permissions_path)
+        self.workspace = _tools.Workspace(Path.cwd(), self.permissions, self._ask_permission)
+        self.engine.tool_runner = self._run_tool
         self.memory = MemoryStore(self.cfg.memory_path)
         self.chats = ChatStore(self.cfg.chats_path)
         self.chat: Chat | None = None  # the conversation on screen, once saved
@@ -739,9 +845,40 @@ class AuroraApp(App):
 
     # ---- model --------------------------------------------------------
     def _system_prompt(self) -> str:
-        return compose_system_prompt(
+        prompt = compose_system_prompt(
             self.cfg.system_prompt, self.memory_sources, self.cfg.memory_budget_chars
         )
+        if self.cfg.tools == "off":
+            return prompt
+        return "\n\n".join(p for p in (prompt, _tools.system_prompt(self.workspace.root)) if p)
+
+    def _apply_tools(self) -> None:
+        """Offer the tools to the model, or not, as the settings say."""
+        self.engine.tools = _tools.SPECS if self.cfg.tools == "read" else None
+
+    async def _run_tool(self, call: ToolCall) -> _tools.Result:
+        self._set_status(f"[cyan]●[/] {describe_call(call)} · {self.model_name}")
+        try:
+            return await _tools.call(self.workspace, call.name, call.arguments)
+        finally:
+            self._set_status(f"[cyan]●[/] generating · {self.model_name}")
+
+    async def _ask_permission(self, folder: Path, purpose: str) -> str:
+        """Ask you whether a tool may read outside the project: once, always or deny."""
+        future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        screen = PermissionScreen(folder, purpose, self.workspace.root)
+
+        def answered(answer: str | None) -> None:
+            if not future.done():
+                future.set_result(answer or "deny")
+
+        await self.push_screen(screen, callback=answered)
+        try:
+            return await future
+        except asyncio.CancelledError:  # the reply was stopped while asking
+            if screen.is_current:
+                screen.dismiss("deny")
+            raise
 
     @property
     def _booting(self) -> bool:
@@ -755,6 +892,7 @@ class AuroraApp(App):
     async def _boot(self, reload: bool = False, why: str = "") -> None:
         """Start the model with the current memories; ``reload`` restarts a running one."""
         self._set_status(f"[yellow]◌[/] Loading Aurora…")
+        self._apply_tools()
         restored = None
         turns = self.history() if reload else []
         try:
@@ -897,7 +1035,13 @@ class AuroraApp(App):
         timer = self.set_interval(0.05, flush)
         try:
             async for piece in agen:
-                text += piece
+                if isinstance(piece, ToolCall):
+                    await flush()
+                    await widget.tool_started(piece)
+                elif isinstance(piece, ToolDone):
+                    await widget.tool_done(piece)
+                else:
+                    text += piece
             timer.stop()
             await widget.show(text)
             if self.cfg.show_stats and self.engine.last_times is not None:
@@ -945,14 +1089,14 @@ class AuroraApp(App):
         """Save the conversation on screen; called after every reply."""
         if not self.cfg.save_chats:
             return
-        turns = self.history()
+        turns, tools = self._conversation()
         first = next((text for role, text in turns if role == "user"), None)
         if first is None:
             return
         try:
             if self.chat is None:
                 self.chat = self.chats.new(first, model=self.model_name)
-            self.chats.save(self.chat, turns)
+            self.chats.save(self.chat, turns, tools=tools)
         except OSError as e:
             if not self._save_failed:  # say it once, not after every reply
                 self._save_failed = True
@@ -990,12 +1134,14 @@ class AuroraApp(App):
             return
         log = self.query_one("#chat", VerticalScroll)
         await log.remove_children()
-        for role, text in chat.messages:
+        for i, (role, text) in enumerate(chat.messages):
             if role == "user":
                 await log.mount(UserMessage(text))
             else:
                 reply = AssistantMessage()
                 await log.mount(reply)
+                if chat.tools.get(i):
+                    await reply.restore_tools(chat.tools[i])
                 await reply.show(text)
         log.scroll_end(animate=False)
         self.chat = chat  # new messages are saved to the same file
@@ -1147,6 +1293,48 @@ class AuroraApp(App):
             self.notify(f"{e}. Usage: /reasoning auto|on|off", severity="warning")
             return
         self._apply_setting("reasoning", value, f"Reasoning set to {value or 'auto'}.")
+
+    async def action_tools(self, text: str) -> None:
+        if not text:
+            await self._note(
+                f"**Tools:** {self.cfg.tools}\n\n"
+                "`/tools read` lets the model read files and run read-only commands "
+                f"(`rg`, `jq`, `find`, `git log`…) in {self.workspace.root}; `/tools off` "
+                f"turns them off; `/tools default` goes back to {self.cfg_defaults.tools}. "
+                "Reading outside that folder always asks first."
+            )
+            return
+        value = self.cfg_defaults.tools if text.lower() == "default" else text.lower()
+        if value not in ("read", "off"):
+            self.notify("Usage: /tools read|off", severity="warning")
+            return
+        self._apply_setting("tools", value, f"Tools set to {value}.")
+
+    async def action_permissions(self, text: str) -> None:
+        folders = self.permissions.folders()
+        words = text.split()
+        if not words:
+            if not folders:
+                await self._note(
+                    "**Permissions:** none. When a tool wants to read outside the project "
+                    "folder, Aurora asks; answering *always* adds the folder here."
+                )
+                return
+            listed = "\n".join(f"{i}. `{f}`" for i, f in enumerate(folders, 1))
+            await self._note(
+                f"**Folders the tools may always read:**\n\n{listed}\n\n"
+                "`/permissions revoke <number>` removes one."
+            )
+            return
+        if words[0] != "revoke" or len(words) != 2 or not words[1].isdigit():
+            self.notify("Usage: /permissions, or /permissions revoke <number>", severity="warning")
+            return
+        n = int(words[1])
+        if not 1 <= n <= len(folders):
+            self.notify(f"No permission {n}. /permissions lists them.", severity="warning")
+            return
+        self.permissions.revoke(folders[n - 1])
+        self.notify(f"Revoked: {folders[n - 1]}. Aurora will ask again.")
 
     async def action_system(self, text: str) -> None:
         if not text:
@@ -1319,14 +1507,21 @@ class AuroraApp(App):
     # ---- suggested memories --------------------------------------------
     def history(self) -> list[tuple[str, str]]:
         """The chat so far as (role, text): your messages and the answers (not the thinking)."""
-        turns = []
+        return self._conversation()[0]
+
+    def _conversation(self) -> tuple[list[tuple[str, str]], dict[int, list[dict]]]:
+        """history(), and what the tools did for each reply, by its index there."""
+        turns: list[tuple[str, str]] = []
+        tools: dict[int, list[dict]] = {}
         for w in self.query_one("#chat", VerticalScroll).children:
             if isinstance(w, UserMessage):
                 turns.append(("user", w._text))
             elif isinstance(w, AssistantMessage) and not w.has_class("error"):
                 text = w._answer._markdown.removesuffix("\n\n*[stopped]*")
+                if w.tool_log:
+                    tools[len(turns)] = list(w.tool_log)
                 turns.append(("assistant", text))
-        return turns
+        return turns, tools
 
     def _transcript(self) -> str:
         """The chat as plain text, newest last, capped to what a prompt can hold."""

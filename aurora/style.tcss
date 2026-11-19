@@ -296,6 +296,69 @@ SettingsScreen {
     margin: 0 1 0 0;
 }
 
+/* ---- tool calls in a reply ------------------------------------------- */
+.tool {
+    margin: 0;
+    padding: 0;
+    border-top: none;
+    background: ansi_default;
+    color: ansi_cyan;
+}
+
+.tool CollapsibleTitle {
+    background: ansi_default;
+    color: ansi_cyan;
+}
+
+.tool.failed, .tool.failed CollapsibleTitle {
+    color: ansi_yellow;
+}
+
+.tool-output {
+    color: ansi_bright_black;
+    max-height: 20;
+    overflow-y: auto;
+    padding: 0 0 0 2;
+}
+
+/* ---- permission prompt ------------------------------------------------ */
+PermissionScreen {
+    align: center middle;
+    background: ansi_default;
+}
+
+#permission {
+    width: 90%;
+    max-width: 90;
+    height: auto;
+    padding: 0 1;
+    border: round ansi_yellow;
+    background: ansi_default;
+}
+
+#permission-title {
+    text-style: bold;
+    padding: 0 1;
+}
+
+#permission-detail {
+    padding: 1 1;
+}
+
+#permission-buttons {
+    height: auto;
+    padding: 0 1;
+}
+
+#permission-buttons Button {
+    margin: 0 1 0 0;
+}
+
+#permission-help {
+    color: ansi_bright_black;
+    padding: 0 1;
+}
+
 /* ---- about-me editor (/about) ----------------------------------------- */
 AboutScreen {
     align: center middle;
@@ -358,6 +421,8 @@ App.-high-contrast .thinking,
 App.-high-contrast .thinking CollapsibleTitle,
 App.-high-contrast .thinking Markdown,
 App.-high-contrast #picker-help,
+App.-high-contrast #permission-help,
+App.-high-contrast .tool-output,
 App.-high-contrast #settings-info,
 App.-high-contrast #settings-help,
 App.-high-contrast #about-intro,

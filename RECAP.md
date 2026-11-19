@@ -118,6 +118,19 @@ The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
   second model load. Tests use `tests/fake_server.py` (Unix-socket HTTP fake); suite much faster.
 - Tool calling (#36-#39) builds on this; plan in `docs/tools-plan.md`.
 
+## Tools (#36)
+
+- `aurora/tools.py`: `read_file` and `run_command`. No shell: `shlex` words, pipes wired by hand,
+  `why_not_read_only` checks names and flags (sed -i/w/e, find -exec/-delete, fd -x, rg --pre,
+  sort -o, tree -o, uniq out, git outside a read-only list). `Workspace` resolves paths (symlinks,
+  `..`) and asks via a callback when one leaves the project folder (cwd at start).
+- `aurora/permissions.py`: `permissions.json`, folders granted with "always". Tests redirect it.
+- Engine: `tools` + `tool_runner`; yields `ToolCall`/`ToolDone`; 10 rounds, last without tools;
+  `_finish_turn` keeps the message list valid when stopped. Fake server: `tool NAME {json}`, `loop`.
+- App: tool lines (Collapsible `.tool`), `PermissionScreen` (o/a/n), `/tools`, `/permissions`,
+  Tools in `/settings`; tool lines saved in chat JSON (`tools` per message) and restored on resume.
+- Real model: answered dependency, code-search and git questions with tools in 5-18 s.
+
 ## Next steps
 
 1. **Commands that change start-up flags** (#2): done. Session-only (`cfg_defaults` keeps the

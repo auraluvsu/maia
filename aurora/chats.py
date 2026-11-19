@@ -46,6 +46,9 @@ class Chat:
     # (so a chat that grew after it was summarized gets summarized again).
     summary: str = ""
     summary_of: int = 0
+    # What the model's tools did for a reply, by its index in messages:
+    # [{"summary": "ran rg -n main (3 lines)", "output": "...", "ok": true}, ...]
+    tools: dict[int, list[dict]] = field(default_factory=dict)
 
     @property
     def needs_summary(self) -> bool:
@@ -59,24 +62,32 @@ class Chat:
             "created": self.created,
             "updated": self.updated,
             "model": self.model,
-            "messages": [{"role": r, "text": t} for r, t in self.messages],
+            "messages": [
+                {"role": r, "text": t, **({"tools": self.tools[i]} if self.tools.get(i) else {})}
+                for i, (r, t) in enumerate(self.messages)
+            ],
             "summary": self.summary,
             "summary_of": self.summary_of,
         }
 
     @classmethod
     def from_json(cls, data: dict) -> Chat:
+        kept = [
+            m for m in data.get("messages", [])
+            if m.get("role") in ("user", "assistant") and isinstance(m.get("text"), str)
+        ]
+        tools = {
+            i: [t for t in m["tools"] if isinstance(t, dict)]
+            for i, m in enumerate(kept) if isinstance(m.get("tools"), list)
+        }
         return cls(
             id=str(data["id"]),
             title=str(data.get("title", "")),
             created=str(data.get("created", "")),
             updated=str(data.get("updated", "")),
             model=str(data.get("model", "")),
-            messages=[
-                (m["role"], m["text"])
-                for m in data.get("messages", [])
-                if m.get("role") in ("user", "assistant") and isinstance(m.get("text"), str)
-            ],
+            messages=[(m["role"], m["text"]) for m in kept],
+            tools=tools,
             summary=str(data.get("summary", "")),
             summary_of=int(data.get("summary_of", 0)),
         )
@@ -102,9 +113,17 @@ class ChatStore:
         stamp = now.isoformat(timespec="seconds")
         return Chat(chat_id, title_for(first_message), stamp, stamp, model)
 
-    def save(self, chat: Chat, messages: list[Turn], now: datetime | None = None) -> None:
-        """Write ``messages`` as the chat's content, atomically."""
-        chat.messages = [(r, t) for r, t in messages if t.strip()]
+    def save(self, chat: Chat, messages: list[Turn], now: datetime | None = None,
+             tools: dict[int, list[dict]] | None = None) -> None:
+        """Write ``messages`` as the chat's content, atomically.
+
+        ``tools`` holds what the tools did for a reply, by its index in ``messages``. A
+        reply with tool calls is kept even if its text is empty.
+        """
+        tools = tools or {}
+        keep = [i for i, (_, t) in enumerate(messages) if t.strip() or tools.get(i)]
+        chat.messages = [messages[i] for i in keep]
+        chat.tools = {n: tools[i] for n, i in enumerate(keep) if tools.get(i)}
         chat.updated = (now or datetime.now()).isoformat(timespec="seconds")
         self._write(chat)
 

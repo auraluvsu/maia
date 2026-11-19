@@ -1,0 +1,239 @@
+"""The model's tools: the read-only check, paths and permissions, and running things."""
+
+import json
+import os
+import shutil
+
+import pytest
+
+from aurora.permissions import Permissions
+from aurora.tools import (
+    CommandError,
+    Workspace,
+    call,
+    read_file,
+    run_command,
+    split_pipeline,
+    why_not_read_only,
+)
+
+
+@pytest.fixture
+def root(tmp_path):
+    root = tmp_path / "project"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "a.py").write_text("def main():\n    return 1\n")
+    (root / "src" / "b.py").write_text("import a\n")
+    (root / "data.json").write_text('{"name": "aurora", "tags": ["tui"]}\n')
+    (root / "big.txt").write_text("".join(f"line {i}\n" for i in range(1, 1001)))
+    (root / "blob.bin").write_bytes(b"\0\1\2")
+    return root
+
+
+@pytest.fixture
+def outside(tmp_path):
+    folder = tmp_path / "elsewhere"
+    folder.mkdir()
+    (folder / "secret.txt").write_text("hidden\n")
+    return folder
+
+
+class Asker:
+    """Answers permission questions the way a test says, and records them."""
+
+    def __init__(self, answer="deny"):
+        self.answer = answer
+        self.asked = []
+
+    async def __call__(self, folder, purpose):
+        self.asked.append(folder)
+        return self.answer
+
+
+def workspace(root, tmp_path, answer="deny"):
+    asker = Asker(answer)
+    return Workspace(root, Permissions(tmp_path / "permissions.json"), asker), asker
+
+
+# ---- the read-only check -------------------------------------------------------------
+@pytest.mark.parametrize("argv", [
+    ["cat", "a"], ["rg", "-n", "x"], ["jq", ".name", "f.json"], ["sed", "-n", "1,5p", "f"],
+    ["sed", "s/a/b/g", "f"], ["find", ".", "-name", "*.py"], ["fd", "-e", "py"],
+    ["sort", "-u", "f"], ["uniq", "-c"], ["git", "log", "--oneline"], ["git", "-C", "x", "status"],
+    ["git", "branch", "-a"], ["tree", "-L", "2"], ["head", "-n", "5", "f"],
+    ["git", "rev-list", "--count", "HEAD"], ["git", "ls-files"], ["git", "shortlog", "-sn"],
+])
+def test_read_only_commands_are_allowed(argv):
+    assert why_not_read_only(argv) is None
+
+
+@pytest.mark.parametrize("argv", [
+    ["rm", "-rf", "x"], ["awk", "{print}"], ["tee", "f"], ["python", "-c", "1"],
+    ["/bin/cat", "f"],  # only the plain name is on the list
+    ["sed", "-i", "s/a/b/", "f"], ["sed", "-ni", "p", "f"], ["sed", "--in-place=.bak", "p", "f"],
+    ["sed", "s/a/b/w out", "f"], ["sed", "1e date", "f"], ["sed", "-f", "script.sed", "f"],
+    ["find", ".", "-delete"], ["find", ".", "-exec", "rm", "{}", ";"], ["find", ".", "-fprint", "x"],
+    ["fd", "-x", "rm"], ["fd", "--exec=rm"], ["rg", "--pre", "sh", "x"], ["sort", "-o", "f", "f"],
+    ["sort", "-uo", "f"], ["sort", "--output=f"], ["tree", "-o", "f"], ["file", "-C"],
+    ["uniq", "in", "out"], ["git", "push"], ["git", "commit"], ["git", "branch", "-D", "x"],
+    ["git", "branch", "new"], ["git", "-c", "core.pager=sh", "log"], ["git", "diff", "--output=f"],
+    ["git", "log", "--ext-diff"],
+])
+def test_commands_that_could_change_something_are_not(argv):
+    assert why_not_read_only(argv)
+
+
+# ---- parsing ---------------------------------------------------------------------------
+def test_split_pipeline_keeps_quotes_and_splits_on_pipes():
+    stages = split_pipeline("cat 'a b.json' | jq '.x | .y'")
+    assert [[w.text for w in s] for s in stages] == [["cat", "a b.json"], ["jq", ".x | .y"]]
+    assert stages[0][1].quoted and not stages[0][0].quoted
+
+
+@pytest.mark.parametrize("command", ["ls && rm x", "ls; rm x", "cat a > b", "cat < a",
+                                     "ls || ls", "(ls)", "ls &", "", "cat 'open", "ls |"])
+def test_shell_syntax_is_refused(command):
+    with pytest.raises(CommandError):
+        split_pipeline(command)
+
+
+# ---- running commands -----------------------------------------------------------------
+async def test_runs_a_command_in_the_workspace(root, tmp_path):
+    ws, _ = workspace(root, tmp_path)
+    r = await run_command(ws, "rg -n 'def main' src")
+    assert r.ok and r.output == "src/a.py:1:def main():"
+    assert r.summary == "ran rg -n 'def main' src (1 line)"
+
+
+async def test_pipes_connect_commands(root, tmp_path):
+    ws, _ = workspace(root, tmp_path)
+    r = await run_command(ws, "cat data.json | jq -r .name")
+    assert r.output == "aurora"
+
+
+async def test_unquoted_globs_expand_and_quoted_ones_do_not(root, tmp_path):
+    ws, _ = workspace(root, tmp_path)
+    assert (await run_command(ws, "ls src/*.py")).output == "src/a.py\nsrc/b.py"
+    r = await run_command(ws, "find src -name '*.py'")
+    assert sorted(r.output.splitlines()) == ["src/a.py", "src/b.py"]
+
+
+async def test_shell_tricks_are_just_text(root, tmp_path):
+    ws, _ = workspace(root, tmp_path)
+    r = await run_command(ws, "rg '$(touch pwned)' src")  # no shell: nothing runs
+    assert not (root / "pwned").exists() and r.output.endswith("[exit code 1]")
+
+
+async def test_refusals_explain_themselves(root, tmp_path):
+    ws, _ = workspace(root, tmp_path)
+    r = await run_command(ws, "sed -i s/1/2/ src/a.py")
+    assert not r.ok and "sed -i edits files in place" in r.output and "read-only" in r.output
+    assert (root / "src" / "a.py").read_text().endswith("return 1\n")
+    r = await run_command(ws, "ls && rm data.json")
+    assert not r.ok and "no shell" in r.output and (root / "data.json").exists()
+
+
+async def test_errors_and_exit_codes_reach_the_model(root, tmp_path):
+    ws, _ = workspace(root, tmp_path)
+    r = await run_command(ws, "cat nope.txt")
+    assert not r.ok and "[stderr]" in r.output and "[exit code 1]" in r.output
+    assert r.summary.endswith("(exit 1)")
+
+
+async def test_long_output_is_capped(root, tmp_path):
+    ws, _ = workspace(root, tmp_path)
+    (root / "huge.txt").write_text("x" * 50 + "\n" * 1 + ("y" * 99 + "\n") * 2000)
+    r = await run_command(ws, "cat huge.txt")
+    assert len(r.output) < 13000 and "more characters not shown" in r.output
+
+
+async def test_a_slow_command_is_stopped(root, tmp_path):
+    ws, _ = workspace(root, tmp_path)
+    r = await run_command(ws, "tail -f data.json", timeout=0.5)
+    assert not r.ok and "took longer than" in r.output
+
+
+async def test_a_missing_program_is_reported(root, tmp_path, monkeypatch):
+    ws, _ = workspace(root, tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    r = await run_command(ws, "jq . data.json")
+    assert not r.ok and "not installed" in r.output
+
+
+async def test_git_never_pages_or_runs_diff_programs(root, tmp_path):
+    if shutil.which("git") is None:
+        pytest.skip("git not installed")
+    ws, _ = workspace(root, tmp_path)
+    r = await run_command(ws, "git status")
+    assert "not a git repository" in r.output  # ran, without a pager hanging
+
+
+# ---- reaching outside the workspace -----------------------------------------------------
+async def test_outside_paths_ask_and_a_denial_reaches_the_model(root, outside, tmp_path):
+    ws, asker = workspace(root, tmp_path, "deny")
+    r = await run_command(ws, f"cat {outside}/secret.txt")
+    assert asker.asked == [outside] and not r.ok and "did not allow" in r.output
+    r = await read_file(ws, str(outside / "secret.txt"))
+    assert not r.ok and "hidden" not in r.output
+
+
+async def test_allowing_once_asks_again_next_time(root, outside, tmp_path):
+    ws, asker = workspace(root, tmp_path, "once")
+    assert (await run_command(ws, f"cat {outside}/secret.txt")).output == "hidden"
+    await run_command(ws, f"cat {outside}/secret.txt")
+    assert len(asker.asked) == 2
+    assert ws.permissions.folders() == []
+
+
+async def test_always_is_remembered_across_sessions(root, outside, tmp_path):
+    ws, asker = workspace(root, tmp_path, "always")
+    assert (await read_file(ws, str(outside / "secret.txt"))).ok
+    later, asker2 = workspace(root, tmp_path, "deny")  # a new session, same file
+    assert (await run_command(later, f"cat {outside}/secret.txt")).output == "hidden"
+    assert asker2.asked == []
+    assert json.loads((tmp_path / "permissions.json").read_text()) == {"read_folders": [str(outside)]}
+
+
+async def test_dot_dot_and_symlinks_cannot_sneak_out(root, outside, tmp_path):
+    ws, asker = workspace(root, tmp_path, "deny")
+    os.symlink(outside / "secret.txt", root / "link.txt")
+    for command in ("cat link.txt", "cat src/../../elsewhere/secret.txt", "cat ~/../../etc/hostname"):
+        r = await run_command(ws, command)
+        assert not r.ok and "did not allow" in r.output, command
+    assert not (await read_file(ws, "link.txt")).ok
+
+
+async def test_search_patterns_are_not_mistaken_for_paths(root, tmp_path):
+    ws, asker = workspace(root, tmp_path, "deny")
+    await run_command(ws, "rg -n 'return' src")
+    await run_command(ws, "cat data.json | jq '.tags[0]'")
+    assert asker.asked == []
+
+
+# ---- read_file -------------------------------------------------------------------------
+async def test_read_file_numbers_lines_and_comes_in_parts(root, tmp_path):
+    ws, _ = workspace(root, tmp_path)
+    r = await read_file(ws, "big.txt")
+    assert r.output.startswith("big.txt (lines 1-400 of 1000)\n  1| line 1\n")
+    assert r.output.endswith("[600 more lines: read from line 401]")
+    r = await read_file(ws, "big.txt", 998)
+    assert r.output == "big.txt (lines 998-1000 of 1000)\n 998| line 998\n 999| line 999\n1000| line 1000"
+    assert r.summary == "read big.txt (lines 998-1000 of 1000)"
+
+
+async def test_read_file_refuses_what_it_cannot_show(root, tmp_path):
+    ws, _ = workspace(root, tmp_path)
+    assert "binary" in (await read_file(ws, "blob.bin")).output
+    assert "folder" in (await read_file(ws, "src")).output
+    assert "not found" in (await read_file(ws, "nope.py")).output
+    assert "only 1000 lines" in (await read_file(ws, "big.txt", 2000)).output
+
+
+# ---- dispatch --------------------------------------------------------------------------
+async def test_call_dispatches_and_checks_arguments(root, tmp_path):
+    ws, _ = workspace(root, tmp_path)
+    r = await call(ws, "read_file", json.dumps({"path": "src/b.py"}))
+    assert r.output == "src/b.py (lines 1-1 of 1)\n1| import a"
+    assert "not a JSON object" in (await call(ws, "read_file", "{oops")).output
+    assert "no tool called" in (await call(ws, "write_file", "{}")).output
+    assert "bad arguments" in (await call(ws, "read_file", '{"path": "big.txt", "start_line": "x"}')).summary

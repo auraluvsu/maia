@@ -8,6 +8,8 @@ exactly what reached the model. What it answers depends on the last user message
 - ``die ...``: streams a little, then kills itself (as the out-of-memory killer would)
 - ``think:X``: thinks "hmm", waits for the file ``LOG.gate``, then answers ``Done: X``
 - ``chatty``: writes a lot to stderr first (it must be drained)
+- ``tool NAME {json}`` (when tools are offered): calls that tool, then answers
+  ``saw:<the tool's result>``; ``loop`` calls run_command every time it may
 - anything else: ``first:<message>``, or ``again:<message>`` for the same conversation a
   second time (a regenerated reply)
 
@@ -84,6 +86,13 @@ class Handler(BaseHTTPRequestHandler):
         SEEN.add(key)
         self._head(ctype="text/event-stream")
         try:
+            last = body["messages"][-1]
+            if body.get("tools") and (text.startswith("tool ") or text == "loop"):
+                if last["role"] == "user" or text == "loop":
+                    self._tool_call(text)
+                    return
+            if last["role"] == "tool":
+                text = "saw:" + last["content"]
             self._stream(text, again)
         except (BrokenPipeError, ConnectionResetError):
             pass  # the client stopped the reply
@@ -91,6 +100,22 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, data: bytes) -> None:
         self.wfile.write(data)
         self.wfile.flush()
+
+    def _tool_call(self, text: str) -> None:
+        """"tool NAME {json}" calls that tool; "loop" calls run_command every time."""
+        name, args = ("run_command", '{"command": "ls"}') if text == "loop" else (
+            text.split(" ", 2)[1:] + ["{}"])[:2]
+        self._send(chunk({"role": "assistant", "content": None}))
+        self._send(chunk({"reasoning_content": "use a tool"}))
+        self._send(chunk({"tool_calls": [{"index": 0, "id": "call-1", "type": "function",
+                                          "function": {"name": name, "arguments": ""}}]}))
+        for i in range(0, len(args), 5):  # the arguments arrive in pieces
+            self._send(chunk({"tool_calls": [{"index": 0, "function": {"arguments": args[i:i + 5]}}]}))
+        self._send(b"data: " + json.dumps({
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+            "timings": {**TIMINGS, "predicted_n": 7},
+        }).encode() + b"\n\n")
+        self._send(b"data: [DONE]\n\n")
 
     def _stream(self, text: str, again: bool = False) -> None:
         self._send(chunk({"role": "assistant", "content": None}))
@@ -114,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
                 for _ in range(2000):
                     sys.stderr.write("0.1.2.3 I " + "x" * 200 + "\n")
                 sys.stderr.flush()
-            out = ["again:" if again else "first:", text]
+            out = [text] if text.startswith("saw:") else ["again:" if again else "first:", text]
         for piece in out:
             self._send(chunk({"content": piece}))
         n = len("".join(out).split())

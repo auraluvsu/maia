@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import chats as _chats
 from . import memory as _memory
+from . import permissions as _permissions
 
 CONFIG_PATH = Path.home() / ".config" / "aurora" / "config.toml"
 
@@ -38,6 +39,11 @@ class Config:
     context_size: int = 32768
     # Keep that working memory in system RAM instead of VRAM (-nkvo): slower, smaller.
     low_vram: bool = False
+    # What the model's tools may do: "off", or "read" (read files and run read-only
+    # commands in the folder Aurora was started in). See README.
+    tools: str = "read"
+    # Folders outside that one the tools may read, added when you answer "always".
+    permissions_path: str = field(default_factory=lambda: str(_permissions.DEFAULT_PATH))
     # Extra flags passed straight to `llama server`, e.g. ["-ngl", "99"]
     cli_args: list[str] = field(default_factory=list)
     # Accessibility: no grey text, clear focus borders, the state in words in the

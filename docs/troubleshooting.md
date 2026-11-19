@@ -200,6 +200,7 @@ Everything is plain files you can read, back up or delete:
 |---|---|---|
 | `~/.local/share/aurora/about-me.md` | Your own text about you | `/about`, or any editor (then `/reload`) |
 | `~/.local/share/aurora/memories.md` | Remembered facts, one `- fact` per line | `/remember`, `/forget`, `/memories` |
+| `~/.local/share/aurora/permissions.json` | Folders the tools may always read | `/permissions`, or answering "always" |
 | `~/.local/share/aurora/chats/*.json` | Saved chats (and their summaries) | `/chats` (`d` twice deletes) |
 | `~/.config/aurora/config.toml` | Settings | `/settings` → Ctrl+S, or any editor |
 
