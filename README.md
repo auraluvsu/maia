@@ -154,7 +154,7 @@ Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
 | `show_stats`     | `true`                       | A dim line under each reply: tokens, speed, time     |
 | `memory`         | `true`                       | Turn long-term memory on or off                      |
 | `memory_path`    | `~/.local/share/aurora/memories.md` | Where the facts are stored                    |
-| `memory_budget_chars` | `1200`                  | Most the facts may add to the system prompt          |
+| `memory_budget_chars` | `1200`                  | Most the facts may add (past it, the most relevant are kept) |
 | `chat_summaries` | `true`                       | Summarize finished chats and recall them later       |
 | `summary_budget_chars` | `800`                  | Most the past-chat summaries may add                 |
 | `restore_history` | `true`                      | After a reload, give the model the chat so far       |
@@ -243,6 +243,11 @@ the CLI's terminal output, so the engine has to parse it (below).
 - **Memory has sources.** `compose_system_prompt` takes a list of `MemorySource`s
   (anything with `prompt_block(budget)`, optionally its own `budget_chars`): facts about
   you, and summaries of past chats.
+- **Relevant facts first.** While all your facts fit in `memory_budget_chars` the model
+  gets them all. Past that, `aurora/relevance.py` ranks them with BM25 (pure Python)
+  against what the model is about to talk about: the conversation on screen when it
+  reloads, or recent chat summaries on a fresh start. The most relevant are kept, then the
+  newest. `/memories` says when not all of them fit.
 - **Past chats are summarized in the background.** When you leave a chat (`/new`,
   `Ctrl+L`, `/resume`), and at start-up for chats left unsummarized, a one-shot `llama cli`
   (like `/learn`'s) writes a one-or-two-sentence summary into the chat's file. It runs one
@@ -313,8 +318,8 @@ Roughly in the order planned:
 
 1. **Settings and argument suggestions** are done (`/system`, `/temp`, `/reasoning`, `/model`,
    with their values offered in the suggestion list).
-2. **Memory, next steps.** Past-chat summaries are done; relevance search once the list of
-   facts is long.
+2. **Memory, next steps.** Summaries and relevance ranking are done; embeddings could
+   replace BM25 if word overlap proves too literal.
 3. **Saved conversations.** Done: saved after every reply, `/chats` picker, `/resume`.
 4. **Sturdier turn detection.** Replace the idle-timer heuristic if a more reliable
    end-of-turn signal turns up (a sentinel or structured output mode).
