@@ -273,3 +273,9 @@ async def test_nothing_similar_says_how_to_search(notes, tmp_path):
     r = await read_file(ws, "priv/tax return 2025")
     assert "Nothing with a similar name nearby" in r.output and "fd -i" in r.output
 
+
+def test_the_model_is_told_to_search_before_giving_up(root):
+    from aurora.tools import system_prompt
+
+    text = system_prompt(root)
+    assert "don't give up" in text and "fd -i" in text and "find" in text
