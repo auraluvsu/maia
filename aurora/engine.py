@@ -230,6 +230,9 @@ class LlamaCli:
         self.on_exit: Callable[[str], None] | None = None
         self.exit_details = ""  # llama cli's last error lines when it ended on its own
         self.last_timings: Timings | None = None  # speeds of the last finished reply
+        # Seconds from sending to the first and to the last output of that reply
+        # (the last before the end-of-turn wait, which is not the model's time).
+        self.last_times: tuple[float, float] | None = None
         self._watcher: asyncio.Task | None = None
         self._stderr: deque[str] = deque(maxlen=60)
         self._drain: asyncio.Task | None = None
@@ -490,6 +493,9 @@ class LlamaCli:
         self._send(payload)
         self._busy = True
         self.last_timings = None
+        self.last_times = None
+        loop = asyncio.get_running_loop()
+        sent = first = last = loop.time()
         buf = ""
         emitted = 0
         while True:
@@ -504,7 +510,9 @@ class LlamaCli:
                 break  # silence after the prompt marker: turn is over
             if chunk is None:
                 raise await self._exited()
+            last = loop.time()
             if not buf:
+                first = last
                 chunk = chunk.lstrip("\n")  # drop leading blank lines
             buf += chunk
             # Hold back a possible partial end marker, and the speed line (or what
@@ -519,6 +527,7 @@ class LlamaCli:
                 yield piece
         self._busy = False  # reached only when the turn ended normally
         final, self.last_timings = split_timings(split_reply(buf))
+        self.last_times = (first - sent, last - sent)
         if len(final) > emitted:
             yield final[emitted:]
 

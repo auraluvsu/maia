@@ -36,7 +36,7 @@ from .config import (
     parse_temperature,
     resolve_model,
 )
-from .engine import EngineError, LlamaCli
+from .engine import EngineError, LlamaCli, Timings
 from .history import build as build_history, format_turns
 from .memory import FactsSource, MemoryStore, compose_system_prompt, parse_suggestions
 from .thinking import parse_reply
@@ -194,6 +194,24 @@ def _suggestion_text(m: Suggestion, value_width: int = 0) -> Text:
     return row
 
 
+def format_stats(timings: Timings | None, first: float, last: float) -> str:
+    """The line under a reply, e.g. "~212 tokens · 88.8 t/s · 2.6 s · prompt 141 t/s".
+
+    llama cli reports speeds but not counts, so tokens are estimated from the
+    generation speed and how long output kept coming.
+    """
+    parts = []
+    if timings is not None and timings.generation_tps > 0:
+        tokens = round(timings.generation_tps * max(0.0, last - first))
+        if tokens:
+            parts.append(f"~{tokens} tokens")
+        parts.append(f"{timings.generation_tps:.1f} t/s")
+    parts.append(f"{last:.1f} s")
+    if timings is not None and timings.prompt_tps > 0:
+        parts.append(f"prompt {timings.prompt_tps:.0f} t/s")
+    return " · ".join(parts)
+
+
 def _snippet(text: str, width: int = 60) -> str:
     text = " ".join(text.split())
     return text if len(text) <= width else text[: width - 1] + "…"
@@ -310,6 +328,9 @@ class AssistantMessage(Vertical):
             self._think.collapsed = True  # tidy up; click the header to reopen
         elif stopped and not done:
             self._think.title = "Stopped while thinking"
+
+    async def show_stats(self, text: str) -> None:
+        await self.mount(Static(text, markup=False, classes="stats"))
 
     async def error(self, message: str) -> None:
         self.add_class("error")
@@ -531,6 +552,10 @@ class AuroraApp(App):
                 text += piece
             timer.stop()
             await widget.show(text)
+            if self.cfg.show_stats and self.engine.last_times is not None:
+                await widget.show_stats(
+                    format_stats(self.engine.last_timings, *self.engine.last_times)
+                )
         except EngineError as e:
             timer.stop()
             await widget.error(str(e))
