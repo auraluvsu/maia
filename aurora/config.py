@@ -30,6 +30,8 @@ class Config:
     models: dict[str, str] = field(default_factory=dict)
     # Extra flags passed straight to `llama cli`, e.g. ["-c", "8192", "-ngl", "99"]
     cli_args: list[str] = field(default_factory=list)
+    # A quiet line under each reply: speed, approximate tokens, time.
+    show_stats: bool = True
     # Long-term memory: facts about you, added to the system prompt at start-up.
     memory: bool = True
     memory_path: str = field(default_factory=lambda: str(_memory.DEFAULT_PATH))

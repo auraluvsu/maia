@@ -19,6 +19,7 @@ import tempfile
 import tty
 from collections import deque
 from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from .config import Config
@@ -66,7 +67,9 @@ def build_command(cfg: Config, system_prompt: str | None = None) -> list[str]:
     cmd = [cfg.cli_bin]
     if cfg.cli_subcommand:
         cmd.append(cfg.cli_subcommand)
-    cmd += ["-m", os.path.expanduser(cfg.model_path), "--simple-io", "--no-show-timings", "-co", "off"]
+    # Timings stay on: llama cli ends each reply with a speed line, which _turn reads
+    # into last_timings and keeps out of the reply text.
+    cmd += ["-m", os.path.expanduser(cfg.model_path), "--simple-io", "-co", "off"]
     if system_prompt:
         cmd += ["-sys", system_prompt]
     if cfg.temperature is not None:
@@ -173,6 +176,36 @@ def describe_exit(code: int | None) -> str:
     return "exited" if code == 0 else f"exited with code {code}"
 
 
+TIMINGS = "\n\n[ Prompt: "  # starts llama cli's speed line after a reply
+_TIMINGS_LINE = re.compile(
+    r"\n*\[ Prompt: ([\d.]+) t/s \| Generation: ([\d.]+) t/s \]\s*$"
+)
+
+
+@dataclass(frozen=True)
+class Timings:
+    """Speeds llama cli reports for one reply."""
+
+    prompt_tps: float  # tokens per second reading the prompt
+    generation_tps: float  # tokens per second writing the reply
+
+
+def split_timings(reply: str) -> tuple[str, Timings | None]:
+    """Separate a finished reply from llama cli's trailing speed line, if it has one."""
+    m = _TIMINGS_LINE.search(reply)
+    if m is None:
+        return reply, None
+    return reply[: m.start()].rstrip("\n"), Timings(float(m.group(1)), float(m.group(2)))
+
+
+def _partial_suffix(buf: str, marker: str) -> int:
+    """Length of the longest end of ``buf`` that could be the start of ``marker``."""
+    for k in range(min(len(marker) - 1, len(buf)), 0, -1):
+        if buf.endswith(marker[:k]):
+            return k
+    return 0
+
+
 def split_reply(buf: str) -> str:
     """Strip the trailing prompt marker from a finished reply."""
     if buf == PROMPT[1:]:  # empty reply: just the "> " prompt
@@ -196,6 +229,10 @@ class LlamaCli:
         # Called with exit_reason when that happens (the app shows it).
         self.on_exit: Callable[[str], None] | None = None
         self.exit_details = ""  # llama cli's last error lines when it ended on its own
+        self.last_timings: Timings | None = None  # speeds of the last finished reply
+        # Seconds from sending to the first and to the last output of that reply
+        # (the last before the end-of-turn wait, which is not the model's time).
+        self.last_times: tuple[float, float] | None = None
         self._watcher: asyncio.Task | None = None
         self._stderr: deque[str] = deque(maxlen=60)
         self._drain: asyncio.Task | None = None
@@ -455,6 +492,10 @@ class LlamaCli:
             await self.interrupt()
         self._send(payload)
         self._busy = True
+        self.last_timings = None
+        self.last_times = None
+        loop = asyncio.get_running_loop()
+        sent = first = last = loop.time()
         buf = ""
         emitted = 0
         while True:
@@ -469,17 +510,24 @@ class LlamaCli:
                 break  # silence after the prompt marker: turn is over
             if chunk is None:
                 raise await self._exited()
+            last = loop.time()
             if not buf:
+                first = last
                 chunk = chunk.lstrip("\n")  # drop leading blank lines
             buf += chunk
-            # Hold back a possible partial end marker; emit the rest.
-            safe = len(buf) - len(END)
+            # Hold back a possible partial end marker, and the speed line (or what
+            # may be its start) so it never flashes on screen; emit the rest.
+            if (cut := buf.find(TIMINGS)) >= 0:
+                safe = cut
+            else:
+                safe = len(buf) - max(len(END), _partial_suffix(buf, TIMINGS))
             if safe > emitted:
                 piece = buf[emitted:safe]
                 emitted = safe
                 yield piece
         self._busy = False  # reached only when the turn ended normally
-        final = split_reply(buf)
+        final, self.last_timings = split_timings(split_reply(buf))
+        self.last_times = (first - sent, last - sent)
         if len(final) > emitted:
             yield final[emitted:]
 
