@@ -729,7 +729,7 @@ class AuroraApp(App):
         except EngineError as e:
             self._set_status(self._error_status(e))
             return
-        self._set_status(f"[green]●[/] · Aurora")
+        self._set_status(self._ready_status())
         if not reload:
             self._summarize_soon()  # chats left unsummarized last time
         if reload and turns:
@@ -786,6 +786,10 @@ class AuroraApp(App):
         chat = self.query_one("#chat", VerticalScroll)
         await chat.mount(SystemNote(text))
         chat.scroll_end(animate=False)
+
+    def _ready_status(self) -> str:
+        # High contrast says the state in words too, not by the dot's colour alone.
+        return "[green]●[/] Ready · Aurora" if self.cfg.high_contrast else "[green]●[/] · Aurora"
 
     def _set_status(self, text: str) -> None:
         self.query_one("#status", Static).update(text)
@@ -875,7 +879,7 @@ class AuroraApp(App):
             await agen.aclose()
             self._save_chat()
             if self.engine.ready:
-                self._set_status(f"[green]●[/] · Aurora")
+                self._set_status(self._ready_status())
 
     # ---- actions ------------------------------------------------------
     def action_stop(self) -> None:
@@ -965,7 +969,7 @@ class AuroraApp(App):
         except EngineError as e:
             self._set_status(self._error_status(e))
             return
-        self._set_status("[green]●[/] · Aurora")
+        self._set_status(self._ready_status())
         head = f"Resumed “{chat.title}” ({len(chat.messages)} messages)."
         if not ok:
             await self._note(f"{head} The model could not be given it: it starts fresh.")

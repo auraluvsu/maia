@@ -52,3 +52,28 @@ async def test_high_contrast_reaches_the_dialogs(tmp_path):
         assert colour(env.app.screen.query_one("#about-intro")) != GREY
         assert env.app.screen.query_one("#about").styles.border_top[0] == "heavy"
         await pilot.press("escape")
+
+
+def status(app):
+    return str(app.query_one("#status").render())
+
+
+async def test_status_says_ready_in_words_in_high_contrast(tmp_path):
+    env = Env(tmp_path)
+    env.app.cfg.high_contrast = True
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await wait_for(lambda: status(env.app) == "● Ready · Aurora", pilot)
+        await say(pilot, "slow one")
+        await wait_for(lambda: env.app._generating, pilot)
+        assert "generating" in status(env.app)
+        await pilot.press("ctrl+q")
+        await settle(env, pilot)
+        assert status(env.app) == "● Ready · Aurora"
+
+
+async def test_default_status_is_unchanged(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await wait_for(lambda: status(env.app) == "● · Aurora", pilot)
