@@ -13,6 +13,7 @@ in its second slot, so the model is never loaded twice and the chat is never tou
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import re
@@ -20,9 +21,10 @@ import shutil
 import signal
 import tempfile
 from collections import deque
-from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Protocol
 
 import httpx
 
@@ -114,6 +116,70 @@ class Timings:
     tokens: int | None = None  # tokens in the reply
 
 
+MAX_TOOL_ROUNDS = 10  # tool calls in a row before the model must answer
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """The model asking to use a tool; ``arguments`` is its JSON text."""
+
+    id: str
+    name: str
+    arguments: str
+
+    def as_message(self) -> dict:
+        return {"id": self.id, "type": "function",
+                "function": {"name": self.name, "arguments": self.arguments}}
+
+
+@dataclass(frozen=True)
+class ToolDone:
+    """A tool call that has run: a line for the chat, and what the model was given."""
+
+    call: ToolCall
+    summary: str
+    output: str
+    ok: bool
+
+
+class ToolOutcome(Protocol):
+    output: str
+    summary: str
+    ok: bool
+
+
+@dataclass
+class _TurnState:
+    """What one reply has streamed so far, across its tool-call rounds."""
+
+    sent: float
+    first: float | None = None
+    last: float | None = None
+    answer: str = ""  # the reply's text, across rounds
+    round_text: str = ""  # the text of the current round
+    thinking: str = "no"  # "no", "open" (shown so far) or "closed" (the answer began)
+    calls: list = field(default_factory=list)
+    tokens: int = 0
+
+    def text_piece(self, reasoning: str | None, content: str | None) -> str:
+        piece = ""
+        if reasoning and self.thinking != "closed":
+            if self.thinking == "no":
+                self.thinking = "open"
+                piece += THINK_START
+            piece += reasoning
+        if content:
+            if self.thinking == "open":
+                self.thinking = "closed"
+                piece += THINK_END
+            if self.answer and not self.round_text:  # a new round after a tool call
+                content = "\n\n" + content.lstrip("\n")
+            self.round_text += content
+            self.answer += content
+            piece += content
+        return piece
+
+
 def parse_timings(data: dict) -> Timings | None:
     t = data.get("timings")
     if not isinstance(t, dict):
@@ -150,6 +216,10 @@ class LlamaServer:
         self.history = ""
         self.messages: list[dict] = []  # the conversation, without the system message
         self.trimmed = 0  # times old messages were dropped to fit the context
+        # Tool definitions sent with each message, and what runs a call (the app sets
+        # both; without them the model has no tools).
+        self.tools: list[dict] | None = None
+        self.tool_runner: Callable[[ToolCall], Awaitable[ToolOutcome]] | None = None
         # Set when the server ends without being asked to: a sentence saying how.
         self.exit_reason: str | None = None
         # Called with exit_reason when that happens (the app shows it).
@@ -379,38 +449,74 @@ class LlamaServer:
             raise EngineError("llama server gave no answer") from None
 
     # ---- chat ---------------------------------------------------------
-    def ask(self, text: str) -> AsyncIterator[str]:
+    def ask(self, text: str) -> AsyncIterator[str | ToolCall | ToolDone]:
         """Send one user message and stream the reply."""
         if self.messages and self.messages[-1]["role"] == "user":
             self.messages.pop()  # a message that never got a reply (the turn failed)
         self.messages.append({"role": "user", "content": text})
         return self._turn()
 
-    def regenerate(self) -> AsyncIterator[str]:
-        """Drop the last reply and stream a new one to the same message."""
-        if self.messages and self.messages[-1]["role"] == "assistant":
+    def regenerate(self) -> AsyncIterator[str | ToolCall | ToolDone]:
+        """Drop the last reply (and the tool calls it made) and stream a new one."""
+        while self.messages and self.messages[-1]["role"] != "user":
             self.messages.pop()
         return self._turn()
 
-    async def _turn(self) -> AsyncIterator[str]:
+    async def _turn(self) -> AsyncIterator[str | ToolCall | ToolDone]:
         """Stream the reply to the conversation so far; keep it in the conversation.
 
-        Thinking is yielded between THINK_START and THINK_END, before the answer. If the
-        reply is stopped (interrupt()), what had arrived is kept as the reply.
+        Yields text, and ToolCall / ToolDone around each tool the model uses: the
+        engine runs it through ``tool_runner``, gives the model the result and lets it
+        continue, for up to MAX_TOOL_ROUNDS rounds (the last one without tools, so it
+        has to answer). Thinking is yielded between THINK_START and THINK_END before
+        the answer; thinking that comes after the answer has started is not shown. If
+        the reply is stopped (interrupt()), what had arrived is kept as the reply.
         """
         if not self.ready:
             raise EngineError(self.exit_reason or "model is still loading", self.exit_details)
         await self.interrupt()  # a previous turn abandoned without it
-        client = self._need_client()
         self.last_timings = None
         self.last_times = None
         loop = asyncio.get_running_loop()
-        sent = loop.time()
-        first = last = None
-        answer = ""
-        thinking = False
+        state = _TurnState(sent=loop.time())
+        try:
+            for round_ in range(MAX_TOOL_ROUNDS + 1):
+                tools = self.tools if (self.tools and self.tool_runner and round_ < MAX_TOOL_ROUNDS) else None
+                async for piece in self._round(state, tools):
+                    yield piece
+                if not state.calls:
+                    break
+                self.messages.append({
+                    "role": "assistant",
+                    "content": state.round_text,
+                    "tool_calls": [c.as_message() for c in state.calls],
+                })
+                calls, state.calls = state.calls, []
+                for call in calls:
+                    yield call
+                    result = await self.tool_runner(call)
+                    self.messages.append(
+                        {"role": "tool", "tool_call_id": call.id, "content": result.output}
+                    )
+                    yield ToolDone(call, result.summary, result.output, result.ok)
+        finally:
+            self._finish_turn(state.answer)
+        if state.thinking == "open":
+            yield THINK_END.rstrip("\n")
+        if state.first is not None:
+            self.last_times = (state.first - state.sent, state.last - state.sent)
+        if self.last_timings is not None and state.tokens:
+            self.last_timings = dataclasses.replace(self.last_timings, tokens=state.tokens)
+
+    async def _round(self, state: _TurnState, tools: list | None) -> AsyncIterator[str]:
+        """One request: stream its text, and collect any tool calls into ``state``."""
+        client = self._need_client()
+        loop = asyncio.get_running_loop()
+        state.round_text = ""
         while True:
             body = self._request(self._with_system(self.messages), stream=True)
+            if tools:
+                body["tools"] = tools
             try:
                 request = client.build_request("POST", "/v1/chat/completions", json=body)
                 response = await client.send(request, stream=True)
@@ -425,6 +531,7 @@ class LlamaServer:
                     f"llama server refused the request ({response.status_code})", detail
                 )
         self._response = response
+        partial: dict[int, dict] = {}  # tool calls arrive in pieces, by index
         try:
             done = False  # the stream's own end; without it the server went away
             async for line in response.aiter_lines():
@@ -435,26 +542,22 @@ class LlamaServer:
                     continue
                 if timings := parse_timings(data):
                     self.last_timings = timings
+                    state.tokens += timings.tokens or 0
                 choices = data.get("choices") or []
                 if choices and choices[0].get("finish_reason"):
                     done = True
                 delta = (choices[0].get("delta") or {}) if choices else {}
-                piece = ""
-                if reasoning := delta.get("reasoning_content"):
-                    if not thinking:
-                        thinking = True
-                        piece += THINK_START
-                    piece += reasoning
-                if content := delta.get("content"):
-                    if thinking:
-                        thinking = False
-                        piece += THINK_END
-                    answer += content
-                    piece += content
+                for tc in delta.get("tool_calls") or []:
+                    slot = partial.setdefault(tc.get("index", 0), {"id": "", "name": "", "arguments": ""})
+                    slot["id"] = tc.get("id") or slot["id"]
+                    fn = tc.get("function") or {}
+                    slot["name"] += fn.get("name") or ""
+                    slot["arguments"] += fn.get("arguments") or ""
+                piece = state.text_piece(delta.get("reasoning_content"), delta.get("content"))
                 if piece:
-                    last = loop.time()
-                    if first is None:
-                        first = last
+                    state.last = loop.time()
+                    if state.first is None:
+                        state.first = state.last
                     yield piece
             if not done:
                 if self._response is None:  # interrupt() closed it
@@ -468,28 +571,40 @@ class LlamaServer:
             if self._response is response:
                 self._response = None
             await response.aclose()
-            self._keep_reply(answer)
-        if thinking:
-            yield THINK_END.rstrip("\n")
-        if first is not None:
-            self.last_times = (first - sent, last - sent)
+        state.calls = [
+            ToolCall(slot["id"] or f"call_{i}", slot["name"], slot["arguments"])
+            for i, slot in sorted(partial.items()) if slot["name"]
+        ]
 
     def _trim(self) -> bool:
         """Make room when the conversation no longer fits the context: drop the history
-        given back after a reload, else the oldest exchange. False when nothing is left
-        to drop (the newest message alone is too long)."""
+        given back after a reload, else the oldest exchange (with its tool calls).
+        False when nothing is left to drop (the newest message alone is too long)."""
         if self.history:
             self.history = ""
-        elif len(self.messages) > 1:
-            del self.messages[:2 if self.messages[1]["role"] == "assistant" else 1]
         else:
-            return False
+            users = [i for i, m in enumerate(self.messages) if m["role"] == "user"]
+            if len(users) < 2:
+                return False
+            del self.messages[: users[1]]
         self.trimmed += 1
         return True
 
-    def _keep_reply(self, answer: str) -> None:
-        """Add the reply to the conversation once, however the turn ended."""
-        if self.messages and self.messages[-1]["role"] == "user":
+    def _finish_turn(self, answer: str) -> None:
+        """Leave the conversation valid however the turn ended: every tool call has a
+        result, and the turn ends with the reply (possibly partial or empty)."""
+        if not self.messages:
+            return
+        answered = {m.get("tool_call_id") for m in self.messages if m["role"] == "tool"}
+        last_calls = next(
+            (m for m in reversed(self.messages) if m["role"] == "assistant"), {}
+        ).get("tool_calls") or []
+        for c in last_calls:
+            if c["id"] not in answered:
+                self.messages.append(
+                    {"role": "tool", "tool_call_id": c["id"], "content": "Stopped by the user."}
+                )
+        if self.messages[-1]["role"] in ("user", "tool"):
             self.messages.append({"role": "assistant", "content": answer})
 
     async def _close_response(self) -> None:

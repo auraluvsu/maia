@@ -412,3 +412,115 @@ async def test_ui_shows_collapsible_thinking_then_answer(env):
         texts = [m._markdown for m in app.query(Markdown)]
         assert any("Done: go" in t for t in texts)
         assert not any("[Start" in t or "[End" in t for t in texts)
+
+
+# ---- tools -------------------------------------------------------------------
+from aurora.engine import MAX_TOOL_ROUNDS, ToolCall, ToolDone  # noqa: E402
+
+SPECS = [{"type": "function", "function": {"name": "run_command", "parameters": {}}}]
+
+
+class Outcome:
+    def __init__(self, output, summary="did it", ok=True):
+        self.output, self.summary, self.ok = output, summary, ok
+
+
+def with_tools(eng, answer="hello from the tool"):
+    calls = []
+
+    async def runner(call):
+        calls.append(call)
+        return Outcome(answer)
+
+    eng.tools = SPECS
+    eng.tool_runner = runner
+    return calls
+
+
+async def test_a_tool_call_is_run_and_the_model_continues(env):
+    eng = env.app.engine
+    calls = with_tools(eng)
+    await eng.start()
+    events = [p async for p in eng.ask('tool run_command {"command": "ls -la"}')]
+    texts = [e for e in events if isinstance(e, str)]
+    (call,) = calls
+    assert call == ToolCall("call-1", "run_command", '{"command": "ls -la"}')  # pieces joined
+    assert [type(e) for e in events if not isinstance(e, str)] == [ToolCall, ToolDone]
+    done = next(e for e in events if isinstance(e, ToolDone))
+    assert done.summary == "did it" and done.output == "hello from the tool"
+    assert "".join(texts) == f"{THINK_START}use a tool{THINK_END}saw:hello from the tool"
+    assert [m["role"] for m in eng.messages] == ["user", "assistant", "tool", "assistant"]
+    assert eng.messages[1]["tool_calls"][0]["function"]["name"] == "run_command"
+    assert eng.messages[2] == {"role": "tool", "tool_call_id": "call-1", "content": "hello from the tool"}
+    assert eng.messages[3]["content"] == "saw:hello from the tool"
+    assert eng.last_timings.tokens == 7 + 4  # both rounds counted
+    # The next message carries the whole exchange, tools included.
+    await collect(eng, "thanks")
+    _, body = env.requests()[-1]
+    assert [m["role"] for m in body["messages"]] == ["user", "assistant", "tool", "assistant", "user"]
+    assert body["tools"] == SPECS
+
+
+async def test_without_a_runner_no_tools_are_offered(env):
+    eng = env.app.engine
+    eng.tools = SPECS  # but nothing to run them
+    await eng.start()
+    await collect(eng, "hi")
+    assert "tools" not in env.requests()[-1][1]
+
+
+async def test_tool_rounds_are_limited_and_the_last_must_answer(env):
+    eng = env.app.engine
+    calls = with_tools(eng)
+    await eng.start()
+    out = "".join([p async for p in eng.ask("loop") if isinstance(p, str)])
+    assert len(calls) == MAX_TOOL_ROUNDS
+    assert "tools" not in env.requests()[-1][1]  # the last round had none
+    assert out.endswith("saw:hello from the tool")
+
+
+async def test_stopping_during_a_tool_leaves_a_valid_conversation(env):
+    eng = env.app.engine
+    started = asyncio.Event()
+
+    async def runner(call):
+        started.set()
+        await asyncio.sleep(30)
+
+    eng.tools, eng.tool_runner = SPECS, runner
+    await eng.start()
+
+    async def consume():
+        async for _ in eng.ask('tool run_command {"command": "ls"}'):
+            pass
+
+    task = asyncio.create_task(consume())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert [m["role"] for m in eng.messages] == ["user", "assistant", "tool", "assistant"]
+    assert eng.messages[2]["content"] == "Stopped by the user."
+    eng.tool_runner = None
+    assert await collect(eng, "next") == "first:next"  # and the next turn works
+
+
+async def test_regenerate_drops_the_tool_calls_too(env):
+    eng = env.app.engine
+    with_tools(eng)
+    await eng.start()
+    [p async for p in eng.ask('tool run_command {"command": "ls"}')]
+    [p async for p in eng.regenerate()]
+    assert [m["role"] for m in eng.messages] == ["user", "assistant", "tool", "assistant"]
+
+
+async def test_trimming_drops_whole_exchanges_with_their_tools(env):
+    eng = env.app.engine
+    with_tools(eng, answer="x" * 30)
+    eng.cfg.context_size = 200
+    await eng.start()
+    [p async for p in eng.ask('tool run_command {"command": "ls"}')]
+    [p async for p in eng.ask('tool run_command {"command": "pwd"}')]
+    [p async for p in eng.ask('tool run_command {"command": "id"}')]
+    assert eng.trimmed >= 1
+    assert eng.messages[0]["role"] == "user"  # never starts mid-exchange
