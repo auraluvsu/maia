@@ -41,7 +41,15 @@ from .config import (
 from .engine import EngineError, LlamaCli, Timings
 from .history import build as build_history, format_turns
 from .chats import Chat, ChatStore
-from .memory import FactsSource, MemoryStore, compose_system_prompt, parse_suggestions
+from .memory import (
+    SUMMARY_PROMPT,
+    ChatSummarySource,
+    FactsSource,
+    MemoryStore,
+    compose_system_prompt,
+    parse_suggestions,
+    parse_summary,
+)
 from .thinking import parse_reply
 
 
@@ -453,15 +461,24 @@ class AuroraApp(App):
         self.engine = LlamaCli(self.cfg)
         self.engine.on_exit = self._engine_exited
         self.memory = MemoryStore(self.cfg.memory_path)
-        # Where memories come from. Past chats could be added as another source.
-        self.memory_sources = [FactsSource(self.memory)] if self.cfg.memory else []
+        self.chats = ChatStore(self.cfg.chats_path)
+        self.chat: Chat | None = None  # the conversation on screen, once saved
+        # Where memories come from: facts about you, and summaries of past chats.
+        self.memory_sources: list = [FactsSource(self.memory)] if self.cfg.memory else []
+        if self.cfg.memory:
+            self.memory_sources.append(
+                ChatSummarySource(
+                    lambda: self.chats.all() if self._summaries_on else [],
+                    lambda: self.chat.id if self.chat else None,
+                    self.cfg.summary_budget_chars,
+                )
+            )
+        self._summarizing = False
         self.model_name = model_label(self.cfg.model_path, self.cfg.models)
         self.theme = "ansi-dark"  # use the terminal's own colors and background
         self._gen: Worker | None = None
         self._booter: Worker | None = None
         self._pending: list[str] = []  # suggested facts waiting for /accept
-        self.chats = ChatStore(self.cfg.chats_path)
-        self.chat: Chat | None = None  # the conversation on screen, once saved
         self._save_failed = False
 
     # ---- layout -------------------------------------------------------
@@ -518,6 +535,8 @@ class AuroraApp(App):
             self._set_status(self._error_status(e))
             return
         self._set_status(f"[green]●[/] · Aurora")
+        if not reload:
+            self._summarize_soon()  # chats left unsummarized last time
         if reload and turns:
             if restored.kept and ok:
                 older = (
@@ -746,6 +765,7 @@ class AuroraApp(App):
         log.scroll_end(animate=False)
         self.chat = chat  # new messages are saved to the same file
         self._booter = self._load_into_model(chat)
+        self._summarize_soon()  # the chat that was open before
 
     @work(exclusive=True, group="boot")
     async def _load_into_model(self, chat: Chat) -> None:
@@ -769,6 +789,46 @@ class AuroraApp(App):
             )
         else:
             await self._note(f"{head} The model was given all of it.")
+
+    # ---- summaries of past chats (memory) -----------------------------------
+    MAX_SUMMARIES_PER_RUN = 5
+
+    @property
+    def _summaries_on(self) -> bool:
+        return self.cfg.memory and self.cfg.chat_summaries and self.cfg.save_chats
+
+    def _summarize_soon(self) -> None:
+        """Summarize saved chats that need it, in the background, one at a time."""
+        if self._summaries_on and not self._summarizing:
+            self._summarizing = True
+            self._summarize_pending()
+
+    @work(group="summaries")
+    async def _summarize_pending(self) -> None:
+        # Each summary is a one-shot llama cli (it loads the model a second time), so
+        # wait for the chat to be idle and do at most a few per run.
+        try:
+            for _ in range(self.MAX_SUMMARIES_PER_RUN):
+                while self._generating or self._booting or not self.engine.ready:
+                    await asyncio.sleep(0.5)
+                open_id = self.chat.id if self.chat else None
+                todo = [c for c in self.chats.all() if c.needs_summary and c.id != open_id]
+                if not todo:
+                    return
+                chat = todo[0]
+                transcript = format_turns(chat.messages)[-_TRANSCRIPT_CHARS:]
+                try:
+                    raw = await self.engine.oneshot(
+                        SUMMARY_PROMPT.format(chat=transcript), prompt="Summary:"
+                    )
+                except EngineError:
+                    return  # try again next time; a summary is never urgent
+                try:
+                    self.chats.set_summary(chat.id, parse_summary(raw), len(chat.messages))
+                except (OSError, ValueError):
+                    return
+        finally:
+            self._summarizing = False
 
     # ---- argument suggestions -----------------------------------------------
     def argument_values(self, cmd: Command) -> list[tuple[str, str]]:
@@ -1058,6 +1118,7 @@ class AuroraApp(App):
                 pass
         await self.query_one("#chat", VerticalScroll).remove_children()
         self.chat = None  # the next message starts a new saved chat
+        self._summarize_soon()  # the chat just left
         if self.engine.ready:
             try:
                 await self.engine.clear()

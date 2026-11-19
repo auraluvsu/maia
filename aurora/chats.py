@@ -42,6 +42,14 @@ class Chat:
     updated: str
     model: str = ""
     messages: list[Turn] = field(default_factory=list)
+    # A short summary for future chats' memory, and how many messages it covers
+    # (so a chat that grew after it was summarized gets summarized again).
+    summary: str = ""
+    summary_of: int = 0
+
+    @property
+    def needs_summary(self) -> bool:
+        return len(self.messages) >= 2 and self.summary_of < len(self.messages)
 
     def to_json(self) -> dict:
         return {
@@ -52,6 +60,8 @@ class Chat:
             "updated": self.updated,
             "model": self.model,
             "messages": [{"role": r, "text": t} for r, t in self.messages],
+            "summary": self.summary,
+            "summary_of": self.summary_of,
         }
 
     @classmethod
@@ -67,6 +77,8 @@ class Chat:
                 for m in data.get("messages", [])
                 if m.get("role") in ("user", "assistant") and isinstance(m.get("text"), str)
             ],
+            summary=str(data.get("summary", "")),
+            summary_of=int(data.get("summary_of", 0)),
         )
 
 
@@ -94,6 +106,22 @@ class ChatStore:
         """Write ``messages`` as the chat's content, atomically."""
         chat.messages = [(r, t) for r, t in messages if t.strip()]
         chat.updated = (now or datetime.now()).isoformat(timespec="seconds")
+        self._write(chat)
+
+    def set_summary(self, chat_id: str, summary: str, covers: int) -> Chat | None:
+        """Store a summary in a saved chat, re-reading it first so nothing newer is lost.
+
+        Returns the updated chat, or None if it no longer exists.
+        """
+        try:
+            chat = self.load(chat_id)
+        except FileNotFoundError:
+            return None
+        chat.summary, chat.summary_of = summary, covers
+        self._write(chat)
+        return chat
+
+    def _write(self, chat: Chat) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=self.dir, prefix=".chat-", suffix=".tmp")
         try:

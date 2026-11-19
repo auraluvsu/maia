@@ -1,11 +1,15 @@
+from aurora.chats import Chat
 from aurora.memory import (
     HEADER,
     MAX_FACT_CHARS,
+    SUMMARIES_HEADER,
+    ChatSummarySource,
     FactsSource,
     MemoryStore,
     compose_system_prompt,
     normalize,
     parse_suggestions,
+    parse_summary,
 )
 
 
@@ -124,3 +128,51 @@ def test_parse_suggestions_caps_the_count():
     text = "\n".join(f"- fact {i}" for i in range(20))
     assert len(parse_suggestions(text, [])) == 5
     assert parse_suggestions("", []) == []
+
+
+def chat(id_, when, summary):
+    return Chat(id=id_, title=id_, created=when, updated=when, summary=summary)
+
+
+SAVED = [  # newest first, as ChatStore.all() returns them
+    chat("c3", "2026-11-19T10:00:00", "The user planned a trip to Kyoto."),
+    chat("c2", "2026-11-18T10:00:00", ""),  # not summarized yet
+    chat("c1", "2026-11-17T10:00:00", "The user asked how to bake sourdough."),
+]
+
+
+def test_summary_source_lists_newest_first_skipping_open_and_unsummarized():
+    src = ChatSummarySource(lambda: SAVED)
+    assert src.prompt_block(1000) == (
+        SUMMARIES_HEADER + "\n"
+        "- 2026-11-19: The user planned a trip to Kyoto.\n"
+        "- 2026-11-17: The user asked how to bake sourdough."
+    )
+    open_one = ChatSummarySource(lambda: SAVED, current=lambda: "c3")
+    assert "Kyoto" not in open_one.prompt_block(1000)
+    assert ChatSummarySource(lambda: []).prompt_block(1000) == ""
+
+
+def test_summary_source_respects_its_budget():
+    src = ChatSummarySource(lambda: SAVED)
+    one = len(SUMMARIES_HEADER) + 1 + len("- 2026-11-19: The user planned a trip to Kyoto.") + 1
+    block = src.prompt_block(one)
+    assert "Kyoto" in block and "sourdough" not in block and len(block) <= one
+    assert src.prompt_block(one - 1) == ""
+
+
+def test_compose_gives_each_source_its_own_budget(tmp_path):
+    store = MemoryStore(tmp_path / "m.md")
+    store.add("Uses Fedora")
+    tiny = ChatSummarySource(lambda: SAVED, budget_chars=len(SUMMARIES_HEADER) + 50)
+    prompt = compose_system_prompt("Be brief.", [FactsSource(store), tiny], 1200)
+    assert prompt.startswith("Be brief.") and "- Uses Fedora" in prompt
+    assert "Kyoto" in prompt and "sourdough" not in prompt  # its own, smaller budget
+
+
+def test_parse_summary():
+    assert parse_summary("Summary: The user asked about bread.\n") == "The user asked about bread."
+    assert parse_summary("- The user asked\nabout bread.") == "The user asked about bread."
+    assert parse_summary("none") == "" and parse_summary("None.") == "" and parse_summary("  ") == ""
+    long = parse_summary("x" * 400)
+    assert len(long) == 300 and long.endswith("…")

@@ -92,14 +92,16 @@ The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
   colour from before the reload, and the new fact.
 - Checked against the real model headlessly: it used a remembered fact after a reload and in
   a new session, and `/learn` produced sensible suggestions in about 7 s.
-- Design is open for past chats: add another `MemorySource` (see `aurora/memory.py`).
+- Past chats are a second `MemorySource` (#4): `ChatSummarySource` reads summaries stored in
+  chat files; `_summarize_pending` writes them with a one-shot (`SUMMARY_PROMPT`) when you
+  leave a chat and at start-up. Checked with the real model: summary in about 8 s, recalled
+  after a reload.
 
 ## Next steps
 
 1. **Commands that change start-up flags** (#2): done. Session-only (`cfg_defaults` keeps the
    loaded values for `default`); `[models]` in the config names models for `/model`.
-2. **Memory, next:** past chats as a second source, relevance search once the facts outgrow
-   the size cap.
+2. **Memory, next:** relevance search once the facts outgrow the size cap (#5).
 3. **Saved conversations** (#3): done. `aurora/chats.py` (`ChatStore`, JSON per chat), saved after
    every reply (`_save_chat`), `/new` alias of `/clear`, `/resume <id>` (clear + `/read`, no
    restart), `/chats` picker (`ChatPicker`). Tests use a temp folder (conftest), like memories.
