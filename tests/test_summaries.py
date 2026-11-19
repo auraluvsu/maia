@@ -109,3 +109,20 @@ async def test_reload_keeps_the_facts_that_matter_to_the_conversation(tmp_path):
         await reloaded(env, pilot, 2)
         prompt = sys_prompt(env.starts()[1])
         assert "- Has a cat called Miso" in prompt
+
+
+async def test_memories_says_when_facts_do_not_all_fit(tmp_path):
+    env = Env(tmp_path)
+    env.app.cfg.memory_budget_chars = 300
+    for i in range(12):
+        env.app.memory.add(f"Filler fact number {i} about nothing in particular")
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "/memories")
+        await wait_for(lambda: env.app.query(".note"), pilot)
+        note = str(env.app.query(".note").last()._markdown)
+        assert "of 12 fit in `memory_budget_chars` (300)" in note
+        env.app.cfg.memory_budget_chars = 5000
+        await say(pilot, "/memories")
+        await wait_for(lambda: len(env.app.query(".note")) == 2, pilot)
+        assert "fit in" not in str(env.app.query(".note").last()._markdown)
