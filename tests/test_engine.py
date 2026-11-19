@@ -1,3 +1,4 @@
+import os
 import stat
 import sys
 import textwrap
@@ -118,6 +119,32 @@ async def test_streams_reply_and_keeps_inner_blockquote(fake_cfg):
         assert await collect(eng, "again") == "You said: again\n> quoted"
         await eng.clear()
         assert await collect(eng, "x") == "You said: x\n> quoted"
+    finally:
+        await eng.stop()
+
+
+async def test_slow_blockquote_does_not_end_the_turn(tmp_path, fake_cfg):
+    """A reply that pauses right after a "\\n\\n> " blockquote must not be cut short."""
+    if waiting_on_stdin(os.getpid()) is None:
+        pytest.skip("needs /proc/<pid>/syscall")
+    slow = tmp_path / "quotellama"
+    slow.write_text(textwrap.dedent(f"""\
+        #!{sys.executable}
+        import sys, time
+        sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
+        for line in sys.stdin:
+            sys.stdout.write("Quote:\\n\\n> "); sys.stdout.flush()
+            time.sleep(1.0)  # well past IDLE, as a stalled GPU would
+            sys.stdout.write("wise words\\n\\nDone."); sys.stdout.flush()
+            sys.stdout.write("\\n\\n> "); sys.stdout.flush()
+        """))
+    slow.chmod(slow.stat().st_mode | stat.S_IEXEC)
+    fake_cfg.cli_bin = str(slow)
+    eng = LlamaCli(fake_cfg)
+    await eng.start()
+    try:
+        assert await collect(eng, "hi") == "Quote:\n\n> wise words\n\nDone."
+        assert await collect(eng, "again") == "Quote:\n\n> wise words\n\nDone."
     finally:
         await eng.stop()
 

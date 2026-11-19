@@ -303,6 +303,12 @@ class LlamaCli:
         if text:
             self._q.put_nowait(text)
 
+    def _at_prompt(self) -> bool | None:
+        """Whether llama cli is waiting for input; None when that can't be told."""
+        if self.proc is None or self.proc.returncode is not None:
+            return None
+        return waiting_on_stdin(self.proc.pid)
+
     def _send(self, data: bytes) -> None:
         if self._master is None or self.proc is None or self.proc.returncode is not None:
             raise EngineError("llama cli is not running")
@@ -350,6 +356,8 @@ class LlamaCli:
                     self._q.get(), timeout=IDLE if idle else None
                 )
             except asyncio.TimeoutError:
+                if self._at_prompt() is False:
+                    continue  # still generating: the marker was a blockquote
                 break  # silence after the prompt marker: turn is over
             if chunk is None:
                 raise EngineError("llama cli exited unexpectedly")
