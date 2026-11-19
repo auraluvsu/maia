@@ -324,6 +324,8 @@ class LlamaCli:
                 chunk = await asyncio.wait_for(self._q.get(), timeout=wait)
             except asyncio.TimeoutError:
                 if buf.endswith(PROMPT):
+                    if self._at_prompt() is False and loop.time() < deadline:
+                        continue  # a "> " inside output that is still coming
                     return buf
                 raise EngineError("timed out waiting for llama cli")
             if chunk is None:

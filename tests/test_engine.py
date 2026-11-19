@@ -149,6 +149,35 @@ async def test_slow_blockquote_does_not_end_the_turn(tmp_path, fake_cfg):
         await eng.stop()
 
 
+async def test_resync_waits_for_the_real_prompt(tmp_path, fake_cfg):
+    """A "> " in command output followed by a pause must not end a resync early,
+    or the rest of that output leaks into the next reply."""
+    if waiting_on_stdin(os.getpid()) is None:
+        pytest.skip("needs /proc/<pid>/syscall")
+    slow = tmp_path / "clearllama"
+    slow.write_text(textwrap.dedent(f"""\
+        #!{sys.executable}
+        import sys, time
+        sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
+        for line in sys.stdin:
+            if line.startswith("/clear"):
+                sys.stdout.write("note\\n> "); sys.stdout.flush()
+                time.sleep(1.0)
+                sys.stdout.write("cleared\\n\\n> "); sys.stdout.flush()
+            else:
+                sys.stdout.write("fresh\\n\\n> "); sys.stdout.flush()
+        """))
+    slow.chmod(slow.stat().st_mode | stat.S_IEXEC)
+    fake_cfg.cli_bin = str(slow)
+    eng = LlamaCli(fake_cfg)
+    await eng.start()
+    try:
+        await eng.clear()
+        assert await collect(eng, "hi") == "fresh"
+    finally:
+        await eng.stop()
+
+
 async def test_missing_binary_is_reported(fake_cfg):
     fake_cfg.cli_bin = "definitely-not-a-binary"
     with pytest.raises(EngineError, match="not found"):
