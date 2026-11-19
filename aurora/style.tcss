@@ -32,6 +32,12 @@ Screen {
     scrollbar-color: ansi_bright_black;
 }
 
+/* Reading the chat by keyboard (Esc from an empty message box): the scrollbar
+   lights up the way the message box border does when it has focus. */
+#chat:focus {
+    scrollbar-color: ansi_magenta;
+}
+
 .msg {
     background: ansi_default;
     margin: 0 0 1 0;

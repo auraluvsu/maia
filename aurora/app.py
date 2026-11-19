@@ -122,6 +122,12 @@ class PromptArea(TextArea):
                 event.stop()
                 self._close_popup()
                 return
+        elif event.key == "escape" and not self.text.strip():
+            # Nothing typed: Esc moves to the chat to read it with the keyboard.
+            event.prevent_default()
+            event.stop()
+            self.screen.query_one("#chat").focus()
+            return
 
         if event.key == "enter":
             event.prevent_default()
@@ -188,9 +194,57 @@ def _suggestion_text(m: Suggestion, value_width: int = 0) -> Text:
     return row
 
 
+def _at_bottom(scroll: VerticalScroll) -> bool:
+    return scroll.max_scroll_y - scroll.scroll_y <= 1
+
+
 def _snippet(text: str, width: int = 60) -> str:
     text = " ".join(text.split())
     return text if len(text) <= width else text[: width - 1] + "…"
+
+
+class ChatLog(VerticalScroll):
+    """The conversation. Focus it (Esc from an empty message box) to read by keyboard.
+
+    Arrows, PageUp/PageDown and Home/End scroll as in any scroll view; on top of that
+    j/k scroll, g/G jump to the top/bottom, [ and ] step between messages, and i,
+    Enter or Esc go back to the message box. Any other letter does too, carrying the
+    letter with it, so typing is never lost.
+    """
+
+    BINDINGS = [
+        Binding("j", "scroll_down", "Down", show=False),
+        Binding("k", "scroll_up", "Up", show=False),
+        Binding("g", "scroll_home", "Top", show=False),
+        Binding("G", "scroll_end", "Bottom", show=False),
+        Binding("left_square_bracket", "step(-1)", "Previous message", show=False),
+        Binding("right_square_bracket", "step(1)", "Next message", show=False),
+        Binding("i,enter,escape", "back", "Back to the message box", show=False),
+    ]
+    _BOUND = set("jkgGi[]")
+
+    def action_step(self, direction: int) -> None:
+        """Bring the previous or next message's top to the top of the view."""
+        tops = sorted({c.virtual_region.y for c in self.children if c.display})
+        here = round(self.scroll_y)
+        if direction > 0:
+            target = next((y for y in tops if y > here), None)
+            if target is None or target > self.max_scroll_y:
+                self.scroll_end(animate=False)
+                return
+        else:
+            target = next((y for y in reversed(tops) if y < here), 0)
+        self.scroll_to(y=target, animate=False)
+
+    def action_back(self) -> None:
+        self.screen.query_one("#prompt").focus()
+
+    def on_key(self, event: events.Key) -> None:
+        if event.is_printable and event.character and event.character not in self._BOUND:
+            event.stop()
+            prompt = self.screen.query_one("#prompt", PromptArea)
+            prompt.focus()
+            prompt.insert(event.character)
 
 
 class UserMessage(Horizontal):
@@ -271,6 +325,12 @@ class AuroraApp(App):
         Binding("ctrl+l", "clear", "Clear", show=False),
         # Priority, so it wins over the message box's redo (undo stays on Ctrl+Z).
         Binding("ctrl+y", "copy", "Copy reply", priority=True, show=False),
+        # Scroll the chat from anywhere, even while typing. PageUp/PageDown would
+        # otherwise move the cursor in the message box, which is rarely that long.
+        Binding("pageup", "chat_scroll('page_up')", "Page up", priority=True, show=False),
+        Binding("pagedown", "chat_scroll('page_down')", "Page down", priority=True, show=False),
+        Binding("ctrl+home", "chat_scroll('home')", "Top of chat", priority=True, show=False),
+        Binding("ctrl+end", "chat_scroll('end')", "End of chat", priority=True, show=False),
     ]
 
     def __init__(self, cfg: Config | None = None) -> None:
@@ -293,7 +353,7 @@ class AuroraApp(App):
     # ---- layout -------------------------------------------------------
     def compose(self) -> ComposeResult:
         yield Static("starting…", id="status")
-        yield VerticalScroll(id="chat")
+        yield ChatLog(id="chat")
         with Vertical(id="input-bar"):
             yield OptionList(id="suggestions")
             yield PromptArea(
@@ -452,14 +512,19 @@ class AuroraApp(App):
         chat = self.query_one("#chat", VerticalScroll)
         text = ""
         shown = ""
+        # Follow the reply down only while you are at the bottom; once you scroll
+        # up to read, new text no longer pulls you back.
+        follow = True
 
         async def flush() -> None:
             # Runs on a timer, so the latest text is drawn even if the stream stalls.
-            nonlocal shown
+            nonlocal shown, follow
             if text != shown:
                 shown = text
+                follow = _at_bottom(chat)
                 await widget.show(shown)
-                chat.scroll_end(animate=False)
+                if follow:
+                    chat.scroll_end(animate=False)
 
         self._set_status(f"[cyan]●[/] generating · {self.model_name}")
         timer = self.set_interval(0.05, flush)
@@ -467,6 +532,7 @@ class AuroraApp(App):
             async for piece in agen:
                 text += piece
             timer.stop()
+            follow = _at_bottom(chat)
             await widget.show(text)
         except EngineError as e:
             timer.stop()
@@ -481,7 +547,8 @@ class AuroraApp(App):
         finally:
             timer.stop()
             await agen.aclose()
-            chat.scroll_end(animate=False)
+            if follow:
+                chat.scroll_end(animate=False)
             if self.engine.ready:
                 self._set_status(f"[green]●[/] · Aurora")
 
@@ -631,6 +698,15 @@ class AuroraApp(App):
             )
         else:
             self.notify("Copied the last reply.")
+
+    def action_chat_scroll(self, where: str) -> None:
+        chat = self.query_one("#chat", VerticalScroll)
+        {
+            "page_up": lambda: chat.scroll_page_up(animate=False),
+            "page_down": lambda: chat.scroll_page_down(animate=False),
+            "home": lambda: chat.scroll_home(animate=False),
+            "end": lambda: chat.scroll_end(animate=False),
+        }[where]()
 
     async def action_commands_help(self) -> None:
         await self._note(help_markdown())

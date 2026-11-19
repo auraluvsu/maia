@@ -30,7 +30,23 @@ The keys below still work, and `/help` lists them too.
 | `Ctrl+Q`   | Stop the reply that is currently generating |
 | `Ctrl+L`   | Clear the chat and the model's history      |
 | `Ctrl+Y`   | Copy the last reply (replaces the message box's redo; undo is `Ctrl+Z`) |
+| `PageUp` / `PageDown` | Scroll the chat a page (also while typing) |
+| `Ctrl+Home` / `Ctrl+End` | Jump to the top / bottom of the chat |
+| `Esc`      | With the message box empty: read the chat by keyboard (below) |
 | `Ctrl+C`   | Quit                                        |
+
+**Reading the chat.** After `Esc` the chat has focus (its scrollbar turns magenta):
+
+| Key        | Action                                      |
+|------------|---------------------------------------------|
+| `j` / `k`, `↓` / `↑` | Scroll a line                     |
+| `g` / `G`, `Home` / `End` | Top / bottom                 |
+| `[` / `]`  | Previous / next message                     |
+| `i`, `Enter`, `Esc` | Back to the message box            |
+| any other letter | Back to the message box, typing it    |
+
+While a reply streams the chat follows it only if you are at the bottom, so you can
+scroll up and read without being pulled back down.
 
 ## Slash commands
 
@@ -276,5 +292,5 @@ Roughly in the order planned:
 4. **Sturdier turn detection.** Replace the idle-timer heuristic if a more reliable
    end-of-turn signal turns up (a sentinel or structured output mode).
 5. **Settings screen.** The settings commands exist; a modal to see and edit them together.
-6. **Polish.** Per-reply timing and token stats, scroll shortcuts,
+6. **Polish.** Per-reply timing and token stats,
    and a look at the interface in a real terminal.
