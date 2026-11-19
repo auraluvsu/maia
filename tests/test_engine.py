@@ -15,8 +15,10 @@ from aurora.engine import (
     describe_exit,
     encode_prompt,
     error_lines,
+    Timings,
     parse_syscall,
     split_reply,
+    split_timings,
     waiting_on_stdin,
 )
 
@@ -470,3 +472,53 @@ async def test_chatty_stderr_does_not_block_llama_cli(tmp_path, fake_cfg):
         assert await asyncio.wait_for(collect(eng, "hi"), timeout=10) == "ok"
     finally:
         await eng.stop()
+
+
+def test_split_timings():
+    assert split_timings("Hi.\n\n[ Prompt: 140.9 t/s | Generation: 88.8 t/s ]") == (
+        "Hi.", Timings(140.9, 88.8))
+    assert split_timings("Hi.") == ("Hi.", None)
+    assert split_timings("[ Prompt: 1 t/s | Generation: 2 t/s ] is how it looks\n\nok")[1] is None
+
+
+async def test_speed_line_is_read_and_never_streamed(tmp_path, fake_cfg):
+    exe = tmp_path / "timedllama"
+    exe.write_text(textwrap.dedent(f"""\
+        #!{sys.executable}
+        import sys, time
+        sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
+        for line in sys.stdin:
+            out = "Hello [there].\\n\\n[ Prompt: 140.9 t/s | Generation: 88.8 t/s ]\\n\\n> "
+            for ch in out:  # one character at a time: every split point is seen
+                sys.stdout.write(ch); sys.stdout.flush(); time.sleep(0.002)
+        """))
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    fake_cfg.cli_bin = str(exe)
+    eng = LlamaCli(fake_cfg)
+    await eng.start()
+    try:
+        pieces = [p async for p in eng.ask("hi")]
+        assert "".join(pieces) == "Hello [there]."
+        assert not any("Prompt" in p or "t/s" in p for p in pieces)
+        assert eng.last_timings == Timings(140.9, 88.8)
+        assert await collect(eng, "again") == "Hello [there]."
+    finally:
+        await eng.stop()
+
+
+async def test_no_speed_line_means_no_timings(fake_cfg):
+    eng = LlamaCli(fake_cfg)
+    await eng.start()
+    try:
+        assert await collect(eng, "hi") == "You said: hi\n> quoted"
+        assert eng.last_timings is None
+    finally:
+        await eng.stop()
+
+
+def test_timings_are_requested_from_the_chat_but_not_side_jobs():
+    from aurora.engine import build_oneshot_command
+
+    cfg = Config(model_path="/m.gguf")
+    assert "--no-show-timings" not in build_command(cfg)
+    assert "--no-show-timings" in build_oneshot_command(cfg, "sys", "p")
