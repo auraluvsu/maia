@@ -100,7 +100,9 @@ The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
    loaded values for `default`); `[models]` in the config names models for `/model`.
 2. **Memory, next:** past chats as a second source, relevance search once the facts outgrow
    the size cap.
-3. **Saved conversations** with a picker (pairs with the past-chats memory source).
+3. **Saved conversations** (#3): done. `aurora/chats.py` (`ChatStore`, JSON per chat), saved after
+   every reply (`_save_chat`), `/new` alias of `/clear`, `/resume <id>` (clear + `/read`, no
+   restart), `/chats` picker (`ChatPicker`). Tests use a temp folder (conftest), like memories.
 4. **Sturdier turn detection.** Done for Linux (#1): a pause after a blockquote's `>` no
    longer ends the turn. Elsewhere timing alone still decides.
 5. **Polish and a real-terminal pass:** copy (#8), scroll keys (#7) and reply stats (#9: `llama cli`'s
