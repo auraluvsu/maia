@@ -242,6 +242,7 @@ class AuroraApp(App):
         self.model_name = Path(os.path.expanduser(self.cfg.model_path)).stem
         self.theme = "ansi-dark"  # use the terminal's own colors and background
         self._gen: Worker | None = None
+        self._booter: Worker | None = None
         self._pending: list[str] = []  # suggested facts waiting for /accept
 
     # ---- layout -------------------------------------------------------
@@ -260,7 +261,7 @@ class AuroraApp(App):
 
     async def on_mount(self) -> None:
         self.query_one("#prompt", PromptArea).focus()
-        self._boot()
+        self._booter = self._boot()
 
     async def on_unmount(self) -> None:
         await self.engine.stop()
@@ -271,8 +272,16 @@ class AuroraApp(App):
             self.cfg.system_prompt, self.memory_sources, self.cfg.memory_budget_chars
         )
 
+    @property
+    def _booting(self) -> bool:
+        return self._booter is not None and not self._booter.is_finished
+
+    def _reload(self, why: str) -> None:
+        """Restart llama cli, giving it the chat back; ``why`` opens the note after."""
+        self._booter = self._boot(reload=True, why=why)
+
     @work(exclusive=True, group="boot")
-    async def _boot(self, reload: bool = False) -> None:
+    async def _boot(self, reload: bool = False, why: str = "") -> None:
         """Start llama cli with the current memories; ``reload`` restarts a running one."""
         self._set_status(f"[yellow]◌[/] Loading Aurora…")
         restored = None
@@ -298,13 +307,11 @@ class AuroraApp(App):
                     else ""
                 )
                 await self._note(
-                    f"Memory updated and the model reloaded. It was given the last "
-                    f"{restored.kept} messages.{older}"
+                    f"{why} It was given the last {restored.kept} messages.{older}"
                 )
             else:
                 await self._note(
-                    "Memory updated and the model reloaded. It starts fresh: it no longer "
-                    "sees the messages above."
+                    f"{why} It starts fresh: it no longer sees the messages above."
                 )
 
     async def _note(self, text: str) -> None:
@@ -406,6 +413,14 @@ class AuroraApp(App):
         else:
             self.notify("Nothing to stop (Ctrl+C to quit)")
 
+    def action_reload(self) -> None:
+        if self._booting:
+            self.notify("Model is already loading…", severity="warning")
+        elif self._generating:
+            self.notify("Still generating (Ctrl+Q to stop)", severity="warning")
+        else:
+            self._reload("The model was restarted.")
+
     async def action_commands_help(self) -> None:
         await self._note(help_markdown())
 
@@ -428,7 +443,7 @@ class AuroraApp(App):
         elif self._can_reload():
             if self.memory.add(text):
                 self.notify("Remembered.")
-                self._boot(reload=True)
+                self._reload("Memory updated and the model reloaded.")
             else:
                 self.notify("Already remembered.", severity="warning")
 
@@ -497,7 +512,7 @@ class AuroraApp(App):
             self._pending = [f for i, f in enumerate(self._pending, 1) if i not in chosen]
             if added:
                 self.notify(f"Remembered {added}.")
-                self._boot(reload=True)
+                self._reload("Memory updated and the model reloaded.")
             else:
                 self.notify("Already remembered.", severity="warning")
 
@@ -517,7 +532,7 @@ class AuroraApp(App):
         elif self._can_reload():
             self.memory.forget(int(text))
             self.notify("Forgotten.")
-            self._boot(reload=True)
+            self._reload("Memory updated and the model reloaded.")
 
     async def action_regen(self) -> None:
         if not self.engine.ready:
