@@ -177,8 +177,12 @@ the CLI's terminal output, so the engine has to parse it (below).
   while it is suspended at a `yield`. The app therefore calls `engine.interrupt()`
   explicitly, which sends `SIGINT` and drains output to the next prompt. `ask()`
   also self-heals: if a previous turn was abandoned it interrupts first.
-- **End-of-reply detection.** A turn is over when the output ends with `\n\n> ` and
-  then goes quiet for 0.35 s (`IDLE` in `engine.py`).
+- **End-of-reply detection.** A turn is over when the output ends with `\n\n> `, then
+  goes quiet for 0.35 s (`IDLE` in `engine.py`), and `llama cli` is really waiting for
+  input: its main thread is blocked in `read` on stdin, as seen in `/proc/<pid>/syscall`
+  (while generating it polls instead). This keeps a reply that pauses right after a
+  Markdown blockquote's `>` from being cut short. Where `/proc` can't be read, timing alone
+  decides.
 - **Commands and keys share actions.** Each `Command` names an app action
   (`action_clear`, `action_regen`, …); key bindings point at the same actions, run via
   `App.run_action()`. A test checks every command has a matching action.
@@ -204,7 +208,8 @@ the CLI's terminal output, so the engine has to parse it (below).
 
 The suite uses small fake `llama` scripts (a streaming one, a thinking one, a slow one,
 and one that logs every line it receives) so it needs no model. It covers command
-building, streaming and blockquote handling, interrupt/resync, the thinking parser
+building, streaming and blockquote handling (including a blockquote followed by a long
+pause), interrupt/resync, the thinking parser
 (including every prefix of a streamed reply), the collapsible thinking UI, the key
 bindings, slash commands (parsing, and that commands never reach the model), and the
 suggestion popup (filtering, keyboard and click selection, and that it renders), commands
@@ -215,9 +220,9 @@ headless end-to-end runs.
 
 ## Known limitations
 
-- **Reply-end detection can cut a reply short.** A reply containing a Markdown
-  blockquote (`\n\n> …`) is only mis-detected if the model pauses longer than 0.35 s
-  right after the `>`. Fast blockquotes are handled (tested), slow ones are not.
+- **Reply-end detection off Linux.** The stdin check needs `/proc/<pid>/syscall`. Without
+  it, a reply that pauses longer than 0.35 s right after a blockquote's `>` can still be cut
+  short.
 - **One conversation, in memory.** History lives inside the `llama cli` process and is
   gone when Aurora quits. Only your remembered facts persist.
 - **Restored history is an imitation.** After a reload the model gets the chat as one block

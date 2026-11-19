@@ -1,3 +1,4 @@
+import os
 import stat
 import sys
 import textwrap
@@ -10,7 +11,9 @@ from aurora.engine import (
     LlamaCli,
     build_command,
     encode_prompt,
+    parse_syscall,
     split_reply,
+    waiting_on_stdin,
 )
 
 
@@ -42,6 +45,40 @@ def test_split_reply():
     assert split_reply("Hello.\n\n> ") == "Hello."
     assert split_reply("Hello.\n> ") == "Hello."
     assert split_reply("> ") == ""
+
+
+def test_parse_syscall_spots_a_blocking_read_on_stdin():
+    assert parse_syscall("0 0x0 0x55d0 0x1000 0x0 0x0 0x0 0x7ffd 0x7f12\n", 0) is True
+    assert parse_syscall("0 0x3 0x55d0 0x1000 0x0 0x0 0x0 0x7ffd 0x7f12\n", 0) is False
+    assert parse_syscall("7 0x7ffdbdca35e8 0x1 0x64 0x0 0x0 0x0 0x7ffd 0x7f12\n", 0) is False
+    assert parse_syscall("running\n", 0) is False
+    assert parse_syscall("-1 0x7ffd 0x7f12\n", 0) is False
+    assert parse_syscall("63 0x0 0x1 0x2 0x0 0x0 0x0 0x7ffd 0x7f12\n", 63) is True
+    assert parse_syscall("", 0) is None
+
+
+async def test_waiting_on_stdin_tells_reading_from_busy(tmp_path):
+    import asyncio
+    import platform
+    if platform.system() != "Linux":
+        pytest.skip("reads /proc")
+    reader = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", "import sys; sys.stdin.read()",
+        stdin=asyncio.subprocess.PIPE)
+    sleeper = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", "import time; time.sleep(30)",
+        stdin=asyncio.subprocess.PIPE)
+    try:
+        await asyncio.sleep(0.5)  # let both reach their blocking call
+        if waiting_on_stdin(reader.pid) is None:
+            pytest.skip("/proc/<pid>/syscall not readable here")
+        assert waiting_on_stdin(reader.pid) is True
+        assert waiting_on_stdin(sleeper.pid) is False
+    finally:
+        for p in (reader, sleeper):
+            p.kill()
+            await p.wait()
+    assert waiting_on_stdin(reader.pid) is None  # gone
 
 
 FAKE = textwrap.dedent(
@@ -82,6 +119,61 @@ async def test_streams_reply_and_keeps_inner_blockquote(fake_cfg):
         assert await collect(eng, "again") == "You said: again\n> quoted"
         await eng.clear()
         assert await collect(eng, "x") == "You said: x\n> quoted"
+    finally:
+        await eng.stop()
+
+
+async def test_slow_blockquote_does_not_end_the_turn(tmp_path, fake_cfg):
+    """A reply that pauses right after a "\\n\\n> " blockquote must not be cut short."""
+    if waiting_on_stdin(os.getpid()) is None:
+        pytest.skip("needs /proc/<pid>/syscall")
+    slow = tmp_path / "quotellama"
+    slow.write_text(textwrap.dedent(f"""\
+        #!{sys.executable}
+        import sys, time
+        sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
+        for line in sys.stdin:
+            sys.stdout.write("Quote:\\n\\n> "); sys.stdout.flush()
+            time.sleep(1.0)  # well past IDLE, as a stalled GPU would
+            sys.stdout.write("wise words\\n\\nDone."); sys.stdout.flush()
+            sys.stdout.write("\\n\\n> "); sys.stdout.flush()
+        """))
+    slow.chmod(slow.stat().st_mode | stat.S_IEXEC)
+    fake_cfg.cli_bin = str(slow)
+    eng = LlamaCli(fake_cfg)
+    await eng.start()
+    try:
+        assert await collect(eng, "hi") == "Quote:\n\n> wise words\n\nDone."
+        assert await collect(eng, "again") == "Quote:\n\n> wise words\n\nDone."
+    finally:
+        await eng.stop()
+
+
+async def test_resync_waits_for_the_real_prompt(tmp_path, fake_cfg):
+    """A "> " in command output followed by a pause must not end a resync early,
+    or the rest of that output leaks into the next reply."""
+    if waiting_on_stdin(os.getpid()) is None:
+        pytest.skip("needs /proc/<pid>/syscall")
+    slow = tmp_path / "clearllama"
+    slow.write_text(textwrap.dedent(f"""\
+        #!{sys.executable}
+        import sys, time
+        sys.stdout.write("banner\\n\\n> "); sys.stdout.flush()
+        for line in sys.stdin:
+            if line.startswith("/clear"):
+                sys.stdout.write("note\\n> "); sys.stdout.flush()
+                time.sleep(1.0)
+                sys.stdout.write("cleared\\n\\n> "); sys.stdout.flush()
+            else:
+                sys.stdout.write("fresh\\n\\n> "); sys.stdout.flush()
+        """))
+    slow.chmod(slow.stat().st_mode | stat.S_IEXEC)
+    fake_cfg.cli_bin = str(slow)
+    eng = LlamaCli(fake_cfg)
+    await eng.start()
+    try:
+        await eng.clear()
+        assert await collect(eng, "hi") == "fresh"
     finally:
         await eng.stop()
 

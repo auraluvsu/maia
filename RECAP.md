@@ -31,7 +31,8 @@ ad357dc Add README with architecture, config and next steps
   driving `llama cli --simple-io` in a pty because that is what was wanted. The `llama`
   binary lives at `~/.local/bin/llama` with subcommands `serve` and `cli`.
 - **Turn protocol.** `llama cli` prints `> ` when ready; a reply ends with `\n\n> `.
-  Turn end is detected as that marker plus 0.35 s of silence.
+  Turn end is detected as that marker plus 0.35 s of silence, confirmed by checking that
+  `llama cli`'s main thread is blocked reading stdin (`/proc/<pid>/syscall`, issue #1).
 - **Stop bug (fixed).** Cancelling the UI worker never reached the `ask()` generator
   while suspended at a `yield`, so the model kept generating into the next turn. Fix:
   explicit `engine.interrupt()` (SIGINT + drain to the next prompt), called by the app.
@@ -91,8 +92,8 @@ The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
 2. **Memory, next:** past chats as a second source, relevance search once the facts outgrow
    the size cap.
 3. **Saved conversations** with a picker (pairs with the past-chats memory source).
-4. **Sturdier turn detection.** Known weakness: a reply with a Markdown blockquote can
-   be cut short if the model pauses over 0.35 s right after the `>`.
+4. **Sturdier turn detection.** Done for Linux (#1): a pause after a blockquote's `>` no
+   longer ends the turn. Elsewhere timing alone still decides.
 5. **Polish and a real-terminal pass:** timing/token stats, copy last reply, scroll keys,
    and a visual check in the Hyprland terminal (nothing has been looked at by eye yet).
 

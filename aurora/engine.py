@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import codecs
 import os
+import platform
 import pty
 import shutil
 import signal
@@ -23,6 +24,9 @@ from .config import Config
 PROMPT = "\n> "  # appears at the end of output when llama cli awaits input
 END = "\n\n> "  # reply text ends right before this
 IDLE = 0.35  # seconds of silence after PROMPT before we trust it's the real prompt
+
+# The read(2) syscall number, by machine, for reading /proc/<pid>/syscall.
+READ_SYSCALL = {"x86_64": 0, "amd64": 0, "aarch64": 63, "arm64": 63, "riscv64": 63}
 
 
 class EngineError(Exception):
@@ -87,6 +91,43 @@ def encode_prompt(text: str) -> bytes:
     if lines[0].startswith("/"):
         lines[0] = " " + lines[0]
     return ("\\\n".join(lines) + "\n").encode()
+
+
+def parse_syscall(line: str, read_nr: int) -> bool | None:
+    """Whether a ``/proc/<pid>/syscall`` line shows a blocking ``read`` on fd 0.
+
+    The line is ``<nr> <arg0> ...`` while blocked in a syscall, ``running`` while on a
+    CPU, and ``-1 ...`` while blocked outside one. Returns None if it can't be read.
+    """
+    fields = line.split()
+    if not fields:
+        return None
+    if fields[0] == "running":
+        return False
+    try:
+        nr = int(fields[0])
+        fd = int(fields[1], 16) if len(fields) > 1 else -1
+    except ValueError:
+        return None
+    return nr == read_nr and fd == 0
+
+
+def waiting_on_stdin(pid: int) -> bool | None:
+    """Whether the main thread of ``pid`` is blocked reading its stdin.
+
+    That is how ``llama cli`` waits at its prompt; while generating, its main thread
+    polls instead (checked against the real binary). None means the state could not
+    be read (not Linux, unknown machine, no permission, process gone), so the caller
+    falls back to timing alone.
+    """
+    read_nr = READ_SYSCALL.get(platform.machine().lower())
+    if read_nr is None:
+        return None
+    try:
+        with open(f"/proc/{pid}/syscall") as f:
+            return parse_syscall(f.read(), read_nr)
+    except OSError:
+        return None
 
 
 def split_reply(buf: str) -> str:
@@ -262,6 +303,12 @@ class LlamaCli:
         if text:
             self._q.put_nowait(text)
 
+    def _at_prompt(self) -> bool | None:
+        """Whether llama cli is waiting for input; None when that can't be told."""
+        if self.proc is None or self.proc.returncode is not None:
+            return None
+        return waiting_on_stdin(self.proc.pid)
+
     def _send(self, data: bytes) -> None:
         if self._master is None or self.proc is None or self.proc.returncode is not None:
             raise EngineError("llama cli is not running")
@@ -277,6 +324,8 @@ class LlamaCli:
                 chunk = await asyncio.wait_for(self._q.get(), timeout=wait)
             except asyncio.TimeoutError:
                 if buf.endswith(PROMPT):
+                    if self._at_prompt() is False and loop.time() < deadline:
+                        continue  # a "> " inside output that is still coming
                     return buf
                 raise EngineError("timed out waiting for llama cli")
             if chunk is None:
@@ -309,6 +358,8 @@ class LlamaCli:
                     self._q.get(), timeout=IDLE if idle else None
                 )
             except asyncio.TimeoutError:
+                if self._at_prompt() is False:
+                    continue  # still generating: the marker was a blockquote
                 break  # silence after the prompt marker: turn is over
             if chunk is None:
                 raise EngineError("llama cli exited unexpectedly")
