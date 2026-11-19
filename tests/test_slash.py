@@ -45,7 +45,8 @@ class Env:
         model = tmp_path / "m.gguf"
         model.write_text("x")
         self.app = AuroraApp(
-            Config(cli_bin=str(exe), cli_subcommand="", model_path=str(model))
+            # Tools off unless a test turns them on: they add to the system prompt.
+            Config(cli_bin=str(exe), cli_subcommand="", model_path=str(model), tools="off")
         )
 
     def _file(self, suffix):
