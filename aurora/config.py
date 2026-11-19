@@ -59,6 +59,8 @@ class Config:
     # Free-form Markdown about you, given to the model as written (edit it with /about).
     about_path: str = field(default_factory=lambda: str(_memory.ABOUT_PATH))
     memory_budget_chars: int = 1200  # most the facts may add to the system prompt
+    # How many facts /learn may suggest at once: 1 to 10.
+    learn_max: int = _memory.DEFAULT_SUGGESTIONS
     # Summarize finished chats (in the background) and give recent summaries to the
     # model in later chats, within their own share of the system prompt.
     chat_summaries: bool = True
