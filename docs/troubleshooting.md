@@ -1,0 +1,218 @@
+# Aurora troubleshooting guide
+
+Aurora drives `llama cli` (llama.cpp) in a pseudo-terminal. Most problems are really
+`llama cli` problems: it can't find the model, it runs out of memory, or it is slow. This
+guide goes from "it won't start" to "it's slow", then covers memory and where files live.
+
+Flags and defaults below were checked against llama.cpp build 10826 (`llama --version`).
+Run `llama cli --help` to see your own build's options.
+
+## Contents
+
+1. [Changing settings without editing TOML](#1-changing-settings-without-editing-toml)
+2. [What the status line and error notes mean](#2-what-the-status-line-and-error-notes-mean)
+3. [Aurora can't find `llama` or the model](#3-aurora-cant-find-llama-or-the-model)
+4. [GPU offloading](#4-gpu-offloading)
+5. [Out of memory, and the context window](#5-out-of-memory-and-the-context-window)
+6. [Choosing a quantization for Gemma 4](#6-choosing-a-quantization-for-gemma-4)
+7. [Replies that stop early or never finish](#7-replies-that-stop-early-or-never-finish)
+8. [Memory, saved chats and your files](#8-memory-saved-chats-and-your-files)
+9. [Reporting a problem](#9-reporting-a-problem)
+
+---
+
+## 1. Changing settings without editing TOML
+
+Most settings can be changed from inside Aurora:
+
+| You want to… | Do this |
+|---|---|
+| Change temperature, max tokens, reasoning, system prompt, stats, high contrast, the bell | `/settings`, then **Apply** (this session) or **Ctrl+S** (also saves to the config file) |
+| Tell the model about yourself permanently | `/about`, paste or type, **Ctrl+S** |
+| Remember one fact | `/remember I use Fedora` |
+| Switch model for this session | `/model ~/models/other.gguf` |
+| Restart the model and keep the chat | `/reload` |
+
+The config file is only needed for things `/settings` doesn't show, mainly **extra
+`llama cli` flags** (`cli_args`), the **default model** (`model_path`) and **model names**
+(`models`). It lives at `~/.config/aurora/config.toml` and doesn't exist until you or
+`/settings` create it. Copy the snippets below as they are. Lines starting with `#` are
+comments.
+
+```toml
+# Which model to load at start-up.
+model_path = "~/models/gemma-4-E4B-it-Q4_K_M.gguf"
+
+# Extra flags for llama cli, as a list of strings: every flag and every value in quotes.
+cli_args = ["-ngl", "all", "-c", "16384"]
+
+# Short names for /model (this table goes at the end of the file).
+[models]
+small = "~/models/a-smaller-model-Q4_K_M.gguf"
+```
+
+Changes to the config file take effect the next time Aurora starts. `/reload` reuses the
+settings Aurora already has in memory and doesn't re-read the file.
+
+## 2. What the status line and error notes mean
+
+| You see | It means | Try |
+|---|---|---|
+| `◌ Loading Aurora…` for a long time | `llama cli` is loading the model; the first load reads the whole file from disk | Wait. Aurora gives up after 5 minutes with "timed out waiting for llama cli" |
+| `'llama' not found in PATH` | Aurora can't run `llama` | [Section 3](#3-aurora-cant-find-llama-or-the-model) |
+| `model not found: …` | The `.gguf` path doesn't exist | [Section 3](#3-aurora-cant-find-llama-or-the-model) |
+| A note `llama cli exited with code 1` with error lines under it | `llama cli` refused to start; the lines are its own errors | Read the lines. `invalid magic characters … expected 'GGUF'` means the file is not a (complete) GGUF: download it again |
+| `llama cli was killed (SIGKILL), possibly out of memory` | Linux's out-of-memory killer stopped it | [Section 5](#5-out-of-memory-and-the-context-window) |
+| `llama cli crashed (SIGSEGV)` | `llama cli` itself crashed | Try fewer GPU layers or a smaller context; update llama.cpp; report it with the lines from the note |
+
+After any crash your chat stays on screen. Fix the cause, then type `/reload`. The model
+restarts and is given the conversation back.
+
+## 3. Aurora can't find `llama` or the model
+
+Aurora runs `llama cli -m <model> …`, the `cli` subcommand of the `llama` program.
+
+- **Check the binary.** In a terminal: `which llama`, then `llama --version`. If `which`
+  finds nothing, Aurora won't either. Put `llama` on your `PATH` (e.g. `~/.local/bin`) or
+  give its full path in the config:
+  ```toml
+  cli_bin = "/home/you/llama.cpp/build/bin/llama"
+  ```
+- **Older llama.cpp builds** have a separate `llama-cli` program instead of `llama cli`:
+  ```toml
+  cli_bin = "llama-cli"
+  cli_subcommand = ""
+  ```
+- **Check the model path.** `ls -lL <path>` must show a file of several GB (`-L` follows the
+  symlinks Hugging Face downloads use). `~` is fine in Aurora's settings.
+- **Run what Aurora runs.** If Aurora only says "exited", run it by hand to see everything:
+  ```sh
+  llama cli -m ~/path/to/model.gguf --simple-io -co off
+  ```
+  Type a message. If this doesn't work, Aurora can't either.
+- **Pseudo-terminals.** Aurora needs Linux (or another Unix) with working ptys; it does not
+  run on Windows outside WSL. In a minimal container you may need `/dev/pts` mounted.
+
+## 4. GPU offloading
+
+`-ngl` (`--n-gpu-layers`) sets how many of the model's layers live in VRAM. Current
+builds default to `auto`, which fits as many as your free VRAM allows, so most people
+need nothing.
+
+- **See your GPU:** `llama cli --list-devices` (e.g. `CUDA0: NVIDIA GeForce RTX 5060 (7765 MiB, 7101 MiB free)`).
+  If no GPU is listed, your llama.cpp build has no GPU support (rebuild it with CUDA,
+  Vulkan, ROCm or Metal), and everything runs on the CPU.
+- **Everything on the GPU** (fastest, if it fits): `cli_args = ["-ngl", "all"]`.
+- **Not enough VRAM:** lower the number, e.g. `cli_args = ["-ngl", "20"]`. The rest runs on
+  the CPU, which is slower but works.
+- **Check what happened:** the stats line under each reply shows generation speed. A
+  sudden drop after a change usually means layers moved to the CPU.
+- **Flash attention** (`-fa`) defaults to `auto`. Leave it, unless your build's notes say
+  to turn it off for your GPU (`cli_args = ["-fa", "off"]`).
+
+Other programs using the GPU (games, browsers with hardware acceleration, a second
+Aurora) reduce what's free. Note that `/learn` and the background chat summaries start a
+second, short-lived `llama cli`, which briefly needs memory too. If VRAM is tight, turn
+off `chat_summaries` (in the config file).
+
+## 5. Out of memory, and the context window
+
+Memory goes to two things: the model's weights (about the size of the `.gguf` file) and
+the **context**, the model's working memory for the conversation (the KV cache), which
+grows with the context size.
+
+- `-c` (`--ctx-size`) defaults to `0`, which means the model's own maximum. For Gemma 4
+  that is large, and its cache can take more memory than the weights. If you're killed
+  for running out of memory, or the GPU is full, set a smaller context:
+  ```toml
+  cli_args = ["-c", "16384"]
+  ```
+  `8192` is plenty for chat; raise it if you paste long documents.
+- **Shrink the cache further:** `cli_args = ["-c", "16384", "-ctk", "q8_0", "-ctv", "q8_0"]`
+  stores it at 8 bits (quantizing the V cache needs flash attention, which `-fa auto`
+  normally enables).
+- **When the context fills up** the oldest part of the conversation is no longer seen by
+  the model. `/new` starts a fresh chat (the old one stays saved, and its summary is
+  remembered).
+
+### What Aurora itself adds to the context
+
+Each of these is part of every conversation:
+
+| Setting | Default | What it is |
+|---|---|---|
+| `system_prompt` | empty | Your system prompt |
+| `about-me.md` | ~6000 characters max | What you wrote in `/about` |
+| `memory_budget_chars` | 1200 | Remembered facts (the most relevant are kept when they don't all fit) |
+| `summary_budget_chars` | 800 | Summaries of recent past chats |
+| `history_budget_chars` | 6000 | After `/reload`, a settings change or `/resume`: how much of the chat is given back |
+
+Roughly 4 characters make a token. If replies right after a reload are slow to start, or
+you use a small context, lower `history_budget_chars`. Older messages stay on screen
+either way.
+
+## 6. Choosing a quantization for Gemma 4
+
+A GGUF's name ends in its quantization: how many bits each weight is stored in. Fewer bits
+mean a smaller file and less memory, at some cost in quality.
+
+| Quantization | Use it when |
+|---|---|
+| `Q4_K_M` | The usual choice: good quality for its size. Gemma 4 E4B at Q4_K_M is a 4.7 GB file and fits on an 8 GB GPU with room for a moderate context |
+| `Q5_K_M`, `Q6_K` | You have memory to spare and want a little more quality |
+| `Q8_0` | Near the original quality; about twice the size of Q4 |
+| `Q3_K_M`, `IQ3_*`, `Q2_K` | Memory is very tight; quality drops noticeably below Q4 |
+
+Rules of thumb on Linux:
+
+- Leave room beyond the file size: the context, the desktop and other programs need VRAM
+  too. On an 8 GB card a 4.7 GB model plus a 16k context is comfortable; the model's
+  full default context may not be.
+- A smaller model at Q4 usually beats a bigger model squeezed to Q2.
+- On CPU only, speed depends mostly on memory bandwidth. Smaller quantizations are faster,
+  and `-t` (`--threads`) set to your number of physical cores can help.
+- Unsloth and others publish several quantizations of the same model. Download the one you
+  want and use `/model <path>` to try it before making it the default.
+
+## 7. Replies that stop early or never finish
+
+Aurora decides a reply is over when `llama cli` prints its prompt (`> `), goes quiet,
+**and** is actually waiting for input. It checks the last part on Linux through
+`/proc/<pid>/syscall`.
+
+- **A reply that ends at a quote (`>`)**: on Linux this is handled. Where `/proc` isn't
+  readable (non-Linux systems, some sandboxes and containers), Aurora falls back to timing
+  alone, and a reply that pauses right after a Markdown quote can be cut short.
+- **A reply that never finishes**: press `Ctrl+Q` to stop it. If the status stays on
+  "generating", type `/reload`.
+- **Thinking that never ends**: some prompts make the model think for a long time. `Ctrl+Q`
+  stops it; `/reasoning off` turns thinking off.
+
+## 8. Memory, saved chats and your files
+
+Everything is plain files you can read, back up or delete:
+
+| File | What | Change it with |
+|---|---|---|
+| `~/.local/share/aurora/about-me.md` | Your own text about you | `/about`, or any editor (then `/reload`) |
+| `~/.local/share/aurora/memories.md` | Remembered facts, one `- fact` per line | `/remember`, `/forget`, `/memories` |
+| `~/.local/share/aurora/chats/*.json` | Saved chats (and their summaries) | `/chats` (`d` twice deletes) |
+| `~/.config/aurora/config.toml` | Settings | `/settings` → Ctrl+S, or any editor |
+
+- To **start over**, delete the files you want gone while Aurora is closed.
+- To stop saving chats: `save_chats = false`. To stop summarizing them:
+  `chat_summaries = false`. To turn memory off entirely: `memory = false`.
+- Memory reaches the model through its system prompt when it starts. After editing these
+  files by hand, `/reload`.
+
+## 9. Reporting a problem
+
+Please include:
+
+- `llama --version` and the model file name.
+- The error note Aurora showed (it includes `llama cli`'s own error lines), or what the
+  status line said.
+- Whether it works when run by hand (`llama cli -m <model> --simple-io -co off`).
+- Your `cli_args`, if you set any.
+
+Don't include your `about-me.md`, memories or chats unless you mean to share them.
