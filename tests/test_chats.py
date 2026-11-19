@@ -87,3 +87,26 @@ def test_files_without_summary_fields_still_load(tmp_path):
         '{"id": "20261119-142233_old", "messages": [{"role": "user", "text": "hi"}]}')
     chat = ChatStore(tmp_path).load("20261119-142233_old")
     assert (chat.summary, chat.summary_of) == ("", 0)
+
+
+def test_tool_lines_are_saved_with_their_reply(tmp_path):
+    from aurora.chats import ChatStore
+
+    store = ChatStore(tmp_path)
+    chat = store.new("look at my files")
+    log = [{"summary": "ran ls (2 lines)", "output": "a\nb", "ok": True}]
+    store.save(chat, [("user", "look"), ("assistant", ""), ("user", "and?"), ("assistant", "done")],
+               tools={1: log})
+    loaded = store.load(chat.id)
+    assert loaded.messages == [("user", "look"), ("assistant", ""), ("user", "and?"), ("assistant", "done")]
+    assert loaded.tools == {1: log}  # an empty reply that used tools is kept
+
+
+def test_chats_without_tools_load_as_before(tmp_path):
+    from aurora.chats import ChatStore
+
+    store = ChatStore(tmp_path)
+    chat = store.new("hi")
+    store.save(chat, [("user", "hi"), ("assistant", ""), ("assistant", "yo")])
+    loaded = store.load(chat.id)
+    assert loaded.messages == [("user", "hi"), ("assistant", "yo")] and loaded.tools == {}

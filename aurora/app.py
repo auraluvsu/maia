@@ -745,6 +745,15 @@ class AssistantMessage(Vertical):
             body.update(done.output)
             self.tool_log.append({"summary": done.summary, "output": done.output, "ok": done.ok})
 
+    async def restore_tools(self, log: list[dict]) -> None:
+        """Show the tool lines of a saved reply (``tool_log`` entries)."""
+        for entry in log:
+            body = Static(str(entry.get("output", "")), markup=False, classes="tool-output")
+            box = Collapsible(body, title=str(entry.get("summary", "")), collapsed=True, classes="tool")
+            box.set_class(not entry.get("ok", True), "failed")
+            await self.mount(box, before=self._answer)
+        self.tool_log = list(log)
+
     async def show_stats(self, text: str) -> None:
         await self.mount(Static(text, markup=False, classes="stats"))
 
@@ -1080,14 +1089,14 @@ class AuroraApp(App):
         """Save the conversation on screen; called after every reply."""
         if not self.cfg.save_chats:
             return
-        turns = self.history()
+        turns, tools = self._conversation()
         first = next((text for role, text in turns if role == "user"), None)
         if first is None:
             return
         try:
             if self.chat is None:
                 self.chat = self.chats.new(first, model=self.model_name)
-            self.chats.save(self.chat, turns)
+            self.chats.save(self.chat, turns, tools=tools)
         except OSError as e:
             if not self._save_failed:  # say it once, not after every reply
                 self._save_failed = True
@@ -1125,12 +1134,14 @@ class AuroraApp(App):
             return
         log = self.query_one("#chat", VerticalScroll)
         await log.remove_children()
-        for role, text in chat.messages:
+        for i, (role, text) in enumerate(chat.messages):
             if role == "user":
                 await log.mount(UserMessage(text))
             else:
                 reply = AssistantMessage()
                 await log.mount(reply)
+                if chat.tools.get(i):
+                    await reply.restore_tools(chat.tools[i])
                 await reply.show(text)
         log.scroll_end(animate=False)
         self.chat = chat  # new messages are saved to the same file
@@ -1496,14 +1507,21 @@ class AuroraApp(App):
     # ---- suggested memories --------------------------------------------
     def history(self) -> list[tuple[str, str]]:
         """The chat so far as (role, text): your messages and the answers (not the thinking)."""
-        turns = []
+        return self._conversation()[0]
+
+    def _conversation(self) -> tuple[list[tuple[str, str]], dict[int, list[dict]]]:
+        """history(), and what the tools did for each reply, by its index there."""
+        turns: list[tuple[str, str]] = []
+        tools: dict[int, list[dict]] = {}
         for w in self.query_one("#chat", VerticalScroll).children:
             if isinstance(w, UserMessage):
                 turns.append(("user", w._text))
             elif isinstance(w, AssistantMessage) and not w.has_class("error"):
                 text = w._answer._markdown.removesuffix("\n\n*[stopped]*")
+                if w.tool_log:
+                    tools[len(turns)] = list(w.tool_log)
                 turns.append(("assistant", text))
-        return turns
+        return turns, tools
 
     def _transcript(self) -> str:
         """The chat as plain text, newest last, capped to what a prompt can hold."""

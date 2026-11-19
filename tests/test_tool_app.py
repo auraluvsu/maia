@@ -151,3 +151,18 @@ async def test_tools_off_offers_none_and_says_nothing_about_them(tmp_path, proje
         await say(pilot, call("read_file", path="notes.txt"))
         await settle(env, pilot)
         assert "tools" not in env.requests()[-1][1] and tool_lines(env.app) == []
+
+
+async def test_tool_lines_are_saved_and_come_back_on_resume(tmp_path, project):
+    env = tool_env(tmp_path)
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, call("read_file", path="notes.txt"))
+        await settle(env, pilot)
+        chat_id = env.app.chat.id
+        assert env.app.chats.load(chat_id).tools == {1: env.app.query(".assistant").last().tool_log}
+        await say(pilot, "/new")
+        await wait_for(lambda: not env.app.query(".assistant"), pilot)
+        await say(pilot, f"/resume {chat_id}")
+        await wait_for(lambda: tool_lines(env.app), pilot)
+        assert tool_lines(env.app) == ["read notes.txt (lines 1-1 of 1)"]
