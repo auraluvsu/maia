@@ -160,6 +160,8 @@ Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
 | `cli_args`       | `[]`                         | Extra flags, e.g. `["-c", "8192", "-ngl", "99"]`     |
 | `models`         | `{}`                         | Names for `/model`: `[models]` then `small = "~/m/small.gguf"` |
 | `show_stats`     | `true`                       | A dim line under each reply: tokens, speed, time     |
+| `high_contrast`  | `false`                      | No grey text, heavy yellow focus borders, status in words |
+| `bell_on_reply`  | `false`                      | Ring the terminal bell when a reply finishes or fails |
 | `memory`         | `true`                       | Turn long-term memory on or off                      |
 | `memory_path`    | `~/.local/share/aurora/memories.md` | Where the facts are stored                    |
 | `memory_budget_chars` | `1200`                  | Most the facts may add (past it, the most relevant are kept) |
@@ -251,6 +253,14 @@ the CLI's terminal output, so the engine has to parse it (below).
 - **Memory has sources.** `compose_system_prompt` takes a list of `MemorySource`s
   (anything with `prompt_block(budget)`, optionally its own `budget_chars`): facts about
   you, and summaries of past chats.
+- **Accessibility.** `high_contrast = true` replaces the grey text (the colour most easily
+  lost on a transparent or light background) with your terminal's foreground, makes
+  unfocused borders white and gives whatever has focus a heavy yellow border or reverse
+  video, in the dialogs too; the status line then says "Ready" in words as well. Every
+  feature works from the keyboard. `bell_on_reply = true` rings the terminal bell when a
+  reply finishes or fails, which terminals and screen readers can turn into a sound or a
+  notification. Textual has no screen-reader API, so that bell and the plain-text status
+  line are the announcements on offer.
 - **About you, in your own words.** `/about` opens an editor for
   `~/.local/share/aurora/about-me.md` (or edit that file with anything). Write or paste
   whatever the model should always know: a summary of your memories from another
