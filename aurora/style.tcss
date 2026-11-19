@@ -127,7 +127,7 @@ Markdown {
 #suggestions {
     display: none;
     height: auto;
-    max-height: 12;
+    max-height: 13;  /* every command (11) plus the border */
     margin: 0 0 0 0;
     padding: 0 1;
     border: round ansi_bright_black;

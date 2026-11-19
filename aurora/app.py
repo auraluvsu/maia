@@ -236,12 +236,14 @@ class AuroraApp(App):
         super().__init__()
         self.cfg = cfg or load_config()
         self.engine = LlamaCli(self.cfg)
+        self.engine.on_exit = self._engine_exited
         self.memory = MemoryStore(self.cfg.memory_path)
         # Where memories come from. Past chats could be added as another source.
         self.memory_sources = [FactsSource(self.memory)] if self.cfg.memory else []
         self.model_name = Path(os.path.expanduser(self.cfg.model_path)).stem
         self.theme = "ansi-dark"  # use the terminal's own colors and background
         self._gen: Worker | None = None
+        self._booter: Worker | None = None
         self._pending: list[str] = []  # suggested facts waiting for /accept
 
     # ---- layout -------------------------------------------------------
@@ -260,7 +262,7 @@ class AuroraApp(App):
 
     async def on_mount(self) -> None:
         self.query_one("#prompt", PromptArea).focus()
-        self._boot()
+        self._booter = self._boot()
 
     async def on_unmount(self) -> None:
         await self.engine.stop()
@@ -271,8 +273,16 @@ class AuroraApp(App):
             self.cfg.system_prompt, self.memory_sources, self.cfg.memory_budget_chars
         )
 
+    @property
+    def _booting(self) -> bool:
+        return self._booter is not None and not self._booter.is_finished
+
+    def _reload(self, why: str) -> None:
+        """Restart llama cli, giving it the chat back; ``why`` opens the note after."""
+        self._booter = self._boot(reload=True, why=why)
+
     @work(exclusive=True, group="boot")
-    async def _boot(self, reload: bool = False) -> None:
+    async def _boot(self, reload: bool = False, why: str = "") -> None:
         """Start llama cli with the current memories; ``reload`` restarts a running one."""
         self._set_status(f"[yellow]◌[/] Loading Aurora…")
         restored = None
@@ -287,7 +297,7 @@ class AuroraApp(App):
                 self.engine.system_prompt = self._system_prompt()
                 await self.engine.start()
         except EngineError as e:
-            self._set_status(f"[red]●[/] {e}")
+            self._set_status(self._error_status(e))
             return
         self._set_status(f"[green]●[/] · Aurora")
         if reload and turns:
@@ -298,14 +308,47 @@ class AuroraApp(App):
                     else ""
                 )
                 await self._note(
-                    f"Memory updated and the model reloaded. It was given the last "
-                    f"{restored.kept} messages.{older}"
+                    f"{why} It was given the last {restored.kept} messages.{older}"
                 )
             else:
                 await self._note(
-                    "Memory updated and the model reloaded. It starts fresh: it no longer "
-                    "sees the messages above."
+                    f"{why} It starts fresh: it no longer sees the messages above."
                 )
+
+    # ---- llama cli ending on its own ----------------------------------------
+    @property
+    def _crashed(self) -> bool:
+        """llama cli ended without being asked to, and no restart is under way."""
+        return self.engine.exit_reason is not None and not self.engine.ready and not self._booting
+
+    def _error_status(self, e: EngineError | str) -> str:
+        hint = " · /reload to restart" if self.engine.exit_reason else ""
+        return f"[red]●[/] {e}{hint}"
+
+    def _engine_exited(self, reason: str) -> None:
+        # Called by the engine's exit watcher, outside any message handler.
+        self.call_later(self._report_exit, reason, self.engine.exit_details)
+
+    async def _report_exit(self, reason: str, details: str) -> None:
+        self._set_status(self._error_status(reason))
+        text = f"**{reason}.**"  # starts with the program name, kept lower-case
+        if details:  # no backticks inside, so the fence can't be closed early
+            text += "\n\n```text\n" + details.replace("`", "'") + "\n```"
+        text += (
+            "\n\nYour chat is kept. `/reload` starts the model again and gives it the "
+            "conversation so far."
+        )
+        await self._note(text)
+
+    def _refuse_not_ready(self) -> bool:
+        """Tell the user why the model can't take a turn now; False if it can."""
+        if self.engine.ready:
+            return False
+        if self._crashed:
+            self.notify(f"{self.engine.exit_reason}. Type /reload to restart it.", severity="error")
+        else:
+            self.notify("Model is still loading…", severity="warning")
+        return True
 
     async def _note(self, text: str) -> None:
         chat = self.query_one("#chat", VerticalScroll)
@@ -321,8 +364,7 @@ class AuroraApp(App):
         if isinstance(parsed, Invocation):
             await self._run_command(parsed)
             return
-        if not self.engine.ready:
-            self.notify("Model is still loading…", severity="warning")
+        if self._refuse_not_ready():
             return
         if self._generating:
             self.notify("Still generating (Ctrl+Q to stop)", severity="warning")
@@ -385,7 +427,7 @@ class AuroraApp(App):
         except EngineError as e:
             timer.stop()
             await widget.error(str(e))
-            self._set_status(f"[red]●[/] {e}")
+            self._set_status(self._error_status(e))
             return
         except asyncio.CancelledError:
             timer.stop()
@@ -406,12 +448,22 @@ class AuroraApp(App):
         else:
             self.notify("Nothing to stop (Ctrl+C to quit)")
 
+    def action_reload(self) -> None:
+        if self._booting:
+            self.notify("Model is already loading…", severity="warning")
+        elif self._generating:
+            self.notify("Still generating (Ctrl+Q to stop)", severity="warning")
+        else:
+            self._reload("The model was restarted.")
+
     async def action_commands_help(self) -> None:
         await self._note(help_markdown())
 
     # ---- memory -------------------------------------------------------
     def _can_reload(self) -> bool:
         """A reload restarts llama cli, so it must not interrupt loading or a reply."""
+        if self._crashed:
+            return True  # nothing to interrupt; the reload brings it back
         if not self.engine.ready:
             self.notify("Model is still loading…", severity="warning")
         elif self._generating:
@@ -428,7 +480,7 @@ class AuroraApp(App):
         elif self._can_reload():
             if self.memory.add(text):
                 self.notify("Remembered.")
-                self._boot(reload=True)
+                self._reload("Memory updated and the model reloaded.")
             else:
                 self.notify("Already remembered.", severity="warning")
 
@@ -497,7 +549,7 @@ class AuroraApp(App):
             self._pending = [f for i, f in enumerate(self._pending, 1) if i not in chosen]
             if added:
                 self.notify(f"Remembered {added}.")
-                self._boot(reload=True)
+                self._reload("Memory updated and the model reloaded.")
             else:
                 self.notify("Already remembered.", severity="warning")
 
@@ -517,11 +569,10 @@ class AuroraApp(App):
         elif self._can_reload():
             self.memory.forget(int(text))
             self.notify("Forgotten.")
-            self._boot(reload=True)
+            self._reload("Memory updated and the model reloaded.")
 
     async def action_regen(self) -> None:
-        if not self.engine.ready:
-            self.notify("Model is still loading…", severity="warning")
+        if self._refuse_not_ready():
             return
         if self._generating:
             self.notify("Still generating (Ctrl+Q to stop)", severity="warning")
