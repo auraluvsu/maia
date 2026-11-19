@@ -13,7 +13,7 @@ def last_note(app):
     return str(notes.last()._markdown) if notes else ""
 
 
-async def test_temp_shows_sets_and_restores_the_default(tmp_path):
+async def test_temp_shows_sets_and_restores_the_default_without_a_reload(tmp_path):
     env = Env(tmp_path)
     async with env.app.run_test(size=(100, 30)) as pilot:
         await boot(env, pilot)
@@ -24,15 +24,18 @@ async def test_temp_shows_sets_and_restores_the_default(tmp_path):
         await say(pilot, "hello")
         await settle(env, pilot)
         await say(pilot, "/temp 0.7")
-        await reloaded(env, pilot, 2)
-        assert flag(env.starts()[1], "--temp") == "0.7"
-        assert len(env.app.query(".user-row")) == 1  # chat kept
-        await wait_for(lambda: "last 2 messages" in last_note(env.app), pilot)
-        assert last_note(env.app).startswith("Temperature set to 0.7. The model was reloaded.")
+        await pilot.pause(0.2)
+        assert env.app.cfg.temperature == 0.7 and len(env.starts()) == 1  # no reload
+        await say(pilot, "next")
+        await settle(env, pilot)
+        assert env.requests()[-1][1]["temperature"] == 0.7  # sent with the message
 
         await say(pilot, "/temp default")
-        await reloaded(env, pilot, 3)
-        assert flag(env.starts()[2], "--temp") is None
+        await pilot.pause(0.2)
+        await say(pilot, "last")
+        await settle(env, pilot)
+        assert "temperature" not in env.requests()[-1][1]
+        assert len(env.starts()) == 1 and len(env.app.query(".user-row")) == 3
 
 
 async def test_bad_or_unchanged_values_do_not_reload(tmp_path):
@@ -83,9 +86,9 @@ async def test_settings_wait_for_a_reply_to_finish(tmp_path):
         await boot(env, pilot)
         await say(pilot, "slow one")
         await wait_for(lambda: env.app._generating, pilot)
-        await say(pilot, "/temp 0.5")
+        await say(pilot, "/reasoning off")  # needs a reload, so it waits
         await pilot.pause(0.3)
-        assert len(env.starts()) == 1 and env.app.cfg.temperature is None
+        assert len(env.starts()) == 1 and env.app.cfg.reasoning == "auto"
         await pilot.press("ctrl+q")
         await settle(env, pilot)
 

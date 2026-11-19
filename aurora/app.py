@@ -381,12 +381,22 @@ class ChatPicker(ModalScreen[str | None]):
         self.dismiss(None)
 
 
-# What the settings screen edits; changing any but show_stats reloads llama cli.
+# What the settings screen edits; changing any in RELOAD_FIELDS restarts the model.
+# Temperature and max tokens go with each message, so they apply at once.
 SETTINGS_FIELDS = (
     "temperature", "max_tokens", "reasoning", "system_prompt",
-    "show_stats", "high_contrast", "bell_on_reply",
+    "context_size", "low_vram", "show_stats", "high_contrast", "bell_on_reply",
 )
-RELOAD_FIELDS = ("temperature", "max_tokens", "reasoning", "system_prompt")
+RELOAD_FIELDS = ("reasoning", "system_prompt", "context_size", "low_vram")
+
+# Context sizes offered in /settings: (label, tokens). VRAM is for Gemma 4 E4B.
+CONTEXT_SIZES = (
+    ("8k tokens: least memory", 8192),
+    ("16k tokens", 16384),
+    ("32k tokens: recommended", 32768),
+    ("64k tokens", 65536),
+    ("model maximum: most memory", 0),
+)
 
 
 class SettingsScreen(ModalScreen[dict | None]):
@@ -427,6 +437,16 @@ class SettingsScreen(ModalScreen[dict | None]):
                     [("auto: the model decides", "auto"), ("on: always think first", "on"),
                      ("off: never think", "off")],
                     value=c.reasoning or "auto", allow_blank=False, id="reasoning",
+                )
+                yield Static("Context size", classes="label")
+                sizes = list(CONTEXT_SIZES)
+                if c.context_size not in [v for _, v in sizes]:
+                    sizes.append((f"{c.context_size} tokens (from the config file)", c.context_size))
+                yield Select(sizes, value=c.context_size, allow_blank=False, id="context_size")
+                yield Static("Low VRAM", classes="label")
+                yield Select(
+                    [("off", False), ("on: context in system RAM, slower", True)],
+                    value=c.low_vram, allow_blank=False, id="low_vram",
                 )
                 yield Static("Stats under replies", classes="label")
                 yield Select(
@@ -480,6 +500,8 @@ class SettingsScreen(ModalScreen[dict | None]):
             "max_tokens": int(tokens_text) if tokens_text else None,
             "reasoning": self.query_one("#reasoning", Select).value,
             "system_prompt": self.query_one("#system_prompt", TextArea).text.strip(),
+            "context_size": self.query_one("#context_size", Select).value,
+            "low_vram": self.query_one("#low_vram", Select).value,
             "show_stats": self.query_one("#show_stats", Select).value,
             "high_contrast": self.query_one("#high_contrast", Select).value,
             "bell_on_reply": self.query_one("#bell_on_reply", Select).value,
@@ -1075,9 +1097,12 @@ class AuroraApp(App):
 
     # ---- settings (/system, /temp, /reasoning, /model) -------------------
     def _apply_setting(self, attr: str, value: object, done: str) -> None:
-        """Set ``cfg.<attr>`` and reload so llama cli picks it up (chat kept)."""
+        """Set ``cfg.<attr>``, reloading if the model only reads it at start (chat kept)."""
         if getattr(self.cfg, attr) == value:
             self.notify(f"{done.removesuffix('.')}, already.")
+        elif attr not in RELOAD_FIELDS:  # sent with each message: applies at once
+            setattr(self.cfg, attr, value)
+            self.notify(done)
         elif self._can_reload():
             setattr(self.cfg, attr, value)
             self.notify(done)
