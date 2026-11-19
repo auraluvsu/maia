@@ -24,6 +24,8 @@ if TYPE_CHECKING:
     from .chats import Chat
 
 DEFAULT_PATH = Path.home() / ".local" / "share" / "aurora" / "memories.md"
+# Free-form Markdown the user writes about themselves (see AboutSource).
+ABOUT_PATH = DEFAULT_PATH.with_name("about-me.md")
 MAX_FACT_CHARS = 200
 MAX_SUGGESTIONS = 5
 
@@ -103,6 +105,59 @@ class MemoryStore:
 class MemorySource(Protocol):
     def prompt_block(self, budget_chars: int) -> str:
         """Text to add to the system prompt, at most ``budget_chars`` long ('' for none)."""
+
+
+ABOUT_HEADER = (
+    "About the user, in their own words. Keep it in mind and use it when relevant."
+)
+ABOUT_BUDGET = 6000
+CUT_MARKER = "\n\n[… the rest of about-me.md was left out: it is longer than Aurora passes on]"
+
+
+class AboutSource:
+    """``about-me.md``: whatever the user wrote about themselves, given to the model as is.
+
+    Unlike remembered facts it is never re-ranked, trimmed to the newest, or rewritten by
+    Aurora; only text beyond its own budget is cut, with a marker saying so.
+    """
+
+    def __init__(self, path: Path | str = ABOUT_PATH, budget_chars: int = ABOUT_BUDGET) -> None:
+        self.path = Path(os.path.expanduser(str(path)))
+        self.budget_chars = budget_chars
+
+    def read(self) -> str:
+        try:
+            return self.path.read_text(encoding="utf-8").strip()
+        except (FileNotFoundError, IsADirectoryError):
+            return ""
+
+    def write(self, text: str) -> None:
+        """Replace the file's text, atomically (used by the in-app editor)."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".about-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text.strip() + "\n" if text.strip() else "")
+            os.replace(tmp, self.path)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+
+    def fits(self, budget_chars: int | None = None) -> bool:
+        text = self.read()
+        return len(ABOUT_HEADER) + 2 + len(text) <= (budget_chars or self.budget_chars)
+
+    def prompt_block(self, budget_chars: int) -> str:
+        text = self.read()
+        if not text:
+            return ""
+        room = budget_chars - len(ABOUT_HEADER) - 2
+        if len(text) > room:
+            keep = room - len(CUT_MARKER)
+            if keep <= 0:
+                return ""
+            text = text[:keep].rstrip() + CUT_MARKER
+        return ABOUT_HEADER + "\n\n" + text
 
 
 class FactsSource:

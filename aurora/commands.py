@@ -58,6 +58,7 @@ COMMANDS: tuple[Command, ...] = (
     Command("settings", "See and change settings in one place", "settings", aliases=("config",)),
     Command("remember", "Remember a fact about you for future chats", "remember", args="<fact>"),
     Command("memories", "List what Aurora remembers", "memories"),
+    Command("about", "Write what the model should always know about you", "about"),
     Command("forget", "Forget a remembered fact by its number", "forget", args="<number>"),
     Command("chats", "Browse, resume or delete saved chats", "chats", aliases=("sessions", "history")),
     Command("resume", "Bring back a saved chat", "resume", args="<chat>"),

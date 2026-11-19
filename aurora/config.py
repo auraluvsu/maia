@@ -39,6 +39,8 @@ class Config:
     # Long-term memory: facts about you, added to the system prompt at start-up.
     memory: bool = True
     memory_path: str = field(default_factory=lambda: str(_memory.DEFAULT_PATH))
+    # Free-form Markdown about you, given to the model as written (edit it with /about).
+    about_path: str = field(default_factory=lambda: str(_memory.ABOUT_PATH))
     memory_budget_chars: int = 1200  # most the facts may add to the system prompt
     # Summarize finished chats (in the background) and give recent summaries to the
     # model in later chats, within their own share of the system prompt.

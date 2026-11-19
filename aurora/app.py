@@ -55,7 +55,9 @@ from .engine import EngineError, LlamaCli, Timings
 from .history import build as build_history, format_turns
 from .chats import Chat, ChatStore
 from .memory import (
+    ABOUT_HEADER,
     SUMMARY_PROMPT,
+    AboutSource,
     ChatSummarySource,
     FactsSource,
     MemoryStore,
@@ -489,6 +491,66 @@ class SettingsScreen(ModalScreen[dict | None]):
             self.action_submit(event.button.id == "save")
 
 
+class AboutScreen(ModalScreen[str | None]):
+    """Edit about-me.md in the app. Dismisses with the new text (Save) or None (Esc)."""
+
+    BINDINGS = [
+        # Priority: the text area would otherwise keep Esc and Ctrl+S for itself.
+        Binding("escape", "cancel", "Cancel", show=False, priority=True),
+        Binding("ctrl+s", "save", "Save", show=False, priority=True),
+    ]
+
+    def __init__(self, source: AboutSource) -> None:
+        super().__init__()
+        self.source = source
+
+    def compose(self) -> ComposeResult:
+        where = str(self.source.path).replace(str(Path.home()), "~", 1)
+        with Vertical(id="about"):
+            yield Static("About you", id="about-title")
+            yield Static(
+                "Anything the model should always know about you: who you are, what you "
+                "work on, how you like answers. Plain text or Markdown; paste freely.",
+                id="about-intro",
+            )
+            yield TextArea(self.source.read(), id="about-text", soft_wrap=True)
+            yield Static("", id="about-count")
+            with Horizontal(id="about-buttons"):
+                yield Button("Save", id="about-save", variant="primary")
+                yield Button("Cancel", id="about-cancel")
+            yield Static(f"Ctrl+S saves · Esc cancels · saved in {where}", id="about-help")
+
+    def on_mount(self) -> None:
+        self._count()
+        area = self.query_one("#about-text", TextArea)
+        area.focus()
+        area.move_cursor(area.document.end)
+
+    def on_text_area_changed(self, event: TextArea.Changed) -> None:
+        self._count()
+
+    def _count(self) -> None:
+        n = len(self.query_one("#about-text", TextArea).text.strip())
+        room = self.source.budget_chars - len(ABOUT_HEADER) - 2
+        label = self.query_one("#about-count", Static)
+        if n > room:
+            label.update(f"{n} / {room} characters: the model gets the first {room}")
+            label.add_class("over")
+        else:
+            label.update(f"{n} / {room} characters")
+            label.remove_class("over")
+
+    def action_save(self) -> None:
+        self.dismiss(self.query_one("#about-text", TextArea).text)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.action_save() if event.button.id == "about-save" else self.action_cancel()
+
+
 class UserMessage(Horizontal):
     """Your message: a bubble pushed to the right edge (plain text, not Markdown)."""
 
@@ -593,9 +655,10 @@ class AuroraApp(App):
         self.chats = ChatStore(self.cfg.chats_path)
         self.chat: Chat | None = None  # the conversation on screen, once saved
         # Where memories come from: facts about you, and summaries of past chats.
-        self.memory_sources: list = (
-            [FactsSource(self.memory, self._memory_query)] if self.cfg.memory else []
-        )
+        self.about = AboutSource(self.cfg.about_path)
+        self.facts = FactsSource(self.memory, self._memory_query)
+        # about-me.md first: it is what you chose to say, then what was remembered.
+        self.memory_sources: list = [self.about, self.facts] if self.cfg.memory else []
         if self.cfg.memory:
             self.memory_sources.append(
                 ChatSummarySource(
@@ -1147,6 +1210,28 @@ class AuroraApp(App):
             setattr(self.cfg_defaults, key, value)
         return True
 
+    def action_about(self) -> None:
+        self.push_screen(AboutScreen(self.about), self._about_done)
+
+    def _about_done(self, text: str | None) -> None:
+        if text is None:
+            return
+        if text.strip() == self.about.read():
+            self.notify("No changes.")
+            return
+        try:
+            self.about.write(text)
+        except OSError as e:
+            self.notify(f"Could not save: {e}", severity="error")
+            return
+        if not self.cfg.memory:
+            self.notify("Saved, but memory = false, so the model won't see it.", severity="warning")
+        elif self._crashed or (self.engine.ready and not self._generating and not self._booting):
+            self.notify("Saved.")
+            self._reload("About you updated. The model was reloaded.")
+        else:
+            self.notify("Saved. Type /reload to give it to the model now.")
+
     async def action_commands_help(self) -> None:
         await self._note(help_markdown())
 
@@ -1252,7 +1337,7 @@ class AuroraApp(App):
         rows = "\n".join(f"{i}. {f}" for i, f in enumerate(facts, 1))
         fit = ""
         if self.memory_sources:
-            block = self.memory_sources[0].prompt_block(self.cfg.memory_budget_chars)
+            block = self.facts.prompt_block(self.cfg.memory_budget_chars)
             shown = sum(1 for line in block.splitlines() if line.startswith("- "))
             if shown < len(facts):
                 fit = (
