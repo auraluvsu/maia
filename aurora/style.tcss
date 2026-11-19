@@ -110,7 +110,7 @@ Markdown {
 #prompt {
     height: auto;
     min-height: 3;
-    max-height: 13;  /* every command (11) plus the border */
+    max-height: 12;
     border: round ansi_bright_black;
     background: ansi_default;
 }
