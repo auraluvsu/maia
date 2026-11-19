@@ -18,6 +18,7 @@ from textual.widgets import Collapsible, Footer, Markdown, OptionList, Static, T
 from textual.widgets.option_list import Option
 from textual.worker import Worker, WorkerCancelled
 
+from . import clipboard
 from .commands import (
     COMMANDS,
     Command,
@@ -268,6 +269,8 @@ class AuroraApp(App):
         Binding("ctrl+c", "quit", "Quit", priority=True, show=False),
         Binding("ctrl+q", "stop", "Stop", priority=True, show=False),
         Binding("ctrl+l", "clear", "Clear", show=False),
+        # Priority, so it wins over the message box's redo (undo stays on Ctrl+Z).
+        Binding("ctrl+y", "copy", "Copy reply", priority=True, show=False),
     ]
 
     def __init__(self, cfg: Config | None = None) -> None:
@@ -610,6 +613,24 @@ class AuroraApp(App):
             self.model_name = model_label(path, aliases)
             self.notify(f"Switching to {self.model_name}…")
             self._reload(f"Switched to {self.model_name}.")
+
+    async def action_copy(self) -> None:
+        """Copy the last finished reply's Markdown (no thinking, no UI) to the clipboard."""
+        if self._generating:
+            self.notify("Wait for the reply to finish (or Ctrl+Q to stop it).", severity="warning")
+            return
+        replies = [text for role, text in self.history() if role == "assistant" and text.strip()]
+        if not replies:
+            self.notify("No reply to copy yet.", severity="warning")
+            return
+        how = await clipboard.copy(replies[-1], self.copy_to_clipboard)
+        if how == "terminal":
+            self.notify(
+                "Sent the last reply to your terminal's clipboard. If it isn't there, install "
+                "wl-clipboard (Wayland) or xclip (X11)."
+            )
+        else:
+            self.notify("Copied the last reply.")
 
     async def action_commands_help(self) -> None:
         await self._note(help_markdown())
