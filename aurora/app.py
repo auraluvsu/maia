@@ -56,6 +56,7 @@ from .history import build as build_history, format_turns
 from .chats import Chat, ChatStore
 from .memory import (
     SUMMARY_PROMPT,
+    AboutSource,
     ChatSummarySource,
     FactsSource,
     MemoryStore,
@@ -593,9 +594,10 @@ class AuroraApp(App):
         self.chats = ChatStore(self.cfg.chats_path)
         self.chat: Chat | None = None  # the conversation on screen, once saved
         # Where memories come from: facts about you, and summaries of past chats.
-        self.memory_sources: list = (
-            [FactsSource(self.memory, self._memory_query)] if self.cfg.memory else []
-        )
+        self.about = AboutSource(self.cfg.about_path)
+        self.facts = FactsSource(self.memory, self._memory_query)
+        # about-me.md first: it is what you chose to say, then what was remembered.
+        self.memory_sources: list = [self.about, self.facts] if self.cfg.memory else []
         if self.cfg.memory:
             self.memory_sources.append(
                 ChatSummarySource(
@@ -1252,7 +1254,7 @@ class AuroraApp(App):
         rows = "\n".join(f"{i}. {f}" for i, f in enumerate(facts, 1))
         fit = ""
         if self.memory_sources:
-            block = self.memory_sources[0].prompt_block(self.cfg.memory_budget_chars)
+            block = self.facts.prompt_block(self.cfg.memory_budget_chars)
             shown = sum(1 for line in block.splitlines() if line.startswith("- "))
             if shown < len(facts):
                 fit = (
