@@ -65,3 +65,77 @@ async def test_memory_off_leaves_it_out(tmp_path):
     async with env.app.run_test(size=(100, 30)) as pilot:
         await boot(env, pilot)
         assert sys_prompt(env.starts()[0]) is None
+
+
+def editor(app):
+    from aurora.app import AboutScreen
+
+    return app.screen if isinstance(app.screen, AboutScreen) else None
+
+
+async def test_about_editor_saves_and_reloads_with_the_chat_kept(tmp_path):
+    from textual.widgets import TextArea
+
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "hello")
+        await settle(env, pilot)
+        await say(pilot, "/about")
+        await wait_for(lambda: editor(env.app), pilot)
+        area = editor(env.app).query_one("#about-text", TextArea)
+        assert area.text == "" and env.app.focused is area
+        area.load_text(SUMMARY)  # as if pasted
+        await pilot.pause(0.1)
+        assert "characters" in str(editor(env.app).query_one("#about-count").render())
+        await pilot.press("ctrl+s")
+        await reloaded(env, pilot, 2)
+        assert env.app.about.read() == SUMMARY
+        assert SUMMARY in sys_prompt(env.starts()[1])
+        assert len(env.app.query(".user-row")) == 1  # chat kept
+
+
+async def test_about_editor_shows_the_file_and_escape_changes_nothing(tmp_path):
+    from textual.widgets import TextArea
+
+    env = Env(tmp_path)
+    env.app.about.write(SUMMARY)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "/about")
+        await wait_for(lambda: editor(env.app), pilot)
+        area = editor(env.app).query_one("#about-text", TextArea)
+        assert area.text == SUMMARY
+        area.insert("\nmore")
+        await pilot.press("escape")
+        await wait_for(lambda: editor(env.app) is None, pilot)
+        await pilot.pause(0.2)
+        assert env.app.about.read() == SUMMARY and len(env.starts()) == 1
+
+
+async def test_saving_unchanged_text_does_not_reload(tmp_path):
+    env = Env(tmp_path)
+    env.app.about.write(SUMMARY)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "/about")
+        await wait_for(lambda: editor(env.app), pilot)
+        await pilot.press("ctrl+s")
+        await wait_for(lambda: editor(env.app) is None, pilot)
+        await pilot.pause(0.3)
+        assert len(env.starts()) == 1
+
+
+async def test_over_budget_text_is_flagged_in_the_editor(tmp_path):
+    from textual.widgets import TextArea
+
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "/about")
+        await wait_for(lambda: editor(env.app), pilot)
+        editor(env.app).query_one("#about-text", TextArea).load_text("x" * 7000)
+        await pilot.pause(0.1)
+        count = editor(env.app).query_one("#about-count")
+        assert count.has_class("over") and "the model gets the first" in str(count.render())
+        await pilot.press("escape")

@@ -295,3 +295,52 @@ SettingsScreen {
 #settings-buttons Button {
     margin: 0 1 0 0;
 }
+
+/* ---- about-me editor (/about) ----------------------------------------- */
+AboutScreen {
+    align: center middle;
+    background: ansi_default;
+}
+
+#about {
+    width: 90%;
+    max-width: 110;
+    height: 90%;
+    padding: 0 1;
+    border: round ansi_magenta;
+    background: ansi_default;
+}
+
+#about-title {
+    text-style: bold;
+    padding: 0 1;
+}
+
+#about-intro, #about-help, #about-count {
+    color: ansi_bright_black;
+    padding: 0 1;
+}
+
+#about-count.over {
+    color: ansi_red;
+    text-style: bold;
+}
+
+#about-text {
+    height: 1fr;
+    border: round ansi_bright_black;
+    background: ansi_default;
+}
+
+#about-text:focus {
+    border: round ansi_magenta;
+}
+
+#about-buttons {
+    height: auto;
+    padding: 0 1;
+}
+
+#about-buttons Button {
+    margin: 0 1 0 0;
+}
