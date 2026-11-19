@@ -32,7 +32,10 @@ _DEFAULT = ("default", "the value from your config file")
 
 COMMANDS: tuple[Command, ...] = (
     Command("help", "Show the available commands", "commands_help"),
-    Command("clear", "Clear the chat and the model's memory of it", "clear", key="Ctrl+L"),
+    Command(
+        "clear", "Start a new chat (the last one stays saved)", "clear", key="Ctrl+L",
+        aliases=("new",),
+    ),
     Command("stop", "Stop the reply that is generating", "stop", key="Ctrl+Q"),
     Command("regen", "Regenerate the last reply", "regen"),
     Command("copy", "Copy the last reply to the clipboard", "copy", key="Ctrl+Y"),

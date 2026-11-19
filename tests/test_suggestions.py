@@ -73,7 +73,7 @@ async def test_popup_rows_really_render_on_screen(tmp_path):
         screen = rendered(env.app)
         for name in ("/help", "/clear", "/stop", "/regen", "/copy", "/reload", "/temp [0-2]"):
             assert name in screen, name
-        assert "Clear the chat" in screen and "Ctrl+L" in screen
+        assert "Start a new chat" in screen and "Ctrl+L" in screen
 
 
 async def test_long_list_scrolls_to_the_highlight(tmp_path):
