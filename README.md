@@ -68,12 +68,19 @@ or generating.
 | `/temp [0-2]`   | Show or set the temperature                       |          |
 | `/reasoning [auto\|on\|off]` | Show or set whether the model thinks first |    |
 | `/model [name\|path]` | Show or switch the model (`[models]` names or a `.gguf` path) | |
+| `/settings`, `/config` | See the settings in use; change, apply and save them | |
 | `/remember <fact>` | Remember a fact about you for future chats     |          |
 | `/memories`     | List what Aurora remembers                        |          |
 | `/forget <number>` | Forget a remembered fact by its number         |          |
 | `/learn`        | Suggest facts worth remembering from this chat    |          |
 | `/accept <numbers\|all>` | Save suggested facts (e.g. `/accept 1 3`) |          |
 | `/quit`, `/exit`| Quit Aurora                                       | `Ctrl+C` |
+
+`/settings` shows the model, memory budget, extra flags and config file in use, and edits
+temperature, max tokens, reasoning, the system prompt and the stats line. **Apply** sets
+them for this session (reloading the model, chat kept); **Save** (`Ctrl+S`) also writes
+them to `config.toml`, changing only those keys and keeping your comments. A file that
+isn't valid TOML is never rewritten.
 
 `/system`, `/temp`, `/reasoning` and `/model` show the current value when given nothing,
 and accept `default` to go back to the value in your config file. A change reloads the
@@ -323,6 +330,6 @@ Roughly in the order planned:
 3. **Saved conversations.** Done: saved after every reply, `/chats` picker, `/resume`.
 4. **Sturdier turn detection.** Replace the idle-timer heuristic if a more reliable
    end-of-turn signal turns up (a sentinel or structured output mode).
-5. **Settings screen.** The settings commands exist; a modal to see and edit them together.
+5. **Settings screen.** Done (`/settings`).
 6. **A look in a real terminal.** Copy, scroll keys and reply stats are done; nothing has
    been checked by eye in the Hyprland terminal yet.
