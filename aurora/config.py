@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,6 +26,8 @@ class Config:
     max_tokens: int | None = None
     # "auto" follows the model's template; "on"/"off" force thinking on or off.
     reasoning: str = "auto"
+    # Short names for models, for /model: {"gemma" = "~/models/gemma.gguf"}
+    models: dict[str, str] = field(default_factory=dict)
     # Extra flags passed straight to `llama cli`, e.g. ["-c", "8192", "-ngl", "99"]
     cli_args: list[str] = field(default_factory=list)
     # Long-term memory: facts about you, added to the system prompt at start-up.
@@ -46,3 +49,52 @@ def load_config(path: Path = CONFIG_PATH) -> Config:
         if hasattr(cfg, key):
             setattr(cfg, key, value)
     return cfg
+
+
+# ---- settings changed from inside the app (/temp, /reasoning, /model) --------
+REASONING_MODES = ("auto", "on", "off")
+TEMPERATURE_RANGE = (0.0, 2.0)
+
+
+def parse_temperature(text: str) -> float:
+    """``/temp`` input: a number in range."""
+    text = text.strip().lower()
+    try:
+        value = float(text)
+    except ValueError:
+        raise ValueError(f"not a number: {text!r}") from None
+    low, high = TEMPERATURE_RANGE
+    if not low <= value <= high:  # also rejects nan and inf
+        raise ValueError(f"temperature must be between {low:g} and {high:g}")
+    return value
+
+
+def parse_reasoning(text: str) -> str:
+    mode = text.strip().lower()
+    if mode not in REASONING_MODES:
+        raise ValueError("reasoning must be one of " + ", ".join(REASONING_MODES))
+    return mode
+
+
+def resolve_model(text: str, aliases: dict[str, str]) -> str:
+    """``/model`` input: an alias from ``models`` or a path to an existing .gguf file.
+
+    Returns the path as given (``~`` kept, so it reads well); raises ValueError otherwise.
+    """
+    text = text.strip()
+    path = aliases.get(text, text)
+    full = os.path.expanduser(path)
+    if not os.path.isfile(full):
+        known = f" (aliases: {', '.join(sorted(aliases))})" if aliases else ""
+        raise ValueError(f"no such model file: {path}{known}")
+    if not full.endswith(".gguf"):
+        raise ValueError(f"not a .gguf file: {path}")
+    return path
+
+
+def model_label(path: str, aliases: dict[str, str]) -> str:
+    """A short name for a model path: its alias if it has one, else the file stem."""
+    for name, target in aliases.items():
+        if os.path.expanduser(target) == os.path.expanduser(path):
+            return name
+    return os.path.basename(path).removesuffix(".gguf")
