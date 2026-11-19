@@ -38,6 +38,7 @@ from .config import (
 )
 from .engine import EngineError, LlamaCli, Timings
 from .history import build as build_history, format_turns
+from .chats import Chat, ChatStore
 from .memory import FactsSource, MemoryStore, compose_system_prompt, parse_suggestions
 from .thinking import parse_reply
 
@@ -373,6 +374,9 @@ class AuroraApp(App):
         self._gen: Worker | None = None
         self._booter: Worker | None = None
         self._pending: list[str] = []  # suggested facts waiting for /accept
+        self.chats = ChatStore(self.cfg.chats_path)
+        self.chat: Chat | None = None  # the conversation on screen, once saved
+        self._save_failed = False
 
     # ---- layout -------------------------------------------------------
     def compose(self) -> ComposeResult:
@@ -569,6 +573,7 @@ class AuroraApp(App):
         finally:
             timer.stop()
             await agen.aclose()
+            self._save_chat()
             if self.engine.ready:
                 self._set_status(f"[green]●[/] · Aurora")
 
@@ -586,6 +591,24 @@ class AuroraApp(App):
             self.notify("Still generating (Ctrl+Q to stop)", severity="warning")
         else:
             self._reload("The model was restarted.")
+
+    # ---- saved chats ----------------------------------------------------------
+    def _save_chat(self) -> None:
+        """Save the conversation on screen; called after every reply."""
+        if not self.cfg.save_chats:
+            return
+        turns = self.history()
+        first = next((text for role, text in turns if role == "user"), None)
+        if first is None:
+            return
+        try:
+            if self.chat is None:
+                self.chat = self.chats.new(first, model=self.model_name)
+            self.chats.save(self.chat, turns)
+        except OSError as e:
+            if not self._save_failed:  # say it once, not after every reply
+                self._save_failed = True
+                self.notify(f"Could not save the chat: {e}", severity="error")
 
     # ---- argument suggestions -----------------------------------------------
     def argument_values(self, cmd: Command) -> list[tuple[str, str]]:
@@ -869,6 +892,7 @@ class AuroraApp(App):
             except WorkerCancelled:
                 pass
         await self.query_one("#chat", VerticalScroll).remove_children()
+        self.chat = None  # the next message starts a new saved chat
         if self.engine.ready:
             try:
                 await self.engine.clear()
