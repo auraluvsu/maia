@@ -107,12 +107,15 @@ them to one folder.
 
 ### The tools
 
+Revised in #36: instead of separate `list_files` and `grep` tools, the model runs real
+commands, which a small model already knows how to write. Read-only ones (`cat`, `rg`, `jq`,
+`sed -n`, `find`, `git log`…) run without asking; see the README's Tools section for the
+list and the flags that are refused.
+
 | Tool | What it does | Needs approval |
 |---|---|---|
-| `list_files(path, pattern)` | Lists files (glob) under the working directory | No |
 | `read_file(path, start_line, end_line)` | Reads a text file, up to a size cap, with line numbers | No (inside the working directory) |
-| `grep(pattern, path)` | Searches file contents (ripgrep if installed, else Python) | No |
-| `run_command(command)` | Runs a shell command in the working directory with a timeout; returns exit code and output (truncated) | **Yes, every time**, unless the command is on your allowlist |
+| `run_command(command)` | Runs a command without a shell, with a timeout; returns output and exit code (capped) | No for read-only commands; others **yes** (#37) |
 | `write_file(path, content)` | Creates or overwrites a file | **Yes**, after showing the content or a diff |
 | `edit_file(path, old, new)` | Replaces one exact snippet | **Yes**, after showing a diff |
 

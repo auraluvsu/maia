@@ -85,6 +85,8 @@ or generating.
 | `/temp [0-2]`   | Show or set the temperature                       |          |
 | `/reasoning [auto\|on\|off]` | Show or set whether the model thinks first |    |
 | `/model [name\|path]` | Show or switch the model (`[models]` names or a `.gguf` path) | |
+| `/tools [off\|read]` | Show or set the model's tools (below)           |          |
+| `/permissions [revoke <n>]` | List or revoke folders the tools may always read | |
 | `/settings`, `/config` | See the settings in use; change, apply and save them | |
 | `/remember <fact>` | Remember a fact about you for future chats     |          |
 | `/memories`     | List what Aurora remembers                        |          |
@@ -136,6 +138,37 @@ model with the chat restored. It lasts for this session; the config file is neve
 - To send a message that is *exactly* a command word, start it with `//`: `//clear`
   sends the text `/clear`.
 
+## Tools
+
+The model can look at files in the folder you started Aurora in (the *project folder*). With
+`tools = "read"` (the default) it can:
+
+- **read files:** `read_file`, with line numbers, 400 lines at a time;
+- **run read-only commands:** `cat head tail wc ls tree file stat du find fd grep rg jq sed sort
+  uniq cut tr column diff`, and `git` `status log diff show blame branch rev-list rev-parse
+  ls-files shortlog describe`. Pipes between them work (`cat data.json | jq .name`).
+
+Ask things like "what does this project depend on?", "where is `main` defined?" or "what
+changed in the last commit?". Each tool call shows in the reply as a line, e.g. `ran rg -n
+main (3 lines)`, which opens to show exactly what the model was given.
+
+What keeps it read-only:
+
+- **No shell.** The command is split into words and run directly. `;`, `&&`, `>`, variables
+  and `$(...)` don't exist, so they can't sneak anything in.
+- **Flags are checked, not just names.** `sed -i`, `sed` scripts with `w` or `e`, `find -exec`
+  or `-delete`, `fd -x`, `rg --pre`, `sort -o`, `tree -o`, `uniq in out` and git writing
+  options are refused, as are `awk`, `tee` and anything not on the list. The model is told why.
+- **Outside the project folder, it asks.** Any path that leads out, through `..` or a
+  symlink too, opens a prompt: `o` allow once, `a` always (remembered for that folder in
+  `~/.local/share/aurora/permissions.json`), `n` or `Esc` deny. `/permissions` lists what you
+  allowed; `/permissions revoke 1` takes it back.
+- **Limits.** Commands stop after 30 s, the model gets at most about 3k tokens of output per
+  call, and after 10 tool calls in a row it has to answer. `Ctrl+Q` stops everything.
+
+`/tools off` (or `/settings`) turns them off. Tool lines are saved with the chat and come
+back with `/resume`. Writing files and running other commands are planned (#37, #38).
+
 ## Memory
 
 Aurora can remember facts about you between sessions.
@@ -174,6 +207,8 @@ Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
 | `reasoning`      | `"auto"`                     | `-rea`: `auto`, `on`, or `off` (hide thinking)       |
 | `context_size`   | `32768`                      | `-c`, in tokens; `0` is the model's maximum (more VRAM) |
 | `low_vram`       | `false`                      | `-nkvo`: keep the context in system RAM (slower)     |
+| `tools`          | `"read"`                     | The model's tools: `"read"` or `"off"` (see Tools)    |
+| `permissions_path` | `~/.local/share/aurora/permissions.json` | Folders the tools may always read     |
 | `cli_args`       | `[]`                         | Extra `llama server` flags, e.g. `["-ngl", "99"]`    |
 | `models`         | `{}`                         | Names for `/model`: `[models]` then `small = "~/m/small.gguf"` |
 | `show_stats`     | `true`                       | A dim line under each reply: tokens, speed, time     |
@@ -231,6 +266,8 @@ memories) is read once at start, before the first message.
 | `aurora/memory.py`    | `MemoryStore` (the facts file), `MemorySource` / `compose_system_prompt()`, `parse_suggestions()` (pure) |
 | `aurora/history.py`   | `build()`: the chat as a budgeted transcript to restore after a reload (pure) |
 | `aurora/thinking.py`  | `parse_reply()`: split raw text into thinking and answer, hiding half-received markers |
+| `aurora/tools.py`     | The model's tools: `read_file`, `run_command` (no shell, read-only check), the workspace and its permission checks (no UI) |
+| `aurora/permissions.py` | Folders you allowed the tools to read, in `permissions.json`              |
 | `aurora/config.py`    | `Config` dataclass and TOML loading                                         |
 | `aurora/style.tcss`   | Styles: terminal colors (`ansi_*`), transparent background, bubbles         |
 
