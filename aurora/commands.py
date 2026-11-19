@@ -187,6 +187,9 @@ def help_markdown() -> str:
         "",
         "`Enter` send · `Ctrl+J` new line · `Ctrl+Q` stop · `Ctrl+L` clear · `Ctrl+Y` copy reply · `Ctrl+C` quit",
         "",
+        "`PageUp`/`PageDown` scroll the chat · `Ctrl+Home`/`Ctrl+End` top/bottom · "
+        "`Esc` (empty box) reads the chat: `j`/`k` scroll, `g`/`G` top/bottom, `[`/`]` messages, `i` back",
+        "",
         "Type `/` to see suggestions: `↑`/`↓` or `Ctrl+K`/`Ctrl+J` choose, `Tab` complete, `Enter` run, `Esc` close.",
         "After a command and a space, the list offers its values (`/reasoning `, `/forget `, `/model ` …).",
     ]

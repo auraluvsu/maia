@@ -53,6 +53,8 @@ ad357dc Add README with architecture, config and next steps
 ## Keys
 
 `Enter` send · `Ctrl+J` newline · `Ctrl+Q` stop · `Ctrl+L` clear · `Ctrl+Y` copy last reply · `Ctrl+C` quit
+· `PageUp`/`PageDown`, `Ctrl+Home`/`Ctrl+End` scroll the chat · `Esc` (empty box) focuses the chat
+(`ChatLog`: `j`/`k`, `g`/`G`, `[`/`]`, `i` back), #7. Streaming follows only when at the bottom.
 
 Slash commands (typed in the message box, never sent to the model): `/help`, `/clear`,
 `/stop`, `/regen`, `/copy`, `/reload`, `/system`, `/temp`, `/reasoning`, `/model`, `/remember`, `/memories`, `/forget`, `/learn`, `/accept`, `/quit` (alias `/exit`). `//text` sends a literal leading slash.
@@ -101,7 +103,7 @@ The footer only shows the `^p palette` hint; shortcuts are listed by `/help`.
 3. **Saved conversations** with a picker (pairs with the past-chats memory source).
 4. **Sturdier turn detection.** Done for Linux (#1): a pause after a blockquote's `>` no
    longer ends the turn. Elsewhere timing alone still decides.
-5. **Polish and a real-terminal pass:** timing/token stats, scroll keys (copy is done: #8, `aurora/clipboard.py`),
+5. **Polish and a real-terminal pass:** timing/token stats (copy #8 and scroll keys #7 are done),
    and a visual check in the Hyprland terminal (nothing has been looked at by eye yet).
 
 ## How to resume
