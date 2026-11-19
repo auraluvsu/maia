@@ -221,16 +221,19 @@ def _suggestion_text(m: Suggestion, value_width: int = 0) -> Text:
 
 
 def format_stats(timings: Timings | None, first: float, last: float) -> str:
-    """The line under a reply, e.g. "~212 tokens · 88.8 t/s · 2.6 s · prompt 141 t/s".
+    """The line under a reply, e.g. "212 tokens · 88.8 t/s · 2.6 s · prompt 141 t/s".
 
-    llama cli reports speeds but not counts, so tokens are estimated from the
-    generation speed and how long output kept coming.
+    The server counts the tokens. Without a count (an older server), they are
+    estimated from the generation speed and how long output kept coming.
     """
     parts = []
-    if timings is not None and timings.generation_tps > 0:
+    if timings is not None and timings.tokens:
+        parts.append(f"{timings.tokens} tokens")
+    elif timings is not None and timings.generation_tps > 0:
         tokens = round(timings.generation_tps * max(0.0, last - first))
         if tokens:
             parts.append(f"~{tokens} tokens")
+    if timings is not None and timings.generation_tps > 0:
         parts.append(f"{timings.generation_tps:.1f} t/s")
     parts.append(f"{last:.1f} s")
     if timings is not None and timings.prompt_tps > 0:
