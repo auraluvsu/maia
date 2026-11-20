@@ -29,6 +29,7 @@ from typing import Protocol
 import httpx
 
 from .config import Config
+from .models import args_for
 
 # The model's thinking is streamed separately by the server. The app's thinking
 # parser (thinking.py) reads it between these markers, as llama cli used to print it.
@@ -77,7 +78,8 @@ def server_program(cfg: Config) -> list[str]:
 
 def build_command(cfg: Config, socket_path: str) -> list[str]:
     """The server's command line. Per-message settings (temperature, length) go with
-    each request instead, and ``cli_args`` come last so they can override anything."""
+    each request instead. ``cli_args`` come next, then the loaded model's own ``args``
+    from ``[models]``, so the most specific flag wins."""
     cmd = server_program(cfg)
     cmd += ["-m", os.path.expanduser(cfg.model_path), "--no-webui", "--host", socket_path]
     cmd += ["-np", str(SLOTS), "-kvu"]  # the slots share one context pool
@@ -87,7 +89,7 @@ def build_command(cfg: Config, socket_path: str) -> list[str]:
         cmd.append("-nkvo")  # the context lives in system RAM instead of VRAM
     if cfg.reasoning:
         cmd += ["-rea", cfg.reasoning]
-    return cmd + list(cfg.cli_args)
+    return cmd + list(cfg.cli_args) + args_for(cfg.model_path, cfg.models)
 
 
 def describe_exit(code: int | None) -> str:

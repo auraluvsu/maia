@@ -293,3 +293,16 @@ async def test_model_offers_named_models_and_a_click_completes(tmp_path):
         box(env.app).action_select()
         await pilot.pause(0.1)
         assert prompt(env.app).text == "/model big"
+
+
+async def test_model_also_offers_models_found_on_disk(tmp_path):
+    env = Env(tmp_path)
+    folder = tmp_path / "models"
+    folder.mkdir()
+    (folder / "found-Q4.gguf").write_bytes(b"x")
+    env.app.cfg.model_dirs = [str(folder)]
+    env.app.cfg.models = {"tiny": "/m/tiny.gguf"}
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await type_text(pilot, "/model ")
+        assert shown_values(env.app) == ["default", "tiny", "found-Q4"]
