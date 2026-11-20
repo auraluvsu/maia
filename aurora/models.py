@@ -128,7 +128,7 @@ def _tilde(path: Path) -> str:
 
 def catalog(table: dict, dirs: list[Path]) -> list[Model]:
     """Your named models, then every other model found on disk (one entry per file)."""
-    named = named_models(table)
+    named = sorted(named_models(table), key=lambda m: m.name.casefold())
     taken = {_expand(m.path) for m in named}
     names = {m.name.casefold() for m in named}
     rest = [
@@ -149,6 +149,19 @@ def find(text: str, models: list[Model]) -> Model | None:
             return m
     real = _expand(text)
     return next((m for m in models if _expand(m.path) == real), None)
+
+
+def size_label(path: str) -> str:
+    """The file's size, like "21.2 GB" (all parts of a split model), or "" if unknown."""
+    full = Path(os.path.expanduser(path))
+    parts = [full]
+    if _SHARD.search(full.stem):
+        parts = sorted(full.parent.glob(_SHARD.sub("", full.stem) + "-*-of-*.gguf"))
+    try:
+        total = sum(p.stat().st_size for p in parts)
+    except OSError:
+        return ""
+    return f"{total / 1e9:.1f} GB" if total >= 1e8 else f"{total / 1e6:.0f} MB"
 
 
 def args_for(path: str, table: dict) -> list[str]:

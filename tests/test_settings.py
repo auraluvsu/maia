@@ -112,7 +112,7 @@ async def test_model_switches_by_path_or_name_and_back(tmp_path):
 
         await say(pilot, "/model")
         await wait_for(lambda: "**Model:** tiny" in last_note(env.app), pilot)
-        assert "- `tiny`: " in last_note(env.app) and "(loaded)" in last_note(env.app)
+        assert "- `tiny`: " in last_note(env.app) and "**loaded**" in last_note(env.app)
 
         await say(pilot, "/model default")
         await reloaded(env, pilot, 3)
@@ -129,3 +129,37 @@ async def test_model_refuses_missing_files_and_the_loaded_one(tmp_path):
         await say(pilot, f"/model {env.app.cfg.model_path}")
         await pilot.pause(0.3)
         assert len(env.starts()) == 1
+
+
+async def test_model_lists_found_models_and_switches_with_their_flags(tmp_path):
+    env = Env(tmp_path)
+    folder = tmp_path / "models"
+    folder.mkdir()
+    (folder / "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf").write_bytes(b"x" * 2_000_000)
+    (folder / "mmproj-BF16.gguf").write_bytes(b"x")
+    (folder / "gemma-Q4.gguf").write_bytes(b"x")
+    env.app.cfg.model_dirs = [str(folder)]
+    env.app.cfg.models = {
+        "qwen": {"path": str(folder / "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"),
+                 "args": ["--cpu-moe", "-fa", "on"]},
+        "broken": {"args": []},
+    }
+    async with env.app.run_test(size=(100, 30)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "/model")
+        await wait_for(lambda: "Found on this machine" in last_note(env.app), pilot)
+        note = last_note(env.app)
+        assert "- `qwen`: 2 MB, flags `--cpu-moe -fa on`" in note
+        assert "- `gemma-Q4`" in note and "mmproj" not in note
+        assert "Qwen3.6" not in note.split("Found on this machine")[1]  # named, not repeated
+        assert "broken needs a path" in note
+
+        await say(pilot, "/model GEMMA-q4")  # found models switch by file name, any case
+        await reloaded(env, pilot, 2)
+        assert flag(env.starts()[1], "-m") == str(folder / "gemma-Q4.gguf")
+        assert "--cpu-moe" not in env.starts()[1]
+
+        await say(pilot, "/model qwen")
+        await reloaded(env, pilot, 3)
+        assert env.starts()[2][-3:] == ["--cpu-moe", "-fa", "on"]
+        assert env.app.model_name == "qwen"

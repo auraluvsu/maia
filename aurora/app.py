@@ -69,6 +69,7 @@ from .memory import (
     parse_suggestions,
     parse_summary,
 )
+from .models import Model, problems, size_label
 from .permissions import Permissions
 from .thinking import parse_reply
 
@@ -1242,8 +1243,8 @@ class AuroraApp(App):
             return every + [(str(i), _snippet(f)) for i, f in enumerate(self._pending, 1)]
         if cmd.name == "model":
             return [
-                (name, "loaded" if name == self.model_name else path)
-                for name, path in sorted(self.cfg.models.items())
+                (m.name, "loaded" if self._is_loaded(m) else size_label(m.path) or m.path)
+                for m in model_catalog(self.cfg)
             ]
         return []
 
@@ -1354,24 +1355,44 @@ class AuroraApp(App):
         value = self.cfg_defaults.system_prompt if text.lower() == "default" else text
         self._apply_setting("system_prompt", value, "System prompt updated.")
 
+    def _is_loaded(self, model: Model) -> bool:
+        return os.path.realpath(os.path.expanduser(model.path)) == os.path.realpath(
+            os.path.expanduser(self.cfg.model_path)
+        )
+
+    def _model_row(self, m: Model) -> str:
+        bits = [b for b in (size_label(m.path),) if b]
+        if m.args:
+            bits.append("flags `" + " ".join(m.args) + "`")
+        if self._is_loaded(m):
+            bits.append("**loaded**")
+        return f"- `{m.name}`" + (f": {', '.join(bits)}" if bits else "")
+
     async def action_model(self, text: str) -> None:
         aliases = self.cfg.models
         if not text:
-            rows = "\n".join(
-                f"- `{name}`: {path}" + (" (loaded)" if name == self.model_name else "")
-                for name, path in sorted(aliases.items())
-            )
-            known = (
-                f"\n\n**Named models** (`[models]` in the config file):\n\n{rows}"
-                if rows
-                else "\n\nName models in the config file to switch by name:\n"
-                "`[models]` then `small = \"~/models/small.gguf\"`."
-            )
-            await self._note(
-                f"**Model:** {self.model_name}\n\n`{self.cfg.model_path}`{known}\n\n"
+            known = model_catalog(self.cfg)
+            named = [self._model_row(m) for m in known if m.named]
+            found = [self._model_row(m) for m in known if not m.named]
+            parts = [f"**Model:** {self.model_name}\n\n`{self.cfg.model_path}`"]
+            if named:
+                parts.append("**Your models** (`[models]` in the config file):\n\n"
+                             + "\n".join(named))
+            if found:
+                parts.append("**Found on this machine:**\n\n" + "\n".join(found))
+            if not known:
+                parts.append(
+                    "No other models found. Download one with `llama server -hf <repo>`, "
+                    "or list folders with `.gguf` files in `model_dirs`."
+                )
+            if bad := problems(aliases):
+                parts.append("**Skipped:** " + "; ".join(bad) + ".")
+            parts.append(
                 "`/model <name or path>` switches, `/model default` goes back to the one "
-                "in your config file."
+                "in your config file. Give a model its own flags with a `[models.<name>]` "
+                "table (see the README)."
             )
+            await self._note("\n\n".join(parts))
             return
         try:
             path = (

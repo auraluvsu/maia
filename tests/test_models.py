@@ -10,6 +10,7 @@ from aurora.models import (
     hf_cache,
     named_models,
     problems,
+    size_label,
 )
 
 
@@ -116,3 +117,12 @@ def test_cache_folders_follow_the_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
     monkeypatch.setenv("LLAMA_CACHE", str(tmp_path / "llama"))
     assert default_dirs() == [tmp_path / "hub", tmp_path / "llama"]
+
+
+def test_size_label_adds_up_split_models(tmp_path):
+    (tmp_path / "one.gguf").write_bytes(b"x" * 3_000_000)
+    for i in (1, 2):
+        (tmp_path / f"big-0000{i}-of-00002.gguf").write_bytes(b"x" * 100_000_000)
+    assert size_label(str(tmp_path / "one.gguf")) == "3 MB"
+    assert size_label(str(tmp_path / "big-00001-of-00002.gguf")) == "0.2 GB"
+    assert size_label(str(tmp_path / "missing.gguf")) == ""
