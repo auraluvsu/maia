@@ -84,7 +84,7 @@ or generating.
 | `/system [text]` | Show or replace the system prompt                |          |
 | `/temp [0-2]`   | Show or set the temperature                       |          |
 | `/reasoning [auto\|on\|off]` | Show or set whether the model thinks first |    |
-| `/model [name\|path]` | Show or switch the model (`[models]` names or a `.gguf` path) | |
+| `/model [name\|path]` | List every model (named and downloaded) or switch to one (see Models) | |
 | `/tools [off\|read]` | Show or set the model's tools (below)           |          |
 | `/permissions [revoke <n>]` | List or revoke folders the tools may always read | |
 | `/settings`, `/config` | See the settings in use; change, apply and save them | |
@@ -169,6 +169,45 @@ What keeps it read-only:
 `/tools off` (or `/settings`) turns them off. Tool lines are saved with the chat and come
 back with `/resume`. Writing files and running other commands are planned (#37, #38).
 
+## Models
+
+`/model` lists every model Aurora can switch to: the ones you named in the config file,
+then every `.gguf` model it finds on this machine, with sizes and the loaded one marked.
+It looks in:
+
+- **The Hugging Face cache** (`~/.cache/huggingface/hub`, or `HF_HUB_CACHE` / `HF_HOME`).
+  This is where `llama server -hf <repo>` downloads go, so anything you've run that way shows up.
+- **llama.cpp's cache** (`~/.cache/llama.cpp`, or `LLAMA_CACHE`).
+- **Any folders in `model_dirs`**, e.g. `model_dirs = ["~/models"]`.
+
+`mmproj` files (vision add-ons) are skipped, and a split model shows once. Switch with
+`/model <name>`: a found model's name is its file name without `.gguf`, in any case. Type
+`/model ` and a space for the list.
+
+### A model with its own flags
+
+Some models need their own `llama server` flags. A `[models.<name>]` table gives a model a
+short name and flags that are added only when it's loaded. They go after `cli_args`, so they
+win. For example, Qwen3.6-35B-A3B is a mixture-of-experts model: keeping its expert weights in
+system RAM (`-ot ...=CPU`, or `--cpu-moe`) lets it run beside an 8 GB GPU, at about 3.6 GB of VRAM:
+
+```toml
+[models.qwen]
+path = "~/.cache/huggingface/hub/models--unsloth--Qwen3.6-35B-A3B-GGUF/snapshots/a483e9e6cbd595906af30beda3187c2663a1118c/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
+args = ["-ngl", "99", "-ot", '\.ffn_.*_exps\.=CPU', "-fa", "on",
+        "--cache-type-k", "q8_0", "--cache-type-v", "q8_0"]
+```
+
+- **Quoting:** put the `-ot` pattern in single quotes, so TOML keeps the backslashes as
+  written.
+- **Flags Aurora already passes:** don't add `-c` (use `context_size`), `--jinja` (on by
+  default) or `-hf`/`-m` (`path` is the file). `/model` shows each model's path, and
+  `/model qwen` then loads it with those flags.
+- **The default model:** to start with it every time, set `model_path` to the same path.
+  Its flags still apply, because they follow the file.
+- **Thinking:** Qwen thinks before answering, sometimes for a long time. `/reasoning off`
+  skips it.
+
 ## Memory
 
 Aurora can remember facts about you between sessions.
@@ -212,7 +251,8 @@ Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
 | `tools`          | `"read"`                     | The model's tools: `"read"` or `"off"` (see Tools)    |
 | `permissions_path` | `~/.local/share/aurora/permissions.json` | Folders the tools may always read     |
 | `cli_args`       | `[]`                         | Extra `llama server` flags, e.g. `["-ngl", "99"]`    |
-| `models`         | `{}`                         | Names for `/model`: `[models]` then `small = "~/m/small.gguf"` |
+| `models`         | `{}`                         | Names and per-model flags for `/model` (see Models)  |
+| `model_dirs`     | `[]`                         | More folders to look for `.gguf` models in            |
 | `show_stats`     | `true`                       | A dim line under each reply: tokens, speed, time     |
 | `high_contrast`  | `false`                      | No grey text, heavy yellow focus borders, status in words |
 | `bell_on_reply`  | `false`                      | Ring the terminal bell when a reply finishes or fails |
@@ -272,6 +312,7 @@ memories) is read once at start, before the first message.
 | `aurora/tools.py`     | The model's tools: `read_file`, `run_command` (no shell, read-only check), the workspace and its permission checks (no UI) |
 | `aurora/permissions.py` | Folders you allowed the tools to read, in `permissions.json`              |
 | `aurora/config.py`    | `Config` dataclass and TOML loading                                         |
+| `aurora/models.py`    | Models found on disk and `[models]` entries with their flags (no UI)        |
 | `aurora/style.tcss`   | Styles: terminal colors (`ansi_*`), transparent background, bubbles         |
 
 ### Design notes worth knowing
