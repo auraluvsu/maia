@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import chats as _chats
 from . import memory as _memory
+from . import models as _models
 from . import permissions as _permissions
 
 CONFIG_PATH = Path.home() / ".config" / "aurora" / "config.toml"
@@ -32,8 +33,11 @@ class Config:
     max_tokens: int | None = None
     # "auto" follows the model's template; "on"/"off" force thinking on or off.
     reasoning: str = "auto"
-    # Short names for models, for /model: {"gemma" = "~/models/gemma.gguf"}
-    models: dict[str, str] = field(default_factory=dict)
+    # Names for models, for /model: `small = "~/m/small.gguf"`, or a table with flags for
+    # that model only: [models.qwen] path = "...", args = ["--cpu-moe"]. See README.
+    models: dict[str, str | dict] = field(default_factory=dict)
+    # Folders to look for .gguf models in, besides the Hugging Face and llama.cpp caches.
+    model_dirs: list[str] = field(default_factory=list)
     # The model's working memory, in tokens (-c). Each token of it takes VRAM up front
     # (16 KiB for Gemma 4 E4B); 0 means the model's maximum. See docs/troubleshooting.md.
     context_size: int = 32768
@@ -190,25 +194,33 @@ def parse_reasoning(text: str) -> str:
     return mode
 
 
-def resolve_model(text: str, aliases: dict[str, str]) -> str:
-    """``/model`` input: an alias from ``models`` or a path to an existing .gguf file.
+def model_catalog(cfg: Config) -> list[_models.Model]:
+    """Every model /model can switch to: named ones first, then those found on disk."""
+    dirs = _models.default_dirs() + [Path(os.path.expanduser(d)) for d in cfg.model_dirs]
+    return _models.catalog(cfg.models, dirs)
 
-    Returns the path as given (``~`` kept, so it reads well); raises ValueError otherwise.
+
+def resolve_model(text: str, known: list[_models.Model]) -> _models.Model:
+    """``/model`` input: a model's name (any case) or a path to an existing .gguf file.
+
+    A path keeps ``~`` as given, so it reads well; raises ValueError otherwise.
     """
     text = text.strip()
-    path = aliases.get(text, text)
-    full = os.path.expanduser(path)
+    if found := _models.find(text, known):
+        return found
+    full = os.path.expanduser(text)
     if not os.path.isfile(full):
-        known = f" (aliases: {', '.join(sorted(aliases))})" if aliases else ""
-        raise ValueError(f"no such model file: {path}{known}")
+        raise ValueError(f"no model called {text!r} (/model lists them)")
     if not full.endswith(".gguf"):
-        raise ValueError(f"not a .gguf file: {path}")
-    return path
+        raise ValueError(f"not a .gguf file: {text}")
+    return _models.Model(model_label(text, {}), text)
 
 
-def model_label(path: str, aliases: dict[str, str]) -> str:
-    """A short name for a model path: its alias if it has one, else the file stem."""
-    for name, target in aliases.items():
-        if os.path.expanduser(target) == os.path.expanduser(path):
-            return name
+def model_label(path: str, table: dict) -> str:
+    """A short name for a model path: its name in ``[models]`` if it has one, else the
+    file name without .gguf."""
+    real = os.path.realpath(os.path.expanduser(path))
+    for m in _models.named_models(table):
+        if os.path.realpath(os.path.expanduser(m.path)) == real:
+            return m.name
     return os.path.basename(path).removesuffix(".gguf")

@@ -1,6 +1,6 @@
 import pytest
 
-from aurora import chats, config, memory, permissions
+from aurora import chats, config, memory, models, permissions
 
 
 @pytest.fixture(autouse=True)
@@ -21,6 +21,12 @@ def _private_config_file(tmp_path_factory, monkeypatch):
 def _private_permissions_file(tmp_path_factory, monkeypatch):
     """Tests must never read or write the real ~/.local/share/aurora/permissions.json."""
     monkeypatch.setattr(permissions, "DEFAULT_PATH", tmp_path_factory.mktemp("perm") / "permissions.json")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_model_caches(monkeypatch):
+    """Tests must never list the models really downloaded on this machine."""
+    monkeypatch.setattr(models, "default_dirs", lambda: [])
 
 
 @pytest.fixture(autouse=True)

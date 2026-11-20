@@ -46,6 +46,7 @@ from . import config as _config
 from .config import (
     Config,
     load_config,
+    model_catalog,
     model_label,
     parse_reasoning,
     parse_temperature,
@@ -1376,12 +1377,14 @@ class AuroraApp(App):
             path = (
                 self.cfg_defaults.model_path
                 if text.lower() == "default"
-                else resolve_model(text, aliases)
+                else resolve_model(text, model_catalog(self.cfg)).path
             )
         except ValueError as e:
             self.notify(f"{e}.", severity="warning")
             return
-        if os.path.expanduser(path) == os.path.expanduser(self.cfg.model_path):
+        if os.path.realpath(os.path.expanduser(path)) == os.path.realpath(
+            os.path.expanduser(self.cfg.model_path)
+        ):
             self.notify(f"{self.model_name} is loaded already.")
         elif self._can_reload():
             self.cfg.model_path = path

@@ -61,6 +61,15 @@ def test_build_command_options():
     assert cmd[-2:] == ["-ngl", "20"]  # last, so they can override anything
 
 
+def test_a_named_models_own_flags_come_after_cli_args():
+    models = {"qwen": {"path": "/q.gguf", "args": ["--cpu-moe", "-ngl", "99"]},
+              "small": "/s.gguf"}
+    qwen = build_command(Config(model_path="/q.gguf", models=models, cli_args=["-ngl", "20"]), "/s")
+    assert qwen[-5:] == ["-ngl", "20", "--cpu-moe", "-ngl", "99"]  # the model's win
+    small = build_command(Config(model_path="/s.gguf", models=models), "/s")
+    assert "--cpu-moe" not in small
+
+
 def test_server_program_for_older_builds():
     assert server_program(Config(cli_bin="llama-cli", cli_subcommand="")) == ["llama-server"]
     assert server_program(Config(cli_bin="/opt/b/llama-cli", cli_subcommand="")) == [

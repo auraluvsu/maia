@@ -1,12 +1,15 @@
 import pytest
 
 from aurora.config import (
+    Config,
     load_config,
+    model_catalog,
     model_label,
     parse_reasoning,
     parse_temperature,
     resolve_model,
 )
+from aurora.models import Model, named_models
 
 
 def test_parse_temperature():
@@ -25,25 +28,45 @@ def test_parse_reasoning():
         parse_reasoning("maybe")
 
 
-def test_resolve_model_by_alias_or_path(tmp_path):
+def test_resolve_model_by_name_or_path(tmp_path):
     gguf = tmp_path / "small.gguf"
     gguf.write_text("x")
     other = tmp_path / "notes.txt"
     other.write_text("x")
-    aliases = {"small": str(gguf)}
-    assert resolve_model("small", aliases) == str(gguf)
-    assert resolve_model(str(gguf), {}) == str(gguf)
-    with pytest.raises(ValueError, match="no such model file.*aliases: small"):
-        resolve_model("big", aliases)
+    known = named_models({"small": str(gguf)})
+    assert resolve_model("small", known).path == str(gguf)
+    assert resolve_model("SMALL", known).name == "small"
+    assert resolve_model(str(gguf), []) == Model("small", str(gguf))
+    with pytest.raises(ValueError, match="no model called 'big'"):
+        resolve_model("big", known)
     with pytest.raises(ValueError, match="not a .gguf"):
-        resolve_model(str(other), aliases)
+        resolve_model(str(other), known)
     with pytest.raises(ValueError):
-        resolve_model(str(tmp_path), aliases)  # a directory
+        resolve_model(str(tmp_path), known)  # a directory
+
+
+def test_model_catalog_includes_model_dirs(tmp_path):
+    (tmp_path / "found-Q4.gguf").write_text("x")
+    cfg = Config(models={"named": "/m/named.gguf"}, model_dirs=[str(tmp_path)])
+    assert [m.name for m in model_catalog(cfg)] == ["named", "found-Q4"]
+
+
+def test_models_table_with_args_loads_from_toml(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        "[models.qwen]\npath = \"~/m/qwen.gguf\"\n"
+        "args = [\"-ot\", '\\.ffn_.*_exps\\.=CPU', \"-fa\", \"on\"]\n"
+    )
+    cfg = load_config(path)
+    assert cfg.models == {
+        "qwen": {"path": "~/m/qwen.gguf", "args": ["-ot", r"\.ffn_.*_exps\.=CPU", "-fa", "on"]}
+    }
 
 
 def test_model_label(tmp_path):
     assert model_label("/m/gemma-4-E4B-it-Q4_K_M.gguf", {}) == "gemma-4-E4B-it-Q4_K_M"
     assert model_label("/m/a.gguf", {"fast": "/m/a.gguf"}) == "fast"
+    assert model_label("/m/q.gguf", {"qwen": {"path": "/m/q.gguf", "args": []}}) == "qwen"
 
 
 def test_models_table_loads_from_toml(tmp_path):
