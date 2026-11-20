@@ -16,8 +16,8 @@ from . import permissions as _permissions
 CONFIG_PATH = Path.home() / ".config" / "aurora" / "config.toml"
 
 DEFAULT_MODEL = (
-    "~/.cache/huggingface/hub/models--unsloth--gemma-4-E4B-it-GGUF/snapshots/"
-    "bfc15c382204943c3a8fff0c750b94ae2364d7a3/gemma-4-E4B-it-Q4_K_M.gguf"
+    "~/.cache/huggingface/hub/models--unsloth--Qwen3.5-9B-GGUF/snapshots/"
+    "3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf"
 )
 
 
@@ -32,7 +32,7 @@ class Config:
     temperature: float | None = None
     max_tokens: int | None = None
     # "auto" follows the model's template; "on"/"off" force thinking on or off.
-    reasoning: str = "auto"
+    reasoning: str = "off"
     # Names for models, for /model: `small = "~/m/small.gguf"`, or a table with flags for
     # that model only: [models.qwen] path = "...", args = ["--cpu-moe"]. See README.
     models: dict[str, str | dict] = field(default_factory=dict)
