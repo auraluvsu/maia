@@ -42,24 +42,24 @@ async def test_bad_or_unchanged_values_do_not_reload(tmp_path):
     env = Env(tmp_path)
     async with env.app.run_test(size=(100, 30)) as pilot:
         await boot(env, pilot)
-        for text in ("/temp hot", "/temp 3", "/reasoning maybe", "/reasoning auto", "/system default"):
+        for text in ("/temp hot", "/temp 3", "/reasoning maybe", "/reasoning off", "/system default"):
             await say(pilot, text)
             await pilot.pause(0.3)
         assert len(env.starts()) == 1
-        assert env.app.cfg.temperature is None and env.app.cfg.reasoning == "auto"
+        assert env.app.cfg.temperature is None and env.app.cfg.reasoning == "off"
 
 
 async def test_reasoning_switches_the_flag(tmp_path):
     env = Env(tmp_path)
     async with env.app.run_test(size=(100, 30)) as pilot:
         await boot(env, pilot)
-        assert flag(env.starts()[0], "-rea") == "auto"
-        await say(pilot, "/reasoning OFF")
+        assert flag(env.starts()[0], "-rea") == "off"  # off unless asked for
+        await say(pilot, "/reasoning ON")
         await reloaded(env, pilot, 2)
-        assert flag(env.starts()[1], "-rea") == "off"
+        assert flag(env.starts()[1], "-rea") == "on"
         await say(pilot, "/reasoning")
         await wait_for(lambda: env.app.query(".note"), pilot)
-        assert "**Reasoning:** off" in last_note(env.app)
+        assert "**Reasoning:** on" in last_note(env.app)
 
 
 async def test_system_prompt_replaced_shown_and_reset_with_memories_kept(tmp_path):
@@ -86,9 +86,9 @@ async def test_settings_wait_for_a_reply_to_finish(tmp_path):
         await boot(env, pilot)
         await say(pilot, "slow one")
         await wait_for(lambda: env.app._generating, pilot)
-        await say(pilot, "/reasoning off")  # needs a reload, so it waits
+        await say(pilot, "/reasoning on")  # needs a reload, so it waits
         await pilot.pause(0.3)
-        assert len(env.starts()) == 1 and env.app.cfg.reasoning == "auto"
+        assert len(env.starts()) == 1 and env.app.cfg.reasoning == "off"
         await pilot.press("ctrl+q")
         await settle(env, pilot)
 
