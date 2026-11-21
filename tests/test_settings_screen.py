@@ -166,3 +166,17 @@ async def test_tools_can_be_turned_off_in_settings(tmp_path):
         await pilot.click("#apply")
         await reloaded(env, pilot, 2)
         assert env.app.cfg.tools == "off" and env.app.engine.tools is None
+
+
+async def test_thinking_can_be_hidden_in_settings_without_a_reload(tmp_path):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(110, 50)) as pilot:
+        await boot(env, pilot)
+        s = await open_settings(env, pilot)
+        assert s.query_one("#show_thinking", Select).value is True
+        s.query_one("#show_thinking", Select).value = False
+        await pilot.click("#apply")
+        await wait_for(lambda: screen(env.app) is None, pilot)
+        await pilot.pause(0.2)
+        assert env.app.cfg.show_thinking is False and env.app.has_class("-hide-thinking")
+        assert len(env.starts()) == 1

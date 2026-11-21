@@ -411,7 +411,8 @@ class ChatPicker(ModalScreen[str | None]):
 # Temperature and max tokens go with each message, so they apply at once.
 SETTINGS_FIELDS = (
     "temperature", "max_tokens", "reasoning", "system_prompt", "tools",
-    "context_size", "low_vram", "show_stats", "high_contrast", "bell_on_reply",
+    "context_size", "low_vram", "show_stats", "show_thinking", "high_contrast",
+    "bell_on_reply",
 )
 RELOAD_FIELDS = ("reasoning", "system_prompt", "tools", "context_size", "low_vram")
 
@@ -485,6 +486,11 @@ class SettingsScreen(ModalScreen[dict | None]):
                     [("shown", True), ("hidden", False)],
                     value=c.show_stats, allow_blank=False, id="show_stats",
                 )
+                yield Static("Thinking", classes="label")
+                yield Select(
+                    [("shown in a dropdown", True), ("hidden: one quiet line", False)],
+                    value=c.show_thinking, allow_blank=False, id="show_thinking",
+                )
                 yield Static("High contrast", classes="label")
                 yield Select(
                     [("off", False), ("on: no grey text, clear focus", True)],
@@ -536,6 +542,7 @@ class SettingsScreen(ModalScreen[dict | None]):
             "context_size": self.query_one("#context_size", Select).value,
             "low_vram": self.query_one("#low_vram", Select).value,
             "show_stats": self.query_one("#show_stats", Select).value,
+            "show_thinking": self.query_one("#show_thinking", Select).value,
             "high_contrast": self.query_one("#high_contrast", Select).value,
             "bell_on_reply": self.query_one("#bell_on_reply", Select).value,
         }
@@ -1264,6 +1271,7 @@ class AuroraApp(App):
             self.notify(f"{done.removesuffix('.')}, already.")
         elif attr not in RELOAD_FIELDS:  # sent with each message: applies at once
             setattr(self.cfg, attr, value)
+            self._apply_display()
             self.notify(done)
         elif self._can_reload():
             setattr(self.cfg, attr, value)
@@ -1306,6 +1314,35 @@ class AuroraApp(App):
             self.notify(f"{e}. Usage: /reasoning auto|on|off", severity="warning")
             return
         self._apply_setting("reasoning", value, f"Reasoning set to {value or 'auto'}.")
+
+    def _apply_display(self) -> None:
+        """Display settings that apply at once, to every message on screen, with no reload."""
+        self.set_class(self.cfg.high_contrast, "-high-contrast")
+        self.set_class(not self.cfg.show_thinking, "-hide-thinking")
+        if self.engine.ready and not self._generating and not self._booting:
+            self._set_status(self._ready_status())
+
+    async def action_thinking(self, text: str) -> None:
+        shown = "shown in a dropdown" if self.cfg.show_thinking else "hidden (one quiet line)"
+        if not text:
+            await self._note(
+                f"**Thinking:** {shown}\n\n`/thinking hide` keeps just a quiet "
+                "\"Thinking… 12s\" line, `/thinking show` brings the dropdown back, "
+                "`/thinking default` goes back to your config file. Either way the model "
+                "still thinks; `/reasoning off` stops that."
+            )
+            return
+        word = text.lower()
+        if word == "default":
+            value = self.cfg_defaults.show_thinking
+        elif word in ("show", "hide"):
+            value = word == "show"
+        else:
+            self.notify("Usage: /thinking show|hide", severity="warning")
+            return
+        self._apply_setting(
+            "show_thinking", value, "Thinking shown." if value else "Thinking hidden."
+        )
 
     async def action_tools(self, text: str) -> None:
         if not text:
@@ -1468,10 +1505,8 @@ class AuroraApp(App):
             return
         for key, value in changed.items():
             setattr(self.cfg, key, value)
-        if "high_contrast" in changed:  # takes effect at once, no reload
-            self.set_class(self.cfg.high_contrast, "-high-contrast")
-            if self.engine.ready and not self._generating and not self._booting:
-                self._set_status(self._ready_status())
+        if "high_contrast" in changed or "show_thinking" in changed:
+            self._apply_display()
         if needs_reload:
             self._reload("Settings applied. The model was reloaded.")
         self.notify("Settings saved and applied." if result["save"] else "Settings applied.")

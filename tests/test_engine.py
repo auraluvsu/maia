@@ -423,6 +423,32 @@ async def test_ui_shows_collapsible_thinking_then_answer(env):
         assert not any("[Start" in t or "[End" in t for t in texts)
 
 
+async def test_hidden_thinking_is_one_quiet_line_and_switches_at_once(env):
+    from textual.widgets import Collapsible, Static
+
+    app = env.app
+    app.cfg.show_thinking = False
+    async with app.run_test(size=(100, 30)) as pilot:
+        await wait_for(lambda: app.engine.ready, pilot)
+        await pilot.click("#prompt")
+        await pilot.press(*"think:go", "enter")
+        await wait_for(lambda: app.query(".thinking-line"), pilot)
+        line = app.query_one(".thinking-line", Static)
+        box = app.query_one(Collapsible)
+        assert line.display and not box.display  # the dropdown is hidden
+        assert str(line.render()).startswith("Thinking…")
+
+        env._file(".gate").write_text("go")
+        await wait_for(lambda: app._gen.is_finished, pilot)
+        await pilot.pause(0.2)
+        assert str(line.render()).startswith("Thought for")
+        await pilot.click("#prompt")
+        await pilot.press(*"/thinking show", "enter")
+        await pilot.pause(0.2)
+        assert box.display and not line.display and app.cfg.show_thinking
+        assert len(env.starts()) == 1  # no reload
+
+
 # ---- tools -------------------------------------------------------------------
 from aurora.engine import MAX_TOOL_ROUNDS, ToolCall, ToolDone  # noqa: E402
 

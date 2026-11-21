@@ -32,7 +32,7 @@ def test_most_commands_take_no_arguments():
     takes = {c.name for c in commands.COMMANDS if c.args}
     assert takes == {
         "remember", "forget", "accept", "system", "temp", "reasoning", "model", "resume",
-        "tools", "permissions",
+        "tools", "permissions", "thinking",
     }
 
 
