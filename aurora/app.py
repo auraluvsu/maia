@@ -259,6 +259,10 @@ def describe_call(call: ToolCall) -> str:
         what = f"running {args.get('command', '')}"
     elif call.name == "read_file":
         what = f"reading {args.get('path', '')}"
+    elif call.name == "write_file":
+        what = f"writing {args.get('path', '')}"
+    elif call.name == "edit_file":
+        what = f"editing {args.get('path', '')}"
     else:
         what = f"using {call.name}"
     return what if len(what) <= 80 else what[:79] + "…"
@@ -702,6 +706,64 @@ class CommandScreen(ModalScreen[tuple[str, str]]):
             self._finish(event.button.id or "deny")
 
 
+def colored_diff(diff: str) -> Text:
+    """A unified diff with added lines green, removed red and positions cyan."""
+    text = Text(no_wrap=False)
+    for line in diff.splitlines(keepends=True):
+        if line.startswith(("+++", "---")):
+            style = "bold"
+        elif line.startswith("+"):
+            style = "green"
+        elif line.startswith("-"):
+            style = "red"
+        elif line.startswith("@@"):
+            style = "cyan"
+        else:
+            style = ""
+        text.append(line, style=style)
+    return text
+
+
+class DiffScreen(ModalScreen[bool]):
+    """Show a change the model wants to make to a file. Dismisses True to apply it.
+
+    There is no "always": every change is shown.
+    """
+
+    BINDINGS = [
+        Binding("escape,n", "choose(False)", "Deny", show=False),
+        Binding("y", "choose(True)", "Apply", show=False),
+    ]
+
+    def __init__(self, path: str, diff: str, new: bool) -> None:
+        super().__init__()
+        self.path = path
+        self.diff = diff
+        self.new = new
+
+    def compose(self) -> ComposeResult:
+        verb = "Create" if self.new else "Change"
+        with Vertical(id="permission", classes="diff"):
+            yield Static(f"{verb} {self.path}?", id="permission-title", markup=False)
+            with VerticalScroll(id="diff-view"):
+                yield Static(colored_diff(self.diff), id="diff")
+            with Horizontal(id="permission-buttons"):
+                yield Button("Apply (y)", id="apply", variant="primary")
+                yield Button("Deny (n)", id="deny")
+            yield Static("Esc denies · ↑↓ PgUp PgDn scroll the diff · /changes lists what "
+                         "changed in this chat", id="permission-help")
+
+    def on_mount(self) -> None:
+        self.query_one("#diff-view").focus()
+
+    def action_choose(self, apply: bool) -> None:
+        self.dismiss(apply)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.dismiss(event.button.id == "apply")
+
+
 class AboutScreen(ModalScreen[str | None]):
     """Edit about-me.md in the app. Dismisses with the new text (Save) or None (Esc)."""
 
@@ -902,7 +964,8 @@ class AuroraApp(App):
         # The model's tools work in the folder Aurora was started in.
         self.permissions = Permissions(self.cfg.permissions_path)
         self.workspace = _tools.Workspace(
-            Path.cwd(), self.permissions, self._ask_permission, self._approve_command
+            Path.cwd(), self.permissions, self._ask_permission, self._approve_command,
+            self._review_change,
         )
         self.engine.tool_runner = self._run_tool
         self.memory = MemoryStore(self.cfg.memory_path)
@@ -1004,6 +1067,30 @@ class AuroraApp(App):
             )
         finally:
             self._set_status(f"[cyan]●[/] running a command · {self.model_name}")
+
+    async def _review_change(self, path: Path, diff: str, new: bool) -> bool:
+        """Show you a change the model wants to make to a file; True to apply it."""
+        rel = str(path.relative_to(self.workspace.root))
+        self._set_status(f"[yellow]●[/] waiting for you to review a change · {self.model_name}")
+        try:
+            return bool(await self._ask(DiffScreen(rel, diff, new), False))
+        finally:
+            self._set_status(f"[cyan]●[/] generating · {self.model_name}")
+
+    async def action_changes(self) -> None:
+        changes = list(self.workspace.changes.values())
+        if not changes:
+            await self._note("**Changes:** the model hasn't changed any files in this chat.")
+            return
+        rows = "\n".join(
+            f"- `{c.path}`: " + ("created, " if c.created else "") + f"+{c.added} -{c.removed}"
+            for c in changes
+        )
+        await self._note(
+            f"**Files changed in this chat** (in {self.workspace.root}):\n\n{rows}\n\n"
+            "Each change was shown to you first; the tool lines in the chat hold the diffs. "
+            "`git diff` shows them all if the folder is a git repository."
+        )
 
     @property
     def _booting(self) -> bool:
@@ -1270,6 +1357,7 @@ class AuroraApp(App):
                 await reply.show(text)
         log.scroll_end(animate=False)
         self.chat = chat  # new messages are saved to the same file
+        self.workspace.changes = {}  # /changes is per chat
         self._booter = self._load_into_model(chat)
         self._summarize_soon()  # the chat that was open before
 
@@ -1831,6 +1919,7 @@ class AuroraApp(App):
                 pass
         await self.query_one("#chat", VerticalScroll).remove_children()
         self.chat = None  # the next message starts a new saved chat
+        self.workspace.changes = {}  # /changes is per chat
         self._summarize_soon()  # the chat just left
         if self.engine.ready:
             try:

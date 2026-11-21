@@ -341,7 +341,7 @@ SettingsScreen {
 }
 
 /* ---- permission and command prompts ---------------------------------- */
-PermissionScreen, CommandScreen {
+PermissionScreen, CommandScreen, DiffScreen {
     align: center middle;
     background: ansi_default;
 }
@@ -389,6 +389,23 @@ PermissionScreen, CommandScreen {
 #command-line:disabled {
     opacity: 100%;
     color: ansi_default;
+}
+
+#permission.diff {
+    max-width: 120;
+    max-height: 90%;
+}
+
+#diff-view {
+    height: auto;
+    max-height: 30;
+    margin: 0 1 1 1;
+    border: round ansi_bright_black;
+    background: ansi_default;
+}
+
+#diff-view:focus {
+    border: round ansi_magenta;
 }
 
 #command-danger {
