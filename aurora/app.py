@@ -694,6 +694,8 @@ class AssistantMessage(Vertical):
         self._answer = Markdown("")
         self._think: Collapsible | None = None
         self._think_md: Markdown | None = None
+        # Shown instead of the dropdown when show_thinking is off (CSS picks one).
+        self._think_line: Static | None = None
         self._think_done = False
         self._t0 = time.monotonic()
         self._lock = asyncio.Lock()  # renders must not interleave
@@ -721,15 +723,21 @@ class AssistantMessage(Vertical):
             self._think = Collapsible(
                 self._think_md, title="Thinking…", collapsed=False, classes="thinking"
             )
-            await self.mount(self._think, before=self._answer)
-        assert self._think_md is not None
+            self._think_line = Static("Thinking…", markup=False, classes="thinking-line")
+            await self.mount(self._think, self._think_line, before=self._answer)
+        assert self._think_md is not None and self._think_line is not None
         await self._think_md.update(text)
+        seconds = f"{time.monotonic() - self._t0:.0f}s"
         if done and not self._think_done:
             self._think_done = True
-            self._think.title = f"Thought for {time.monotonic() - self._t0:.0f}s"
+            self._think.title = f"Thought for {seconds}"
             self._think.collapsed = True  # tidy up; click the header to reopen
         elif stopped and not done:
             self._think.title = "Stopped while thinking"
+        if not self._think_done:
+            self._think_line.update("Stopped while thinking" if stopped else f"Thinking… {seconds}")
+        else:
+            self._think_line.update(self._think.title)
 
     async def tool_started(self, call: ToolCall) -> None:
         """A line for a tool the model is using; it opens to show the result."""
@@ -841,6 +849,7 @@ class AuroraApp(App):
 
     async def on_mount(self) -> None:
         self.set_class(self.cfg.high_contrast, "-high-contrast")
+        self.set_class(not self.cfg.show_thinking, "-hide-thinking")
         self.query_one("#prompt", PromptArea).focus()
         self._booter = self._boot()
 

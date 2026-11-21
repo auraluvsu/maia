@@ -57,6 +57,9 @@ class Config:
     bell_on_reply: bool = False
     # A quiet line under each reply: speed, approximate tokens, time.
     show_stats: bool = True
+    # The collapsible "Thinking…" block above a reply. When false the model still thinks
+    # (see `reasoning`), shown as one quiet line instead.
+    show_thinking: bool = True
     # Long-term memory: facts about you, added to the system prompt at start-up.
     memory: bool = True
     memory_path: str = field(default_factory=lambda: str(_memory.DEFAULT_PATH))
