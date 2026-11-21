@@ -467,8 +467,10 @@ class SettingsScreen(ModalScreen[dict | None]):
                 )
                 yield Static("Tools", classes="label")
                 yield Select(
-                    [("read: read files, read-only commands", "read"), ("off: no tools", "off")],
-                    value=c.tools if c.tools in ("read", "off") else "read",
+                    [("read: read files, read-only commands", "read"),
+                     ("all: also other commands, each after you approve it", "all"),
+                     ("off: no tools", "off")],
+                    value=c.tools if c.tools in _tools.MODES else "read",
                     allow_blank=False, id="tools",
                 )
                 yield Static("Context size", classes="label")
@@ -613,6 +615,91 @@ class PermissionScreen(ModalScreen[str]):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
         self.dismiss(event.button.id or "deny")
+
+
+class CommandScreen(ModalScreen[tuple[str, str]]):
+    """Ask whether the model may run a command that isn't read-only (tools = "all").
+
+    Dismisses with (answer, command): answer "once", "always" (that exact line runs
+    without asking from now on) or "deny"; command is the line to run, which you may
+    edit first (``e``, then Enter runs it once). Risky lines offer no "always".
+    """
+
+    BINDINGS = [
+        Binding("escape", "escape", "Deny", show=False),
+        Binding("n", "choose('deny')", "Deny", show=False),
+        Binding("o,y", "choose('once')", "Once", show=False),
+        Binding("a", "choose('always')", "Always", show=False),
+        Binding("e", "edit", "Edit", show=False),
+    ]
+
+    def __init__(self, command: str, danger: str | None, root: Path) -> None:
+        super().__init__()
+        self.command = command
+        self.danger = danger
+        self.root = root
+
+    def compose(self) -> ComposeResult:
+        root = str(self.root).replace(str(Path.home()), "~", 1)
+        with Vertical(id="permission", classes="danger" if self.danger else ""):
+            yield Static("Run this command?", id="permission-title")
+            yield Static(f"The model wants to run, in {root}:", id="permission-detail",
+                         markup=False)
+            yield Input(self.command, id="command-line", disabled=True)
+            if self.danger:
+                yield Static(
+                    f"Careful: this {self.danger}. Aurora asks about it every time.",
+                    id="command-danger", markup=False,
+                )
+            with Horizontal(id="permission-buttons"):
+                yield Button("Run once (y)", id="once", variant="primary")
+                if not self.danger:
+                    yield Button("Always allow this command (a)", id="always")
+                yield Button("Edit (e)", id="edit")
+                yield Button("Deny (n)", id="deny")
+            yield Static(
+                "Esc denies · e edits, then Enter runs it once · /permissions lists and "
+                "revokes what you allowed", id="permission-help",
+            )
+
+    def on_mount(self) -> None:
+        self.query_one("#deny").focus()
+
+    @property
+    def _line(self) -> Input:
+        return self.query_one("#command-line", Input)
+
+    def _finish(self, answer: str) -> None:
+        if answer == "always" and self.danger:
+            return  # not offered for risky lines
+        self.dismiss((answer, self._line.value.strip() or self.command))
+
+    def action_choose(self, answer: str) -> None:
+        self._finish(answer)
+
+    def action_edit(self) -> None:
+        self._line.disabled = False
+        self._line.focus()
+        self._line.cursor_position = len(self._line.value)
+
+    def action_escape(self) -> None:
+        if not self._line.disabled:  # stop editing, back to the original line
+            self._line.value = self.command
+            self._line.disabled = True
+            self.query_one("#deny").focus()
+        else:
+            self.dismiss(("deny", self.command))
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        self._finish("once")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        if event.button.id == "edit":
+            self.action_edit()
+        else:
+            self._finish(event.button.id or "deny")
 
 
 class AboutScreen(ModalScreen[str | None]):
@@ -814,7 +901,9 @@ class AuroraApp(App):
         self.engine.on_exit = self._engine_exited
         # The model's tools work in the folder Aurora was started in.
         self.permissions = Permissions(self.cfg.permissions_path)
-        self.workspace = _tools.Workspace(Path.cwd(), self.permissions, self._ask_permission)
+        self.workspace = _tools.Workspace(
+            Path.cwd(), self.permissions, self._ask_permission, self._approve_command
+        )
         self.engine.tool_runner = self._run_tool
         self.memory = MemoryStore(self.cfg.memory_path)
         self.chats = ChatStore(self.cfg.chats_path)
@@ -870,11 +959,14 @@ class AuroraApp(App):
         )
         if self.cfg.tools == "off":
             return prompt
-        return "\n\n".join(p for p in (prompt, _tools.system_prompt(self.workspace.root)) if p)
+        tools = _tools.system_prompt(self.workspace.root, self.cfg.tools)
+        return "\n\n".join(p for p in (prompt, tools) if p)
 
     def _apply_tools(self) -> None:
         """Offer the tools to the model, or not, as the settings say."""
-        self.engine.tools = _tools.SPECS if self.cfg.tools == "read" else None
+        self.engine.tools = _tools.specs(self.cfg.tools)
+        self.workspace.run_any = self.cfg.tools == "all"
+        self.workspace.timeout = float(self.cfg.tool_timeout or _tools.TIMEOUT)
 
     async def _run_tool(self, call: ToolCall) -> _tools.Result:
         self._set_status(f"[cyan]●[/] {describe_call(call)} · {self.model_name}")
@@ -883,22 +975,35 @@ class AuroraApp(App):
         finally:
             self._set_status(f"[cyan]●[/] generating · {self.model_name}")
 
-    async def _ask_permission(self, folder: Path, purpose: str) -> str:
-        """Ask you whether a tool may read outside the project: once, always or deny."""
-        future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-        screen = PermissionScreen(folder, purpose, self.workspace.root)
+    async def _ask(self, screen: ModalScreen, denied: object) -> object:
+        """Show a question and wait for the answer; stopping the reply closes it."""
+        future: asyncio.Future = asyncio.get_running_loop().create_future()
 
-        def answered(answer: str | None) -> None:
+        def answered(answer: object) -> None:
             if not future.done():
-                future.set_result(answer or "deny")
+                future.set_result(answer if answer is not None else denied)
 
         await self.push_screen(screen, callback=answered)
         try:
             return await future
         except asyncio.CancelledError:  # the reply was stopped while asking
             if screen.is_current:
-                screen.dismiss("deny")
+                screen.dismiss(denied)
             raise
+
+    async def _ask_permission(self, folder: Path, purpose: str) -> str:
+        """Ask you whether a tool may read outside the project: once, always or deny."""
+        return await self._ask(PermissionScreen(folder, purpose, self.workspace.root), "deny")
+
+    async def _approve_command(self, command: str, danger: str | None) -> tuple[str, str]:
+        """Ask you whether the model may run a command: once, always, deny, or edited."""
+        self._set_status(f"[yellow]●[/] waiting for you to approve a command · {self.model_name}")
+        try:
+            return await self._ask(
+                CommandScreen(command, danger, self.workspace.root), ("deny", command)
+            )
+        finally:
+            self._set_status(f"[cyan]●[/] running a command · {self.model_name}")
 
     @property
     def _booting(self) -> bool:
@@ -1349,42 +1454,57 @@ class AuroraApp(App):
             await self._note(
                 f"**Tools:** {self.cfg.tools}\n\n"
                 "`/tools read` lets the model read files and run read-only commands "
-                f"(`rg`, `jq`, `find`, `git log`…) in {self.workspace.root}; `/tools off` "
-                f"turns them off; `/tools default` goes back to {self.cfg_defaults.tools}. "
-                "Reading outside that folder always asks first."
+                f"(`rg`, `jq`, `find`, `git log`…) in {self.workspace.root}. `/tools all` "
+                "also lets it run any other command, each one only after you approve it. "
+                f"`/tools off` turns them off; `/tools default` goes back to "
+                f"{self.cfg_defaults.tools}. Reading outside that folder always asks first."
             )
             return
         value = self.cfg_defaults.tools if text.lower() == "default" else text.lower()
-        if value not in ("read", "off"):
-            self.notify("Usage: /tools read|off", severity="warning")
+        if value not in _tools.MODES:
+            self.notify("Usage: /tools read|all|off", severity="warning")
             return
         self._apply_setting("tools", value, f"Tools set to {value}.")
 
+    def _grants(self) -> list[tuple[str, str]]:
+        """What you allowed, numbered for /permissions: folders first, then commands."""
+        return [("folder", f) for f in self.permissions.folders()] + [
+            ("command", c) for c in self.permissions.commands()
+        ]
+
     async def action_permissions(self, text: str) -> None:
-        folders = self.permissions.folders()
+        grants = self._grants()
         words = text.split()
         if not words:
-            if not folders:
+            if not grants:
                 await self._note(
                     "**Permissions:** none. When a tool wants to read outside the project "
-                    "folder, Aurora asks; answering *always* adds the folder here."
+                    "folder or run a command (with `/tools all`), Aurora asks; answering "
+                    "*always* adds it here."
                 )
                 return
-            listed = "\n".join(f"{i}. `{f}`" for i, f in enumerate(folders, 1))
-            await self._note(
-                f"**Folders the tools may always read:**\n\n{listed}\n\n"
-                "`/permissions revoke <number>` removes one."
-            )
+            numbered = list(enumerate(grants, 1))
+            parts = []
+            if folders := [f"{i}. `{v}`" for i, (k, v) in numbered if k == "folder"]:
+                parts.append("**Folders the tools may always read:**\n\n" + "\n".join(folders))
+            if cmds := [f"{i}. `{v}`" for i, (k, v) in numbered if k == "command"]:
+                parts.append("**Commands that run without asking:**\n\n" + "\n".join(cmds))
+            parts.append("`/permissions revoke <number>` removes one.")
+            await self._note("\n\n".join(parts))
             return
         if words[0] != "revoke" or len(words) != 2 or not words[1].isdigit():
             self.notify("Usage: /permissions, or /permissions revoke <number>", severity="warning")
             return
         n = int(words[1])
-        if not 1 <= n <= len(folders):
+        if not 1 <= n <= len(grants):
             self.notify(f"No permission {n}. /permissions lists them.", severity="warning")
             return
-        self.permissions.revoke(folders[n - 1])
-        self.notify(f"Revoked: {folders[n - 1]}. Aurora will ask again.")
+        kind, value = grants[n - 1]
+        if kind == "folder":
+            self.permissions.revoke(value)
+        else:
+            self.permissions.revoke_command(value)
+        self.notify(f"Revoked: {value}. Aurora will ask again.")
 
     async def action_system(self, text: str) -> None:
         if not text:

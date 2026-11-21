@@ -43,9 +43,12 @@ class Config:
     context_size: int = 32768
     # Keep that working memory in system RAM instead of VRAM (-nkvo): slower, smaller.
     low_vram: bool = False
-    # What the model's tools may do: "off", or "read" (read files and run read-only
-    # commands in the folder Aurora was started in). See README.
+    # What the model's tools may do: "off"; "read" (read files and run read-only commands
+    # in the folder Aurora was started in); or "all" (also any other command, each one
+    # only after you approve it). See README.
     tools: str = "read"
+    # Seconds a command may run before it is stopped.
+    tool_timeout: float = 30.0
     # Folders outside that one the tools may read, added when you answer "always".
     permissions_path: str = field(default_factory=lambda: str(_permissions.DEFAULT_PATH))
     # Extra flags passed straight to `llama server`, e.g. ["-ngl", "99"]

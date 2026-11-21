@@ -166,3 +166,119 @@ async def test_tool_lines_are_saved_and_come_back_on_resume(tmp_path, project):
         await say(pilot, f"/resume {chat_id}")
         await wait_for(lambda: tool_lines(env.app), pilot)
         assert tool_lines(env.app) == ["read notes.txt (lines 1-1 of 1)"]
+
+
+# ---- tools = "all": other commands ask first ------------------------------------------
+def command_screen(app):
+    from aurora.app import CommandScreen
+
+    return app.screen if isinstance(app.screen, CommandScreen) else None
+
+
+def all_env(tmp_path):
+    env = Env(tmp_path)
+    env.app.cfg.tools = "all"
+    return env
+
+
+async def test_tools_all_offers_more_and_says_so(tmp_path, project):
+    env = all_env(tmp_path)
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        assert "approves each one" in sys_prompt(env.starts()[0])
+        await say(pilot, "hi")
+        await settle(env, pilot)
+        spec = env.requests()[-1][1]["tools"][1]["function"]
+        assert "approves" in spec["description"]
+
+
+async def test_a_command_asks_and_runs_once(tmp_path, project):
+    root, _ = project
+    env = all_env(tmp_path)
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, call("run_command", command="echo hi > made.txt && cat made.txt"))
+        await wait_for(lambda: command_screen(env.app), pilot)
+        s = command_screen(env.app)
+        assert s.query_one("#command-line").value == "echo hi > made.txt && cat made.txt"
+        assert s.query("#always")  # offered: not risky
+        await pilot.press("y")
+        await settle(env, pilot)
+        assert (root / "made.txt").read_text() == "hi\n"
+        assert env.app.query(".assistant").last()._answer._markdown == "saw:hi"
+        assert env.app.permissions.commands() == []
+
+
+async def test_always_is_remembered_and_listed(tmp_path, project):
+    env = all_env(tmp_path)
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, call("run_command", command="echo ok"))
+        await wait_for(lambda: command_screen(env.app), pilot)
+        await pilot.press("a")
+        await settle(env, pilot)
+        assert env.app.permissions.commands() == ["echo ok"]
+        await say(pilot, call("run_command", command="echo ok"))
+        await settle(env, pilot)
+        assert command_screen(env.app) is None
+        assert env.app.query(".assistant").last()._answer._markdown == "saw:ok"
+
+
+async def test_editing_runs_the_edited_line(tmp_path, project):
+    env = all_env(tmp_path)
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, call("run_command", command="echo first"))
+        await wait_for(lambda: command_screen(env.app), pilot)
+        await pilot.press("e")
+        line = command_screen(env.app).query_one("#command-line")
+        await pilot.pause(0.1)
+        line.value = "echo second"
+        await pilot.press("enter")
+        await settle(env, pilot)
+        reply = env.app.query(".assistant").last()._answer._markdown
+        assert reply == "saw:(The user changed the command to: echo second)\nsecond"
+
+
+async def test_risky_commands_offer_no_always_and_escape_denies(tmp_path, project):
+    root, _ = project
+    env = all_env(tmp_path)
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, call("run_command", command="rm -rf notes.txt"))
+        await wait_for(lambda: command_screen(env.app), pilot)
+        s = command_screen(env.app)
+        assert not s.query("#always") and s.query("#command-danger")
+        await pilot.press("a")  # not offered: nothing happens
+        await pilot.pause(0.1)
+        assert command_screen(env.app) is s
+        await pilot.press("escape")
+        await settle(env, pilot)
+        assert (root / "notes.txt").exists() and env.app.permissions.commands() == []
+        assert "did not allow" in env.app.query(".assistant").last()._answer._markdown
+
+
+async def test_read_only_mode_never_shows_the_command_prompt(tmp_path, project):
+    env = tool_env(tmp_path)
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, call("run_command", command="touch made.txt"))
+        await settle(env, pilot)
+        assert command_screen(env.app) is None and tool_lines(env.app) == ["refused: touch made.txt"]
+
+
+async def test_permissions_lists_and_revokes_commands_too(tmp_path, project):
+    _, outside = project
+    env = all_env(tmp_path)
+    env.app.permissions.grant(outside)
+    env.app.permissions.grant_command("pytest -q")
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "/permissions")
+        await wait_for(lambda: env.app.query(".note"), pilot)
+        note = str(env.app.query(".note").last()._markdown)
+        assert f"1. `{outside}`" in note and "2. `pytest -q`" in note
+        assert "Commands that run without asking" in note
+        await say(pilot, "/permissions revoke 2")
+        await pilot.pause(0.2)
+        assert env.app.permissions.commands() == [] and env.app.permissions.folders() == [str(outside)]

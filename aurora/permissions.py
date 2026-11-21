@@ -1,9 +1,10 @@
 """What you have allowed the model's tools to do, remembered between sessions.
 
 Pure data and file handling, no UI. Stored as JSON in
-``~/.local/share/aurora/permissions.json``. Today it holds folders the tools may read
-outside the one Aurora was started in; you add them by answering "always" when asked,
-and remove them with ``/permissions``.
+``~/.local/share/aurora/permissions.json``. It holds folders the tools may read outside
+the one Aurora was started in, and exact commands they may run without asking (with
+``tools = "all"``). You add them by answering "always" when asked, and remove them with
+``/permissions``.
 """
 
 from __future__ import annotations
@@ -47,6 +48,29 @@ class Permissions:
             return False
         folders.remove(folder)
         self._save({**self._load(), "read_folders": folders})
+        return True
+
+    # ---- commands run without asking (tools = "all") --------------------------------
+    def commands(self) -> list[str]:
+        """Exact command lines you allowed to run without asking, in the order added."""
+        cmds = self._load().get("commands", [])
+        return [c for c in cmds if isinstance(c, str)] if isinstance(cmds, list) else []
+
+    def allows_command(self, command: str) -> bool:
+        return command.strip() in self.commands()
+
+    def grant_command(self, command: str) -> None:
+        command = command.strip()
+        cmds = self.commands()
+        if command and command not in cmds:
+            self._save({**self._load(), "commands": cmds + [command]})
+
+    def revoke_command(self, command: str) -> bool:
+        cmds = self.commands()
+        if command not in cmds:
+            return False
+        cmds.remove(command)
+        self._save({**self._load(), "commands": cmds})
         return True
 
     def _save(self, data: dict) -> None:
