@@ -185,7 +185,7 @@ async def test_tools_all_offers_more_and_says_so(tmp_path, project):
     env = all_env(tmp_path)
     async with env.app.run_test(size=(110, 40)) as pilot:
         await boot(env, pilot)
-        assert "approves each one" in sys_prompt(env.starts()[0])
+        assert "approves each change and command" in sys_prompt(env.starts()[0])
         await say(pilot, "hi")
         await settle(env, pilot)
         spec = env.requests()[-1][1]["tools"][1]["function"]

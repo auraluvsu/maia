@@ -11,7 +11,8 @@ list qualify, and only without the flags that would let them write or run other 
 
 With ``tools = "all"`` any other command line may run too, in a real shell, but only
 after you approve that exact line (or approved it before with "always"). Lines that
-look destructive (``risky``) ask every time.
+look destructive (``risky``) ask every time. The model can also write and edit files in
+the project folder, and every change is shown to you as a diff to approve, always.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import re
 import shlex
 import shutil
 import signal
+import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +38,7 @@ MAX_OUTPUT_BYTES = 1 << 20  # what a command may print before it is stopped
 READ_LINES = 400  # lines read_file returns when no range is asked for
 MAX_FILE_BYTES = 4 << 20  # files bigger than this are read only up to here
 TIMEOUT = 30.0  # seconds a command may run
+MAX_WRITE_CHARS = 200_000  # the most one write_file or edit_file may produce
 
 # ---- what the model is told ---------------------------------------------------
 READ_ONLY = (
@@ -97,6 +100,49 @@ _RUN_ANY = (
 )
 
 
+WRITE_SPECS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": (
+                "Create a file, or replace a whole file, in the project folder. The user "
+                "sees the change as a diff and may refuse it. For a small change to an "
+                "existing file use edit_file instead."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative to the project folder"},
+                    "content": {"type": "string", "description": "The whole new file"},
+                },
+                "required": ["path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_file",
+            "description": (
+                "Replace one exact piece of text in a file with new text. old must appear "
+                "exactly once, whitespace included: read the file first and copy enough "
+                "lines to be unique. The user sees a diff and may refuse it."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative to the project folder"},
+                    "old": {"type": "string", "description": "The exact text to replace"},
+                    "new": {"type": "string", "description": "What to put in its place"},
+                },
+                "required": ["path", "old", "new"],
+            },
+        },
+    },
+]
+
+
 def specs(mode: str) -> list[dict] | None:
     """The tool definitions offered to the model for a ``tools`` setting."""
     if mode == "read":
@@ -105,7 +151,7 @@ def specs(mode: str) -> list[dict] | None:
         run = json.loads(json.dumps(SPECS[1]))
         run["function"]["description"] = _RUN_ANY
         run["function"]["parameters"]["properties"]["command"]["description"] = "e.g. pytest -q"
-        return [SPECS[0], run]
+        return [SPECS[0], run, *WRITE_SPECS]
     return None
 
 
@@ -114,8 +160,9 @@ def system_prompt(root: Path, mode: str = "read") -> str:
     can = (
         "You can only read, not change anything."
         if mode != "all"
-        else "Other commands (tests, builds, installs) run only after the user approves "
-        "each one, so ask only when it helps and never to get around a refusal."
+        else "You can also change files with write_file and edit_file, and run other "
+        "commands (tests, builds, installs); the user approves each change and command, "
+        "so explain what you are about to do and never try to get around a refusal."
     )
     return (
         f"You have tools to look at the user's files. The project folder is {root}. "
@@ -296,19 +343,33 @@ Ask = Callable[[Path, str], Awaitable[str]]  # (folder, what for) -> "once" | "a
 # (command, why it is risky or None) -> ("once" | "always" | "deny", the command to run,
 # which you may have edited)
 Approve = Callable[[str, str | None], Awaitable[tuple[str, str]]]
+# (path, unified diff, whether the file is new) -> True to apply the change
+Review = Callable[[Path, str, bool], Awaitable[bool]]
+
+
+@dataclass
+class Change:
+    """A file the model changed in this chat, for /changes."""
+
+    path: str  # relative to the project folder
+    added: int = 0
+    removed: int = 0
+    created: bool = False
 
 
 class Workspace:
     """The folder the tools work in, and the permission to reach outside it."""
 
     def __init__(self, root: Path, permissions: Permissions, ask: Ask | None = None,
-                 approve: Approve | None = None) -> None:
+                 approve: Approve | None = None, review: Review | None = None) -> None:
         self.root = root.resolve()
         self.permissions = permissions
         self.ask = ask  # None: never ask, refuse
         self.approve = approve  # None: never ask, refuse
-        self.run_any = False  # tools = "all": other commands may run, once approved
+        self.review = review  # None: never ask, refuse
+        self.run_any = False  # tools = "all": other commands and file changes, approved
         self.timeout = TIMEOUT
+        self.changes: dict[str, Change] = {}  # files changed in this chat, by path
 
     def resolve(self, path: str) -> Path:
         p = Path(os.path.expanduser(path))
@@ -648,6 +709,153 @@ async def run_approved(ws: Workspace, command: str, timeout: float | None = None
     return _output(out, err, code, cut, short, note)
 
 
+# ---- write_file and edit_file ------------------------------------------------------------
+def unified_diff(path: str, old: str, new: str) -> str:
+    lines = difflib.unified_diff(
+        old.splitlines(keepends=True), new.splitlines(keepends=True),
+        fromfile=f"a/{path}", tofile=f"b/{path}",
+    )
+    return "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+                   for line in lines)
+
+
+def _counts(diff: str) -> tuple[int, int]:
+    lines = diff.splitlines()
+    added = sum(1 for x in lines if x.startswith("+") and not x.startswith("+++"))
+    removed = sum(1 for x in lines if x.startswith("-") and not x.startswith("---"))
+    return added, removed
+
+
+def _target(ws: Workspace, path: object) -> tuple[Path, str] | Result:
+    """Where a write goes, or why it can't: only inside the project folder."""
+    if not isinstance(path, str) or not path.strip():
+        return Result("Error: give a path.", "write without a path", ok=False)
+    target = ws.resolve(path)
+    if not target.is_relative_to(ws.root):
+        return Result(f"Error: {path} is outside the project folder ({ws.root}); files can "
+                      "only be changed inside it.", f"refused: write {path}", ok=False)
+    if target.is_dir():
+        return Result(f"Error: {path} is a folder.", f"refused: write {path}", ok=False)
+    return target, str(target.relative_to(ws.root))
+
+
+def _read_text(target: Path) -> str | None:
+    """A file's text, or None if it is binary or not UTF-8 (never changed by the tools)."""
+    data = target.read_bytes()
+    if b"\0" in data[:8192]:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _write_atomic(target: Path, text: str) -> None:
+    """Replace the file in one step, keeping its permissions; a crash leaves the old one."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".aurora")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        if target.exists():
+            shutil.copymode(target, tmp)
+        else:
+            os.chmod(tmp, 0o666 & ~_umask())
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _umask() -> int:
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
+
+
+async def _apply(ws: Workspace, target: Path, rel: str, old: str | None, new: str,
+                 verb: str) -> Result:
+    """Show the diff, and write ``new`` if you approve it."""
+    if not ws.run_any:
+        return Result("Error: changing files is off (tools are read-only).",
+                      f"refused: {verb} {rel}", ok=False)
+    if len(new) > MAX_WRITE_CHARS:
+        return Result(f"Error: that is {len(new)} characters; at most {MAX_WRITE_CHARS} "
+                      "at a time.", f"refused: {verb} {rel}", ok=False)
+    if old == new:
+        return Result(f"{rel} already has that content; nothing changed.", f"{rel}: unchanged")
+    diff = unified_diff(rel, old or "", new)
+    approved = await ws.review(target, diff, old is None) if ws.review else False
+    if not approved:
+        return Result(f"Error: the user did not accept the change to {rel}. Ask them what "
+                      "they would like instead.", f"not allowed: {verb} {rel}", ok=False)
+    try:
+        _write_atomic(target, new)
+    except OSError as e:
+        return Result(f"Error: could not write {rel}: {e.strerror or e}.",
+                      f"could not write {rel}", ok=False)
+    added, removed = _counts(diff)
+    change = ws.changes.setdefault(rel, Change(rel, created=old is None))
+    change.added += added
+    change.removed += removed
+    if old is None:
+        lines = len(new.splitlines())
+        summary = f"created {rel} ({lines} line{'s' * (lines != 1)})"
+    else:
+        summary = f"{verb} {rel} (+{added} -{removed})"
+    return Result(cap(f"{summary[0].upper()}{summary[1:]}. The diff:\n{diff}"), summary)
+
+
+async def write_file(ws: Workspace, path: str, content: str) -> Result:
+    where = _target(ws, path)
+    if isinstance(where, Result):
+        return where
+    target, rel = where
+    if not isinstance(content, str):
+        return Result("Error: content must be text.", f"write {rel}: bad content", ok=False)
+    old = None
+    if target.exists():
+        old = _read_text(target)
+        if old is None:
+            return Result(f"Error: {rel} is binary; it can't be written here.",
+                          f"refused: write {rel}", ok=False)
+    return await _apply(ws, target, rel, old, content, "wrote")
+
+
+async def edit_file(ws: Workspace, path: str, old: str, new: str) -> Result:
+    where = _target(ws, path)
+    if isinstance(where, Result):
+        return where
+    target, rel = where
+    if not isinstance(old, str) or not isinstance(new, str) or not old:
+        return Result("Error: give old (the exact text to replace, not empty) and new.",
+                      f"edit {rel}: bad arguments", ok=False)
+    if not target.is_file():
+        return Result(f"Error: {rel} does not exist. Use write_file to create it."
+                      + ws.hint(rel), f"{rel}: not found", ok=False)
+    text = _read_text(target)
+    if text is None:
+        return Result(f"Error: {rel} is binary; it can't be edited here.",
+                      f"refused: edit {rel}", ok=False)
+    count = text.count(old)
+    if count == 0:
+        return Result(
+            f"Error: the old text was not found in {rel}. It must match exactly, spaces and "
+            "indentation included: read the file again and copy the lines.",
+            f"edit {rel}: text not found", ok=False,
+        )
+    if count > 1:
+        return Result(
+            f"Error: the old text appears {count} times in {rel}. Include more of the "
+            "surrounding lines so it matches only once.",
+            f"edit {rel}: text not unique", ok=False,
+        )
+    return await _apply(ws, target, rel, text, text.replace(old, new, 1), "edited")
+
+
 # ---- dispatch ------------------------------------------------------------------------
 async def call(ws: Workspace, name: str, arguments: str) -> Result:
     """Run the tool the model asked for, with its JSON arguments."""
@@ -662,6 +870,10 @@ async def call(ws: Workspace, name: str, arguments: str) -> Result:
             return await read_file(ws, args.get("path", ""), args.get("start_line"), args.get("end_line"))
         if name == "run_command":
             return await run_command(ws, str(args.get("command", "")))
+        if name == "write_file" and ws.run_any:
+            return await write_file(ws, args.get("path", ""), args.get("content"))
+        if name == "edit_file" and ws.run_any:
+            return await edit_file(ws, args.get("path", ""), args.get("old"), args.get("new"))
     except (TypeError, ValueError) as e:
         return Result(f"Error: {e}.", f"{name}: bad arguments", ok=False)
     return Result(f"Error: there is no tool called {name}.", f"unknown tool {name}", ok=False)
