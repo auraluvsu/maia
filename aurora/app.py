@@ -1466,31 +1466,45 @@ class AuroraApp(App):
             return
         self._apply_setting("tools", value, f"Tools set to {value}.")
 
+    def _grants(self) -> list[tuple[str, str]]:
+        """What you allowed, numbered for /permissions: folders first, then commands."""
+        return [("folder", f) for f in self.permissions.folders()] + [
+            ("command", c) for c in self.permissions.commands()
+        ]
+
     async def action_permissions(self, text: str) -> None:
-        folders = self.permissions.folders()
+        grants = self._grants()
         words = text.split()
         if not words:
-            if not folders:
+            if not grants:
                 await self._note(
                     "**Permissions:** none. When a tool wants to read outside the project "
-                    "folder, Aurora asks; answering *always* adds the folder here."
+                    "folder or run a command (with `/tools all`), Aurora asks; answering "
+                    "*always* adds it here."
                 )
                 return
-            listed = "\n".join(f"{i}. `{f}`" for i, f in enumerate(folders, 1))
-            await self._note(
-                f"**Folders the tools may always read:**\n\n{listed}\n\n"
-                "`/permissions revoke <number>` removes one."
-            )
+            numbered = list(enumerate(grants, 1))
+            parts = []
+            if folders := [f"{i}. `{v}`" for i, (k, v) in numbered if k == "folder"]:
+                parts.append("**Folders the tools may always read:**\n\n" + "\n".join(folders))
+            if cmds := [f"{i}. `{v}`" for i, (k, v) in numbered if k == "command"]:
+                parts.append("**Commands that run without asking:**\n\n" + "\n".join(cmds))
+            parts.append("`/permissions revoke <number>` removes one.")
+            await self._note("\n\n".join(parts))
             return
         if words[0] != "revoke" or len(words) != 2 or not words[1].isdigit():
             self.notify("Usage: /permissions, or /permissions revoke <number>", severity="warning")
             return
         n = int(words[1])
-        if not 1 <= n <= len(folders):
+        if not 1 <= n <= len(grants):
             self.notify(f"No permission {n}. /permissions lists them.", severity="warning")
             return
-        self.permissions.revoke(folders[n - 1])
-        self.notify(f"Revoked: {folders[n - 1]}. Aurora will ask again.")
+        kind, value = grants[n - 1]
+        if kind == "folder":
+            self.permissions.revoke(value)
+        else:
+            self.permissions.revoke_command(value)
+        self.notify(f"Revoked: {value}. Aurora will ask again.")
 
     async def action_system(self, text: str) -> None:
         if not text:

@@ -265,3 +265,20 @@ async def test_read_only_mode_never_shows_the_command_prompt(tmp_path, project):
         await say(pilot, call("run_command", command="touch made.txt"))
         await settle(env, pilot)
         assert command_screen(env.app) is None and tool_lines(env.app) == ["refused: touch made.txt"]
+
+
+async def test_permissions_lists_and_revokes_commands_too(tmp_path, project):
+    _, outside = project
+    env = all_env(tmp_path)
+    env.app.permissions.grant(outside)
+    env.app.permissions.grant_command("pytest -q")
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "/permissions")
+        await wait_for(lambda: env.app.query(".note"), pilot)
+        note = str(env.app.query(".note").last()._markdown)
+        assert f"1. `{outside}`" in note and "2. `pytest -q`" in note
+        assert "Commands that run without asking" in note
+        await say(pilot, "/permissions revoke 2")
+        await pilot.pause(0.2)
+        assert env.app.permissions.commands() == [] and env.app.permissions.folders() == [str(outside)]
