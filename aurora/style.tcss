@@ -113,6 +113,25 @@ Markdown {
     margin: 0;
 }
 
+/* show_thinking = false: one quiet line instead of the dropdown. Both are always there,
+   so switching applies at once to every reply on screen. */
+.thinking-line {
+    display: none;
+    height: auto;
+    margin: 0 0 1 0;
+    color: ansi_bright_black;
+    text-style: italic;
+    background: ansi_default;
+}
+
+App.-hide-thinking .thinking {
+    display: none;
+}
+
+App.-hide-thinking .thinking-line {
+    display: block;
+}
+
 /* ---- input ------------------------------------------------------------ */
 #input-bar {
     height: auto;
@@ -420,6 +439,7 @@ App.-high-contrast .note,
 App.-high-contrast .thinking,
 App.-high-contrast .thinking CollapsibleTitle,
 App.-high-contrast .thinking Markdown,
+App.-high-contrast .thinking-line,
 App.-high-contrast #picker-help,
 App.-high-contrast #permission-help,
 App.-high-contrast .tool-output,

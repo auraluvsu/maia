@@ -237,3 +237,45 @@ async def test_call_dispatches_and_checks_arguments(root, tmp_path):
     assert "not a JSON object" in (await call(ws, "read_file", "{oops")).output
     assert "no tool called" in (await call(ws, "write_file", "{}")).output
     assert "bad arguments" in (await call(ws, "read_file", '{"path": "big.txt", "start_line": "x"}')).summary
+
+
+# ---- when a name doesn't match --------------------------------------------------------
+@pytest.fixture
+def notes(root):
+    (root / "priv" / "notes").mkdir(parents=True)
+    (root / "priv" / "new-years-group-list.md").write_text("# New years\n- Nas\n")
+    (root / "priv" / "food.md").write_text("pasta\n")
+    (root / "priv" / "notes" / "Canada_Plan.txt").write_text("go\n")
+    (root / ".git").mkdir()
+    (root / ".git" / "new-years-group-list.md").write_text("not this one\n")
+    return root
+
+
+@pytest.mark.parametrize("asked", [
+    "priv/new years group list", "priv/New Years Group List.md", "priv/new_years_group_list",
+    "priv/newyears grouplist", "new years group list",
+])
+async def test_a_name_that_is_close_suggests_the_real_file(notes, tmp_path, asked):
+    ws, _ = workspace(notes, tmp_path)
+    r = await read_file(ws, asked)
+    assert not r.ok and "Similar names: priv/new-years-group-list.md" in r.output
+    assert ".git" not in r.output
+
+
+async def test_a_missing_file_in_a_command_gets_suggestions_too(notes, tmp_path):
+    ws, _ = workspace(notes, tmp_path)
+    r = await run_command(ws, "cat priv/notes/canada-plan.txt")
+    assert "Similar names: priv/notes/Canada_Plan.txt" in r.output
+
+
+async def test_nothing_similar_says_how_to_search(notes, tmp_path):
+    ws, _ = workspace(notes, tmp_path)
+    r = await read_file(ws, "priv/tax return 2025")
+    assert "Nothing with a similar name nearby" in r.output and "fd -i" in r.output
+
+
+def test_the_model_is_told_to_search_before_giving_up(root):
+    from aurora.tools import system_prompt
+
+    text = system_prompt(root)
+    assert "don't give up" in text and "fd -i" in text and "find" in text

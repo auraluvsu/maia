@@ -84,6 +84,7 @@ or generating.
 | `/system [text]` | Show or replace the system prompt                |          |
 | `/temp [0-2]`   | Show or set the temperature                       |          |
 | `/reasoning [auto\|on\|off]` | Show or set whether the model thinks first |    |
+| `/thinking [show\|hide]` | Show the thinking in a dropdown, or hide it behind one quiet line | |
 | `/model [name\|path]` | List every model (named and downloaded) or switch to one (see Models) | |
 | `/tools [off\|read]` | Show or set the model's tools (below)           |          |
 | `/permissions [revoke <n>]` | List or revoke folders the tools may always read | |
@@ -254,6 +255,7 @@ Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
 | `models`         | `{}`                         | Names and per-model flags for `/model` (see Models)  |
 | `model_dirs`     | `[]`                         | More folders to look for `.gguf` models in            |
 | `show_stats`     | `true`                       | A dim line under each reply: tokens, speed, time     |
+| `show_thinking`  | `true`                       | The thinking dropdown; `false` shows "Thinking… 12s" instead (the model still thinks) |
 | `high_contrast`  | `false`                      | No grey text, heavy yellow focus borders, status in words |
 | `bell_on_reply`  | `false`                      | Ring the terminal bell when a reply finishes or fails |
 | `memory`         | `true`                       | Turn long-term memory on or off                      |

@@ -54,6 +54,14 @@ COMMANDS: tuple[Command, ...] = (
             _DEFAULT,
         ),
     ),
+    Command(
+        "thinking", "Show or hide the thinking dropdown", "thinking", args="[show|hide]",
+        values=(
+            ("show", "a dropdown with the model's thinking"),
+            ("hide", "one quiet line while it thinks"),
+            _DEFAULT,
+        ),
+    ),
     Command("model", "Show or switch the model", "model", args="[name|path]", values=(_DEFAULT,)),
     Command(
         "tools", "Show or set the model's tools: off or read", "tools", args="[off|read]",
