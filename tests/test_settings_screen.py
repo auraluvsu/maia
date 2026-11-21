@@ -27,7 +27,7 @@ async def test_settings_show_current_values(tmp_path):
         s = await open_settings(env, pilot, "/config")  # the alias
         assert s.query_one("#temperature", Input).value == "0.6"
         assert s.query_one("#max_tokens", Input).value == ""
-        assert s.query_one("#reasoning", Select).value == "auto"
+        assert s.query_one("#reasoning", Select).value == "off"
         assert s.query_one("#system_prompt", TextArea).text == "Be brief."
         assert s.query_one("#show_stats", Select).value is True
         info = str(s.query_one("#settings-info").render())
@@ -46,12 +46,12 @@ async def test_apply_changes_and_reloads_with_the_chat_kept(tmp_path):
         s = await open_settings(env, pilot)
         s.query_one("#temperature", Input).value = "0.4"
         s.query_one("#max_tokens", Input).value = "512"
-        s.query_one("#reasoning", Select).value = "off"
+        s.query_one("#reasoning", Select).value = "on"
         s.query_one("#system_prompt", TextArea).load_text("Answer like a pirate.")
         await pilot.click("#apply")
         await reloaded(env, pilot, 2)
         argv = env.starts()[1]
-        assert flag(argv, "-rea") == "off"
+        assert flag(argv, "-rea") == "on"
         assert sys_prompt(argv).startswith("Answer like a pirate.")
         assert len(env.app.query(".user-row")) == 1  # chat kept
         await say(pilot, "next")  # temperature and length go with each message
@@ -128,12 +128,12 @@ async def test_save_writes_the_config_file_keeping_what_was_there(tmp_path):
         await boot(env, pilot)
         s = await open_settings(env, pilot)
         s.query_one("#temperature", Input).value = "0.3"
-        s.query_one("#reasoning", Select).value = "off"
+        s.query_one("#reasoning", Select).value = "on"
         await pilot.pause(0.1)
         await pilot.press("ctrl+s")
         await reloaded(env, pilot, 2)
         assert env.app.config_path.read_text() == (
-            "# mine\ncli_args = [\"-c\", \"8192\"]\ntemperature = 0.3\nreasoning = \"off\"\n"
+            "# mine\ncli_args = [\"-c\", \"8192\"]\ntemperature = 0.3\nreasoning = \"on\"\n"
         )  # built-in defaults (no max tokens, stats shown, empty prompt) are not written
         assert env.app.cfg.temperature == 0.3
         assert env.app.cfg_defaults.temperature == 0.3  # "/temp default" means the saved one
