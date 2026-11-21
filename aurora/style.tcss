@@ -340,8 +340,8 @@ SettingsScreen {
     padding: 0 0 0 2;
 }
 
-/* ---- permission prompt ------------------------------------------------ */
-PermissionScreen {
+/* ---- permission and command prompts ---------------------------------- */
+PermissionScreen, CommandScreen {
     align: center middle;
     background: ansi_default;
 }
@@ -376,6 +376,25 @@ PermissionScreen {
 #permission-help {
     color: ansi_bright_black;
     padding: 0 1;
+}
+
+#permission.danger {
+    border: round ansi_red;
+}
+
+#command-line {
+    margin: 0 1 1 1;
+}
+
+#command-line:disabled {
+    opacity: 100%;
+    color: ansi_default;
+}
+
+#command-danger {
+    color: ansi_red;
+    text-style: bold;
+    padding: 0 1 1 1;
 }
 
 /* ---- about-me editor (/about) ----------------------------------------- */

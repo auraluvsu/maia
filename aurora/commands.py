@@ -64,9 +64,11 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command("model", "Show or switch the model", "model", args="[name|path]", values=(_DEFAULT,)),
     Command(
-        "tools", "Show or set the model's tools: off or read", "tools", args="[off|read]",
+        "tools", "Show or set the model's tools: read, all or off", "tools",
+        args="[read|all|off]",
         values=(
             ("read", "read files and run read-only commands"),
+            ("all", "also other commands, each after you approve it"),
             ("off", "no tools"),
             _DEFAULT,
         ),
