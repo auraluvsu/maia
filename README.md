@@ -86,8 +86,8 @@ or generating.
 | `/reasoning [auto\|on\|off]` | Show or set whether the model thinks first |    |
 | `/thinking [show\|hide]` | Show the thinking in a dropdown, or hide it behind one quiet line | |
 | `/model [name\|path]` | List every model (named and downloaded) or switch to one (see Models) | |
-| `/tools [off\|read]` | Show or set the model's tools (below)           |          |
-| `/permissions [revoke <n>]` | List or revoke folders the tools may always read | |
+| `/tools [read\|all\|off]` | Show or set the model's tools (below)      |          |
+| `/permissions [revoke <n>]` | List or revoke folders and commands you always allowed | |
 | `/settings`, `/config` | See the settings in use; change, apply and save them | |
 | `/remember <fact>` | Remember a fact about you for future chats     |          |
 | `/memories`     | List what Aurora remembers                        |          |
@@ -164,11 +164,31 @@ What keeps it read-only:
   symlink too, opens a prompt: `o` allow once, `a` always (remembered for that folder in
   `~/.local/share/aurora/permissions.json`), `n` or `Esc` deny. `/permissions` lists what you
   allowed; `/permissions revoke 1` takes it back.
-- **Limits.** Commands stop after 30 s, the model gets at most about 3k tokens of output per
-  call, and after 10 tool calls in a row it has to answer. `Ctrl+Q` stops everything.
+- **Limits.** Commands stop after 30 s (`tool_timeout`), the model gets at most about 3k
+  tokens of output per call, and after 10 tool calls in a row it has to answer. `Ctrl+Q` stops
+  everything.
 
-`/tools off` (or `/settings`) turns them off. Tool lines are saved with the chat and come
-back with `/resume`. Writing files and running other commands are planned (#37, #38).
+### Other commands: `tools = "all"`
+
+`/tools all` (or `/settings`) also lets the model run anything else, such as tests, builds or
+installs, but **only after you approve the exact command line**. Read-only commands still run
+at once. For anything else a prompt shows the line:
+
+- `y` runs it once.
+- `a` always allows that exact line, remembered in `permissions.json`.
+- `e` edits it first; `Enter` runs your version and the model is told what you changed.
+- `n` or `Esc` denies; the model is told and asked not to work around it.
+
+Approved commands run in `bash` in the project folder, with the same timeout and output
+cap, and `Ctrl+Q` kills them.
+
+Some lines always ask, even after "always", and are shown in red with the reason: `rm -r`/`-f`,
+`sudo` and other user switches, `git push`, `git reset --hard`/`clean`, `curl … | sh`, `dd`,
+`mkfs`, `find -delete`, recursive `chmod`/`chown`, shutdown and the like. This list is a
+safety net, not a sandbox: an approved command can do anything you could, so read it first.
+
+`/tools off` turns tools off. Tool lines are saved with the chat and come back with `/resume`.
+Writing and editing files with a diff to approve is planned (#38).
 
 ## Models
 
@@ -249,7 +269,8 @@ Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
 | `reasoning`      | `"off"`                      | `-rea`: `off` (faster), `on`, or `auto` (the model's template decides) |
 | `context_size`   | `32768`                      | `-c`, in tokens; `0` is the model's maximum (more VRAM) |
 | `low_vram`       | `false`                      | `-nkvo`: keep the context in system RAM (slower)     |
-| `tools`          | `"read"`                     | The model's tools: `"read"` or `"off"` (see Tools)    |
+| `tools`          | `"read"`                     | The model's tools: `"read"`, `"all"` or `"off"` (see Tools) |
+| `tool_timeout`   | `30`                         | Seconds a command may run before it is stopped        |
 | `permissions_path` | `~/.local/share/aurora/permissions.json` | Folders the tools may always read     |
 | `cli_args`       | `[]`                         | Extra `llama server` flags, e.g. `["-ngl", "99"]`    |
 | `models`         | `{}`                         | Names and per-model flags for `/model` (see Models)  |
