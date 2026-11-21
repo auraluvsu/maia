@@ -5,8 +5,8 @@ the background and gives it a
 [Textual](https://textual.textualize.io/) interface: streaming replies rendered as
 Markdown, collapsible "thinking" blocks, and a transparent, terminal-native look.
 
-It was built around `unsloth/gemma-4-E4B-it-GGUF` (Q4_K_M) on Fedora + Hyprland,
-but any GGUF that llama.cpp can run should work. Everything stays on your machine: the
+It was built around `unsloth/gemma-4-E4B-it-GGUF` (Q4_K_M) on Fedora + Hyprland and now
+defaults to `unsloth/Qwen3.5-9B-GGUF` (Q4_K_M), but any GGUF that llama.cpp can run should work. Everything stays on your machine: the
 server listens on a private socket file, not a network port, and has no web page.
 
 Something not working, slow, or out of memory? See the
@@ -239,13 +239,13 @@ Optional TOML file at `~/.config/aurora/config.toml`. Every key is optional:
 
 | Key              | Default                      | Meaning                                              |
 |------------------|------------------------------|------------------------------------------------------|
-| `model_path`     | the Gemma 4 E4B Q4_K_M GGUF  | Model file passed to `-m`                            |
+| `model_path`     | the Qwen3.5 9B Q4_K_M GGUF   | Model file passed to `-m` (download it with `llama server -hf unsloth/Qwen3.5-9B-GGUF:Q4_K_M`) |
 | `cli_bin`        | `"llama"`                    | Executable to run (as `llama server`)                |
 | `cli_subcommand` | `"cli"`                      | Set `""` for older builds: `cli_bin = "llama-cli"` then runs `llama-server` |
 | `system_prompt`  | `""`                         | The system message of every request                  |
 | `temperature`    | unset                        | Sent with each message (no reload)                   |
 | `max_tokens`     | unset                        | Most tokens per reply, sent with each message        |
-| `reasoning`      | `"auto"`                     | `-rea`: `auto`, `on`, or `off` (hide thinking)       |
+| `reasoning`      | `"off"`                      | `-rea`: `off` (faster), `on`, or `auto` (the model's template decides) |
 | `context_size`   | `32768`                      | `-c`, in tokens; `0` is the model's maximum (more VRAM) |
 | `low_vram`       | `false`                      | `-nkvo`: keep the context in system RAM (slower)     |
 | `tools`          | `"read"`                     | The model's tools: `"read"` or `"off"` (see Tools)    |
