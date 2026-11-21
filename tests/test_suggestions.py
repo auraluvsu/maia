@@ -45,7 +45,7 @@ async def test_popup_opens_on_slash_and_filters_as_you_type(tmp_path):
         assert shown(env.app) == ["clear"]
         await pilot.press("backspace")  # "/c"
         await pilot.pause(0.1)
-        assert shown(env.app) == ["clear", "copy", "config", "chats"]
+        assert shown(env.app) == ["clear", "copy", "changes", "config", "chats"]
         await pilot.press("backspace")  # "/"
         await pilot.pause(0.1)
         assert shown(env.app) == ALL
@@ -152,7 +152,7 @@ async def test_escape_closes_the_popup_and_typing_continues(tmp_path):
     async with env.app.run_test(size=(100, 30)) as pilot:
         await boot(env, pilot)
         await type_text(pilot, "/c")
-        assert shown(env.app) == ["clear", "copy", "config", "chats"]
+        assert shown(env.app) == ["clear", "copy", "changes", "config", "chats"]
         await pilot.press("escape")
         await pilot.pause(0.1)
         assert shown(env.app) == []

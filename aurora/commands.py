@@ -39,6 +39,7 @@ COMMANDS: tuple[Command, ...] = (
     Command("stop", "Stop the reply that is generating", "stop", key="Ctrl+Q"),
     Command("regen", "Regenerate the last reply", "regen"),
     Command("copy", "Copy the last reply to the clipboard", "copy", key="Ctrl+Y"),
+    Command("changes", "List the files the model changed in this chat", "changes"),
     Command("reload", "Restart the model, keeping the chat", "reload"),
     Command("system", "Show or set the system prompt", "system", args="[text]", values=(_DEFAULT,)),
     Command(

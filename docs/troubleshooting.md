@@ -123,17 +123,26 @@ Memory goes to two things: the model's weights (about the size of the `.gguf` fi
 the **context**, the model's working memory for the conversation (the KV cache), which
 grows with the context size.
 
-- **Context size** is set in `/settings` (`context_size`, default 32768 tokens). For
-  Gemma 4 E4B each token of it reserves 16 KiB of VRAM up front, whether used or not:
+- **Context size** is set in `/settings` (`context_size`, default 32768 tokens). The
+  context's VRAM is reserved up front, whether used or not. Measured on an 8 GB RTX 5060,
+  model included:
 
-  | Context size | VRAM, about (model included) |
-  |---|---|
-  | 8192 | 3.1 GB |
-  | 16384 | 3.3 GB |
-  | 32768 (default) | 3.6–3.9 GB |
-  | model maximum (131072) | 5.2 GB |
+  | Context size | Qwen3.5 9B Q4_K_M (default) | Gemma 4 E4B Q4_K_M |
+  |---|---|---|
+  | 8192 | 5.5 GB | 3.1 GB |
+  | 16384 | | 3.3 GB |
+  | 32768 (default) | 6.1 GB | 3.6–3.9 GB |
+  | model maximum | 6.2 GB (`--fit` trims it to what fits) | 5.2 GB (131072) |
 
-  `8192` is plenty for chat; raise it if you paste long documents.
+  Gemma 4 E4B reserves 16 KiB per token of context. Qwen3.5 keeps most of its layers'
+  memory a fixed size, so its context grows slowly; the weights are most of its 6 GB.
+  `8192` is plenty for chat; raise it if you paste long documents or use tools a lot.
+- **Mixture-of-experts models** such as Qwen3.6-35B-A3B are bigger than VRAM, but only a
+  few "experts" work on each token. Keep the experts in system RAM and the rest on the GPU,
+  with flags for that model only (see the README's Models section):
+  `args = ["-ngl", "99", "-ot", '\.ffn_.*_exps\.=CPU', "-fa", "on"]`, or `--cpu-moe`. On
+  the RTX 5060 that ran at about 50 tokens/s in 3.6 GB of VRAM, with the 21 GB of experts
+  in RAM.
 - **Low VRAM** (`/settings`, or `low_vram = true`) keeps the context in system RAM instead
   (`-nkvo`). It frees the context's share of VRAM; replies get slower, more so as the
   conversation grows.
@@ -159,6 +168,20 @@ Each of these is part of every conversation:
 Roughly 4 characters make a token. If replies right after a reload are slow to start, or
 you use a small context, lower `history_budget_chars`. Older messages stay on screen
 either way.
+
+### What tools add to the context
+
+Tools cost no VRAM of their own: they run in Aurora, on the CPU. They use context space:
+
+| Use | Tokens, about |
+|---|---|
+| Describing the tools to the model (every request while on) | 600–1000 |
+| One `read_file` (400 lines at most) | 2–5k |
+| One command's output (capped at 12000 characters) | up to 3k |
+| A `write_file` or `edit_file`, with its diff | 0.5–3k |
+
+A few rounds of reading files fill an 8k context quickly; 32k is comfortable. When it does
+fill, the oldest exchanges are dropped first. `/new` starts a fresh chat.
 
 ## 6. Choosing a quantization for Gemma 4
 
@@ -200,7 +223,7 @@ Everything is plain files you can read, back up or delete:
 |---|---|---|
 | `~/.local/share/aurora/about-me.md` | Your own text about you | `/about`, or any editor (then `/reload`) |
 | `~/.local/share/aurora/memories.md` | Remembered facts, one `- fact` per line | `/remember`, `/forget`, `/memories` |
-| `~/.local/share/aurora/permissions.json` | Folders the tools may always read | `/permissions`, or answering "always" |
+| `~/.local/share/aurora/permissions.json` | Folders the tools may always read, and commands that run without asking | `/permissions`, or answering "always" |
 | `~/.local/share/aurora/chats/*.json` | Saved chats (and their summaries) | `/chats` (`d` twice deletes) |
 | `~/.config/aurora/config.toml` | Settings | `/settings` → Ctrl+S, or any editor |
 

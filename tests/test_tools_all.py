@@ -131,4 +131,4 @@ def test_the_model_is_told_what_each_mode_allows(tmp_path):
     assert "read-only" in specs("read")[1]["function"]["description"]
     assert "approves" in specs("all")[1]["function"]["description"]
     assert "can only read" in system_prompt(tmp_path, "read")
-    assert "approves each one" in system_prompt(tmp_path, "all")
+    assert "approves each change and command" in system_prompt(tmp_path, "all")

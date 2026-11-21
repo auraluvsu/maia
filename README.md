@@ -79,6 +79,7 @@ or generating.
 | `/resume <chat>` | Bring back a saved chat (type a space for the list) |      |
 | `/stop`         | Stop the reply that is generating                 | `Ctrl+Q` |
 | `/regen`        | Replace the last reply with a freshly generated one |        |
+| `/changes`      | List the files the model changed in this chat     |          |
 | `/copy`         | Copy the last reply's Markdown to the clipboard   | `Ctrl+Y` |
 | `/reload`       | Restart the model, keeping the chat (e.g. after a crash) |   |
 | `/system [text]` | Show or replace the system prompt                |          |
@@ -168,10 +169,22 @@ What keeps it read-only:
   tokens of output per call, and after 10 tool calls in a row it has to answer. `Ctrl+Q` stops
   everything.
 
-### Other commands: `tools = "all"`
+### Changing things: `tools = "all"`
 
-`/tools all` (or `/settings`) also lets the model run anything else, such as tests, builds or
-installs, but **only after you approve the exact command line**. Read-only commands still run
+`/tools all` (or `/settings`) lets the model change files and run anything else, such as
+tests, builds or installs, but **only after you approve each change and each command line**.
+
+**Files.** The model gets `write_file` (create or replace a file) and `edit_file` (replace one
+exact snippet). Every change opens a coloured diff, *Create todo.md?* or *Change
+src/app.py?*, and nothing is written until you press `y`. `n` or `Esc` refuses. There is no
+"always" for files.
+- Writes stay inside the project folder and never touch binary files.
+- Each write is atomic and keeps the file's permissions.
+- If an edit's snippet is missing or appears more than once, the model is told to read the
+  file again rather than guess.
+- `/changes` lists the files changed in this chat, with line counts.
+
+**Commands.** Read-only commands still run
 at once. For anything else a prompt shows the line:
 
 - `y` runs it once.
@@ -188,7 +201,22 @@ Some lines always ask, even after "always", and are shown in red with the reason
 safety net, not a sandbox: an approved command can do anything you could, so read it first.
 
 `/tools off` turns tools off. Tool lines are saved with the chat and come back with `/resume`.
-Writing and editing files with a diff to approve is planned (#38).
+
+### Staying safe with `tools = "all"`
+
+- **Read before you press `y`.** An approved command runs as you, with your `PATH` and your
+  files. If the model asks to `pip install` something, it goes into whichever Python is on
+  your `PATH` (often `~/.local`), not a project's virtualenv. Press `e` to fix the command, or
+  `n` and say what you'd prefer.
+- **Start Aurora in the folder you want changed.** The project folder is where Aurora was
+  started. Commit or stash your work first in a git repository, so `git diff` shows
+  everything the model changed and `git checkout -- .` undoes it.
+- **"Always" is for exact, harmless lines** like `pytest -q` or `npm test`. Review them
+  with `/permissions` from time to time.
+- **Small models make small, plausible mistakes.** Treat a diff like a review from a
+  colleague: check the logic, not just that it looks right.
+- **`/tools read`** is the default for a reason; switch to `all` when you want help
+  changing something, and back after.
 
 ## Models
 

@@ -185,7 +185,7 @@ async def test_tools_all_offers_more_and_says_so(tmp_path, project):
     env = all_env(tmp_path)
     async with env.app.run_test(size=(110, 40)) as pilot:
         await boot(env, pilot)
-        assert "approves each one" in sys_prompt(env.starts()[0])
+        assert "approves each change and command" in sys_prompt(env.starts()[0])
         await say(pilot, "hi")
         await settle(env, pilot)
         spec = env.requests()[-1][1]["tools"][1]["function"]
@@ -282,3 +282,62 @@ async def test_permissions_lists_and_revokes_commands_too(tmp_path, project):
         await say(pilot, "/permissions revoke 2")
         await pilot.pause(0.2)
         assert env.app.permissions.commands() == [] and env.app.permissions.folders() == [str(outside)]
+
+
+# ---- write_file / edit_file: a diff to approve -----------------------------------------
+def diff_screen(app):
+    from aurora.app import DiffScreen
+
+    return app.screen if isinstance(app.screen, DiffScreen) else None
+
+
+async def test_an_edit_shows_a_diff_and_applies_on_y(tmp_path, project):
+    root, _ = project
+    env = all_env(tmp_path)
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, call("edit_file", path="notes.txt", old="milk", new="oat milk"))
+        await wait_for(lambda: diff_screen(env.app), pilot)
+        s = diff_screen(env.app)
+        assert str(s.query_one("#permission-title").render()) == "Change notes.txt?"
+        shown = str(s.query_one("#diff").render())
+        assert "-buy milk" in shown and "+buy oat milk" in shown
+        await pilot.press("y")
+        await settle(env, pilot)
+        assert (root / "notes.txt").read_text() == "buy oat milk\n"
+        assert tool_lines(env.app) == ["edited notes.txt (+1 -1)"]
+        await say(pilot, "/changes")
+        await wait_for(lambda: "Files changed" in str(env.app.query(".note").last()._markdown)
+                       if env.app.query(".note") else False, pilot)
+        assert "`notes.txt`: +1 -1" in str(env.app.query(".note").last()._markdown)
+
+
+async def test_a_new_file_can_be_refused(tmp_path, project):
+    root, _ = project
+    env = all_env(tmp_path)
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, call("write_file", path="todo.md", content="- a\n"))
+        await wait_for(lambda: diff_screen(env.app), pilot)
+        assert str(diff_screen(env.app).query_one("#permission-title").render()) == "Create todo.md?"
+        await pilot.press("escape")
+        await settle(env, pilot)
+        assert not (root / "todo.md").exists()
+        assert "did not accept" in env.app.query(".assistant").last()._answer._markdown
+        await say(pilot, "/changes")
+        await wait_for(lambda: env.app.query(".note"), pilot)
+        assert "hasn't changed any files" in str(env.app.query(".note").last()._markdown)
+
+
+async def test_a_new_chat_starts_a_new_list_of_changes(tmp_path, project):
+    env = all_env(tmp_path)
+    async with env.app.run_test(size=(110, 40)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, call("write_file", path="a.txt", content="x\n"))
+        await wait_for(lambda: diff_screen(env.app), pilot)
+        await pilot.press("y")
+        await settle(env, pilot)
+        assert list(env.app.workspace.changes) == ["a.txt"]
+        await say(pilot, "/new")
+        await wait_for(lambda: not env.app.query(".assistant"), pilot)
+        assert env.app.workspace.changes == {}
