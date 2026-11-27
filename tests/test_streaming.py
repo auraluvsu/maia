@@ -8,7 +8,8 @@ from textual.app import App
 from textual.widgets import Markdown, Static
 
 from aurora.app import AssistantMessage, AuroraApp, ChatLog
-from aurora.streaming import LiveMarkdown
+from aurora.streaming import LiveMarkdown, RedrawPacer
+from test_slash import Env, boot, say, settle, wait_for
 
 THINKING = "[Start thinking]\n\nfirst thought\n\n[End thinking]\n\n"
 
@@ -241,3 +242,86 @@ async def test_a_long_reply_ending_does_not_move_you(tail):
         await reply.show(text + tail, final=True)
         await pilot.pause(0.5)
         assert chat.scroll_y == here
+
+
+class Clock:
+    now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+def paced(took=0.0):
+    """A pacer whose last redraw took ``took`` seconds, and a test of when it's due."""
+    clock = Clock()
+    pacer = RedrawPacer(clock)
+    painted = pacer.start()
+    started = clock.now
+    clock.now += took
+    painted()
+
+    def due(after, away=False):
+        clock.now = started + after
+        return pacer.due(away)
+
+    return due
+
+
+def test_the_first_redraw_is_due_at_once():
+    assert RedrawPacer(Clock()).due(away=False)
+    assert RedrawPacer(Clock()).due(away=True)
+
+
+def test_quick_redraws_come_with_every_tick():
+    due = paced(took=0.005)
+    assert not due(0.02)
+    assert due(0.049)  # a timer firing a touch early
+
+
+def test_slow_redraws_are_spaced_out():
+    due = paced(took=0.1)
+    assert not due(0.25)
+    assert due(0.3)
+
+
+def test_redraws_slow_down_while_you_read_further_up():
+    due = paced(took=0.005)
+    assert not due(0.2, away=True)
+    assert due(0.25, away=True)
+    assert due(0.2)  # back at the end: caught up at once
+
+
+def test_redraws_never_stop():
+    due = paced(took=30)
+    assert due(1.0) and due(1.0, away=True)
+
+
+async def redraws_during_a_slow_reply(tmp_path, scrolled_up):
+    env = Env(tmp_path)
+    async with env.app.run_test(size=(80, 20)) as pilot:
+        await boot(env, pilot)
+        await say(pilot, "slow one")
+        await wait_for(lambda: env.app._generating, pilot)
+        await pilot.pause(1.5)  # the reply grows past the screen
+        chat = env.app.query_one(ChatLog)
+        if scrolled_up:
+            chat.scroll_home(animate=False)
+            await pilot.pause(0.3)
+        reply = env.app.query_one(AssistantMessage)
+        redraws = spy(reply, "show")
+        await pilot.pause(1.5)
+        count = len(redraws)
+        await pilot.press("ctrl+q")
+        await settle(env, pilot)
+        assert reply._answer.source.startswith("w0 w1")
+        assert reply._answer.source.endswith("*[stopped]*")
+        return count
+
+
+async def test_a_reply_you_scrolled_away_from_is_redrawn_less_often(tmp_path):
+    (tmp_path / "following").mkdir()
+    (tmp_path / "away").mkdir()
+    following = await redraws_during_a_slow_reply(tmp_path / "following", False)
+    away = await redraws_during_a_slow_reply(tmp_path / "away", True)
+    assert 1 <= away <= 8  # about 4 a second for 1.5 s
+    assert following > away * 2

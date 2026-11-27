@@ -1,4 +1,7 @@
-"""Markdown that grows while a reply streams, redrawing only what is new.
+"""Drawing a reply while it streams, so that scrolling stays smooth meanwhile.
+
+:class:`LiveMarkdown` redraws only what is new, and :class:`RedrawPacer` spaces the
+redraws out.
 
 ``Markdown.update`` rebuilds every block, so redrawing a long reply that way takes
 long enough to stall scrolling. ``Markdown.append`` re-reads only the last block, but
@@ -9,6 +12,8 @@ constructs, so :class:`LiveMarkdown` falls back to a full render for the rest.
 from __future__ import annotations
 
 import re
+import time
+from collections.abc import Callable
 
 from markdown_it.token import Token
 from textual.await_complete import AwaitComplete
@@ -20,6 +25,42 @@ from textual.widgets.markdown import MarkdownBlock
 _ODD_BREAKS = re.compile("[\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
 # "[name]: url" changes links anywhere above it, which appending never revisits.
 _LINK_DEFINITION = re.compile(r"^ {0,3}\[[^\]\n]+\]:", re.MULTILINE)
+
+
+class RedrawPacer:
+    """When the next redraw of a streaming reply is due.
+
+    Each redraw lays the whole chat out again, which takes longer the longer the chat
+    is, and your scrolling waits meanwhile. So redraws are kept apart by a few times
+    what the last one took, and further apart while you are reading higher up.
+    """
+
+    EVERY = 0.05  # seconds between redraws while you follow the reply
+    AWAY = 0.25  # and while you have scrolled away from its end
+    SPACING = 3  # at least this many times as long as the last redraw took
+    LONGEST = 1.0  # but never longer than this
+    _EARLY = 0.01  # timers aren't exact: this close to due counts
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._last: float | None = None  # when the last redraw started
+        self._took = 0.0
+
+    def due(self, away: bool) -> bool:
+        if self._last is None:
+            return True
+        spaced = min(self.SPACING * self._took, self.LONGEST)
+        gap = max(self.AWAY if away else self.EVERY, spaced)
+        return self._clock() - self._last >= gap - self._EARLY
+
+    def start(self) -> Callable[[], None]:
+        """Note a redraw starting; call what this returns once it is on screen."""
+        started = self._last = self._clock()
+
+        def painted() -> None:
+            self._took = self._clock() - started
+
+        return painted
 
 
 class LiveMarkdown(Markdown):

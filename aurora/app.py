@@ -71,7 +71,7 @@ from .memory import (
 )
 from .models import Model, problems, size_label
 from .permissions import Permissions
-from .streaming import LiveMarkdown
+from .streaming import LiveMarkdown, RedrawPacer
 from .thinking import parse_reply
 
 
@@ -1255,20 +1255,25 @@ class AuroraApp(App):
         # never pulls you back down while you scroll up to read.
         text = ""
         shown = ""
+        pacer = RedrawPacer()
+        chat = self.query_one("#chat", VerticalScroll)
 
-        async def flush() -> None:
+        async def flush(now: bool = False) -> None:
             # Runs on a timer, so the latest text is drawn even if the stream stalls.
             nonlocal shown
-            if text != shown:
+            away = chat.max_scroll_y - chat.scroll_y > 1  # reading further up
+            if text != shown and (now or pacer.due(away)):
                 shown = text
+                painted = pacer.start()
                 await widget.show(shown)
+                self.call_after_refresh(painted)  # after the chat is laid out again
 
         self._set_status(f"[cyan]●[/] generating · {self.model_name}")
-        timer = self.set_interval(0.05, flush)
+        timer = self.set_interval(pacer.EVERY, flush)
         try:
             async for piece in agen:
                 if isinstance(piece, ToolCall):
-                    await flush()
+                    await flush(now=True)
                     await widget.tool_started(piece)
                 elif isinstance(piece, ToolDone):
                     await widget.tool_done(piece)
