@@ -360,6 +360,7 @@ memories) is read once at start, before the first message.
 | `aurora/memory.py`    | `MemoryStore` (the facts file), `MemorySource` / `compose_system_prompt()`, `parse_suggestions()` (pure) |
 | `aurora/history.py`   | `build()`: the chat as a budgeted transcript to restore after a reload (pure) |
 | `aurora/thinking.py`  | `parse_reply()`: split raw text into thinking and answer, hiding half-received markers |
+| `aurora/streaming.py` | `LiveMarkdown`: a reply's Markdown, appended to while it streams             |
 | `aurora/tools.py`     | The model's tools: `read_file`, `run_command` (no shell, read-only check), the workspace and its permission checks (no UI) |
 | `aurora/permissions.py` | Folders you allowed the tools to read, in `permissions.json`              |
 | `aurora/config.py`    | `Config` dataclass and TOML loading                                         |
@@ -389,6 +390,10 @@ memories) is read once at start, before the first message.
   `App.run_action()`. A test checks every command has a matching action.
 - **Rendering is timer-driven.** A 50 ms timer draws the latest text, so a stream that
   stalls still shows everything received so far. Renders are serialized by a lock.
+- **Only new text is drawn.** `streaming.py` appends to the reply's Markdown, which
+  re-reads just its last block, so a long reply doesn't stall scrolling. A reply with a
+  table or link definitions is rendered once more in full when it ends; one with raw HTML
+  or unusual line breaks is rendered in full every time.
 - **Memory has sources.** `compose_system_prompt` takes a list of `MemorySource`s
   (anything with `prompt_block(budget)`, optionally its own `budget_chars`): facts about
   you, and summaries of past chats.
