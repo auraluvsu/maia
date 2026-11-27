@@ -852,6 +852,7 @@ class AssistantMessage(Vertical):
         self._think_md: Markdown | None = None
         # Shown instead of the dropdown when show_thinking is off (CSS picks one).
         self._think_line: Static | None = None
+        self._think_status = "Thinking…"  # what that line says
         self._think_done = False
         self._t0 = time.monotonic()
         self._lock = asyncio.Lock()  # renders must not interleave
@@ -879,10 +880,12 @@ class AssistantMessage(Vertical):
             self._think = Collapsible(
                 self._think_md, title="Thinking…", collapsed=False, classes="thinking"
             )
-            self._think_line = Static("Thinking…", markup=False, classes="thinking-line")
+            self._think_line = Static(self._think_status, markup=False, classes="thinking-line")
             await self.mount(self._think, self._think_line, before=self._answer)
         assert self._think_md is not None and self._think_line is not None
-        await self._think_md.update(text)
+        # Only when it changed: redrawing it while the answer streams stalls scrolling.
+        if text != self._think_md.source:
+            await self._think_md.update(text)
         seconds = f"{time.monotonic() - self._t0:.0f}s"
         if done and not self._think_done:
             self._think_done = True
@@ -890,10 +893,13 @@ class AssistantMessage(Vertical):
             self._think.collapsed = True  # tidy up; click the header to reopen
         elif stopped and not done:
             self._think.title = "Stopped while thinking"
-        if not self._think_done:
-            self._think_line.update("Stopped while thinking" if stopped else f"Thinking… {seconds}")
+        if self._think_done:
+            status = str(self._think.title)
         else:
-            self._think_line.update(self._think.title)
+            status = "Stopped while thinking" if stopped else f"Thinking… {seconds}"
+        if status != self._think_status:  # every update lays the whole chat out again
+            self._think_status = status
+            self._think_line.update(status)
 
     async def tool_started(self, call: ToolCall) -> None:
         """A line for a tool the model is using; it opens to show the result."""
