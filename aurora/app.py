@@ -71,6 +71,7 @@ from .memory import (
 )
 from .models import Model, problems, size_label
 from .permissions import Permissions
+from .streaming import LiveMarkdown, RedrawPacer
 from .thinking import parse_reply
 
 
@@ -847,11 +848,12 @@ class AssistantMessage(Vertical):
 
     def __init__(self) -> None:
         super().__init__(classes="msg assistant")
-        self._answer = Markdown("")
+        self._answer = LiveMarkdown()
         self._think: Collapsible | None = None
-        self._think_md: Markdown | None = None
+        self._think_md: LiveMarkdown | None = None
         # Shown instead of the dropdown when show_thinking is off (CSS picks one).
         self._think_line: Static | None = None
+        self._think_status = "Thinking…"  # what that line says
         self._think_done = False
         self._t0 = time.monotonic()
         self._lock = asyncio.Lock()  # renders must not interleave
@@ -861,28 +863,43 @@ class AssistantMessage(Vertical):
     def compose(self) -> ComposeResult:
         yield self._answer
 
-    async def show(self, raw: str, stopped: bool = False) -> None:
+    async def show(self, raw: str, stopped: bool = False, final: bool = False) -> None:
+        """Draw the reply so far; ``final`` (or ``stopped``) when no more is coming."""
+        # Stopping the redraw timer cancels a redraw under way. Let it finish instead:
+        # a half-done one leaves blocks out, or takes Textual's widgets down with it.
+        await asyncio.shield(self._draw(raw, stopped, final or stopped))
+
+    async def _draw(self, raw: str, stopped: bool, final: bool) -> None:
         async with self._lock:
             parsed = parse_reply(raw)
             if parsed.thinking is not None:
                 await self._show_thinking(
-                    parsed.thinking, parsed.thinking_done, stopped
+                    parsed.thinking, parsed.thinking_done, stopped, final
                 )
             answer = parsed.answer
             if stopped:
                 answer += "\n\n*[stopped]*"
-            await self._answer.update(answer)
+            if final:
+                await self._answer.finish(answer)
+            else:
+                await self._answer.stream(answer)
 
-    async def _show_thinking(self, text: str, done: bool, stopped: bool) -> None:
+    async def _show_thinking(
+        self, text: str, done: bool, stopped: bool, final: bool
+    ) -> None:
         if self._think is None:
-            self._think_md = Markdown("")
+            self._think_md = LiveMarkdown()
             self._think = Collapsible(
                 self._think_md, title="Thinking…", collapsed=False, classes="thinking"
             )
-            self._think_line = Static("Thinking…", markup=False, classes="thinking-line")
+            self._think_line = Static(self._think_status, markup=False, classes="thinking-line")
             await self.mount(self._think, self._think_line, before=self._answer)
         assert self._think_md is not None and self._think_line is not None
-        await self._think_md.update(text)
+        # Both do nothing while the text stays the same, as it does under the answer.
+        if done or final:
+            await self._think_md.finish(text)
+        else:
+            await self._think_md.stream(text)
         seconds = f"{time.monotonic() - self._t0:.0f}s"
         if done and not self._think_done:
             self._think_done = True
@@ -890,10 +907,13 @@ class AssistantMessage(Vertical):
             self._think.collapsed = True  # tidy up; click the header to reopen
         elif stopped and not done:
             self._think.title = "Stopped while thinking"
-        if not self._think_done:
-            self._think_line.update("Stopped while thinking" if stopped else f"Thinking… {seconds}")
+        if self._think_done:
+            status = str(self._think.title)
         else:
-            self._think_line.update(self._think.title)
+            status = "Stopped while thinking" if stopped else f"Thinking… {seconds}"
+        if status != self._think_status:  # every update lays the whole chat out again
+            self._think_status = status
+            self._think_line.update(status)
 
     async def tool_started(self, call: ToolCall) -> None:
         """A line for a tool the model is using; it opens to show the result."""
@@ -1235,27 +1255,32 @@ class AuroraApp(App):
         # never pulls you back down while you scroll up to read.
         text = ""
         shown = ""
+        pacer = RedrawPacer()
+        chat = self.query_one("#chat", VerticalScroll)
 
-        async def flush() -> None:
+        async def flush(now: bool = False) -> None:
             # Runs on a timer, so the latest text is drawn even if the stream stalls.
             nonlocal shown
-            if text != shown:
+            away = chat.max_scroll_y - chat.scroll_y > 1  # reading further up
+            if text != shown and (now or pacer.due(away)):
                 shown = text
+                painted = pacer.start()
                 await widget.show(shown)
+                self.call_after_refresh(painted)  # after the chat is laid out again
 
         self._set_status(f"[cyan]●[/] generating · {self.model_name}")
-        timer = self.set_interval(0.05, flush)
+        timer = self.set_interval(pacer.EVERY, flush)
         try:
             async for piece in agen:
                 if isinstance(piece, ToolCall):
-                    await flush()
+                    await flush(now=True)
                     await widget.tool_started(piece)
                 elif isinstance(piece, ToolDone):
                     await widget.tool_done(piece)
                 else:
                     text += piece
             timer.stop()
-            await widget.show(text)
+            await widget.show(text, final=True)
             if self.cfg.show_stats and self.engine.last_times is not None:
                 await widget.show_stats(
                     format_stats(self.engine.last_timings, *self.engine.last_times)
@@ -1354,7 +1379,7 @@ class AuroraApp(App):
                 await log.mount(reply)
                 if chat.tools.get(i):
                     await reply.restore_tools(chat.tools[i])
-                await reply.show(text)
+                await reply.show(text, final=True)
         log.scroll_end(animate=False)
         self.chat = chat  # new messages are saved to the same file
         self.workspace.changes = {}  # /changes is per chat
