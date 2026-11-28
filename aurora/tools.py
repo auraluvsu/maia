@@ -5,9 +5,11 @@ in the folder Aurora was started in (the *workspace*). Paths outside it need you
 permission, given once or remembered (permissions.py).
 
 Read-only commands run at once and never use a shell: the line is split into words
-(``shlex``), pipes between commands are wired up here, and nothing else a shell does
-(``;``, ``&&``, redirects, variables, ``$(...)``) exists. Only commands on the read-only
-list qualify, and only without the flags that would let them write or run other programs.
+here, which also joins them with ``|``, ``&&``, ``||`` and ``;``, follows ``cd`` and
+handles the redirects that write nothing (``2>/dev/null``, ``2>&1``, ``< file``). Nothing
+else a shell does (writing to files, variables, ``$(...)``) exists. Only commands on the
+read-only list qualify, and only without the flags that would let them write or run other
+programs.
 
 With ``tools = "all"`` any other command line may run too, in a real shell, but only
 after you approve that exact line (or approved it before with "always"). Lines that
@@ -23,13 +25,13 @@ import glob
 import json
 import os
 import re
-import shlex
 import shutil
 import signal
 import tempfile
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import BinaryIO
 
 from .permissions import Permissions
 
@@ -44,7 +46,7 @@ MAX_WRITE_CHARS = 200_000  # the most one write_file or edit_file may produce
 READ_ONLY = (
     "cat", "head", "tail", "wc", "ls", "tree", "file", "stat", "du",
     "find", "fd", "grep", "rg", "jq", "sed", "sort", "uniq", "cut", "tr", "column",
-    "diff", "git",
+    "diff", "git", "cd",
 )
 GIT_READ = ("status", "log", "diff", "show", "blame", "branch", "rev-list", "rev-parse",
             "ls-files", "shortlog", "describe")
@@ -79,8 +81,9 @@ SPECS = [
             "description": (
                 "Run a read-only command in the project folder and return its output. "
                 f"Allowed: {', '.join(READ_ONLY)} (git: {', '.join(GIT_READ)}). "
-                "Pipes between them work (cat a.json | jq .name). There is no shell: no "
-                "&&, ;, > or variables. Use find, fd or rg -g to match file names."
+                "|, &&, ||, ; and cd work (cd src && cat a.json | jq .name), and so do "
+                "2>/dev/null, 2>&1 and < file. There is no shell: no writing with > and "
+                "no variables or $(...). Use find, fd or rg -g to match file names."
             ),
             "parameters": {
                 "type": "object",
@@ -218,34 +221,152 @@ class Word:
     quoted: bool  # written in quotes: never a glob
 
 
-def split_pipeline(command: str) -> list[list[Word]]:
-    """Split a command line into the words of each command of a pipeline."""
-    if not command.strip():
-        raise CommandError("the command is empty")
-    lexer = shlex.shlex(command, posix=False, punctuation_chars="|&;<>()")
-    lexer.whitespace_split = True
-    stages: list[list[Word]] = [[]]
-    try:
-        raw = list(lexer)
-    except ValueError as e:  # an unclosed quote
-        raise CommandError(f"cannot read the command: {e}") from None
-    for token in raw:
-        if token == "|":
-            stages.append([])
+@dataclass
+class Stage:
+    """One command, and where its input comes from and its output goes."""
+
+    words: list[Word] = field(default_factory=list)
+    stdin: Word | None = None  # < file
+    out: str = "out"  # where stdout goes: "out", "err" (with the errors) or "null"
+    err: str = "err"
+
+
+@dataclass
+class Pipeline:
+    """Commands joined by pipes, and how they follow the pipeline before them."""
+
+    op: str  # ";" (always run), "&&" (if it worked) or "||" (if it failed)
+    stages: list[Stage]
+
+
+_BLANK = re.compile(r"(?:[ \t\r]|\\\n)+")
+# A number belongs to a redirect (2>) only where it starts a word.
+_OPERATOR = re.compile(r"\d+(?:>>|>&|>\||<<|<&|<>|>|<)|&>>|&>|&&|\|\||\|&|;;|>>|>&|>\||<<|<&|<>|[;|&()<>\n]")
+_PIECE = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^ \t\r\n;|&<>()'"\\]+""", re.DOTALL)
+_VARIABLE = r"\$[A-Za-z0-9_{(?@*#!$\-]|`"
+
+
+def _word(pieces: list[str]) -> Word:
+    """The pieces of one word, unquoted as a shell would."""
+    text = []
+    quoted = False
+    for piece in pieces:
+        if piece.startswith("'"):
+            quoted = True
+            text.append(piece[1:-1])
             continue
-        if set(token) <= set("|&;<>()"):
+        if piece.startswith("\\"):
+            quoted = True
+            text.append(piece[1:].replace("\n", ""))
+            continue
+        double = piece.startswith('"')
+        bare = re.sub(r"\\.", "", piece[1:-1], flags=re.DOTALL) if double else piece
+        # outside quotes, $'...' and $"..." mean something to a shell too
+        if re.search(_VARIABLE, bare) or (not double and bare.endswith("$") and piece != pieces[-1]):
+            raise CommandError("variables, $(...) and backticks are not supported: there is "
+                               "no shell. Put text with a $ in single quotes")
+        if double:
+            quoted = True
+            piece = re.sub(r'\\([$`"\\\n])', lambda m: m[1].replace("\n", ""), piece[1:-1])
+        text.append(piece)
+    return Word("".join(text), quoted)
+
+
+def _tokens(command: str) -> list[Word | str]:
+    """A command line as words and operators; comments are dropped."""
+    tokens: list[Word | str] = []
+    pos = 0
+    while pos < len(command):
+        if match := _BLANK.match(command, pos):
+            pos = match.end()
+        elif command[pos] == "#":
+            end = command.find("\n", pos)
+            pos = len(command) if end < 0 else end
+        elif match := _OPERATOR.match(command, pos):
+            tokens.append(match[0])
+            pos = match.end()
+        else:
+            pieces = []
+            while match := _PIECE.match(command, pos):
+                pieces.append(match[0])
+                pos = match.end()
+            if not pieces:
+                raise CommandError("cannot read the command: a quote is not closed")
+            tokens.append(_word(pieces))
+    return tokens
+
+
+def _redirect(stage: Stage, operator: str, target: Word) -> None:
+    """Apply a redirect that writes no file, or refuse it."""
+    number = operator.rstrip("<>&|")
+    symbol = operator[len(number):]
+    if symbol == "<" and number in ("", "0"):
+        stage.stdin = target
+        return
+    null = target.text == "/dev/null"
+    if null and (symbol in ("&>", "&>>") or (symbol == ">&" and not number)):
+        stage.out = stage.err = "null"
+        return
+    if number in ("", "1", "2"):
+        name = "err" if number == "2" else "out"
+        if null and symbol in (">", ">>", ">|"):
+            setattr(stage, name, "null")
+            return
+        if symbol == ">&" and target.text in ("1", "2"):
+            setattr(stage, name, stage.err if target.text == "2" else stage.out)
+            return
+    raise CommandError(f"'{operator} {target.text}' is not supported: nothing can be written "
+                       "to files here, only to /dev/null or with 2>&1")
+
+
+def split_command(command: str) -> list[Pipeline]:
+    """Split a command line into pipelines of commands."""
+    pipelines: list[Pipeline] = []
+    stages: list[Stage] = []
+    stage = Stage()
+    op = ";"
+    redirected = False
+    tokens = iter(_tokens(command))
+    for token in tokens:
+        if isinstance(token, Word):
+            stage.words.append(token)
+        elif "<" in token or ">" in token:
+            target = next(tokens, None)
+            if not isinstance(target, Word):
+                raise CommandError(f"'{token}' needs a file name after it")
+            _redirect(stage, token, target)
+            redirected = True
+        elif token in ("|", "|&", "&&", "||", ";", "\n"):
+            if not stage.words:
+                if redirected:
+                    raise CommandError("a redirect has no command")
+                if token == "\n":  # a blank line, or a line that goes on after | or &&
+                    continue
+                raise CommandError(f"'{token}' has no command before it")
+            if token == "|&":
+                stage.err = stage.out
+            stages.append(stage)
+            stage, redirected = Stage(), False
+            if token not in ("|", "|&"):
+                pipelines.append(Pipeline(op, stages))
+                stages = []
+                op = ";" if token == "\n" else token
+        else:
             raise CommandError(
-                f"'{token}' is not supported: there is no shell. Run one command (or a "
-                "pipeline with |) per call"
+                f"'{token}' is not supported: there is no shell. Join commands with |, "
+                "&&, || or ;"
             )
-        try:
-            parts = shlex.split(token)
-        except ValueError as e:
-            raise CommandError(f"cannot read the command: {e}") from None
-        stages[-1].append(Word("".join(parts), quoted=any(q in token for q in "'\"")))
-    if any(not stage for stage in stages):
+    if stage.words:
+        pipelines.append(Pipeline(op, stages + [stage]))
+    elif redirected:
+        raise CommandError("a redirect has no command")
+    elif stages:
         raise CommandError("a pipe has nothing on one side")
-    return stages
+    elif op != ";":
+        raise CommandError(f"'{op}' has no command after it")
+    if not pipelines:
+        raise CommandError("the command is empty")
+    return pipelines
 
 
 # ---- is it read-only? ----------------------------------------------------------------
@@ -268,7 +389,11 @@ def why_not_read_only(argv: list[str]) -> str | None:
     name, args = argv[0], argv[1:]
     if name not in READ_ONLY:
         return f"{name} is not on the read-only list"
-    if name == "sed":
+    if name == "cd":
+        rest = [a for a in args if a not in ("-L", "-P", "--")]
+        if len(rest) > 1 or any(a.startswith("-") for a in rest):
+            return "cd takes one folder"
+    elif name == "sed":
         if _has_long(args, "--in-place", "--file") or any(
             "i" in _short_flags(a) or "f" in _short_flags(a) for a in args
         ):
@@ -378,17 +503,22 @@ class Workspace:
         self.timeout = TIMEOUT
         self.changes: dict[str, Change] = {}  # files changed in this chat, by path
 
-    def resolve(self, path: str) -> Path:
+    def resolve(self, path: str, base: Path | None = None) -> Path:
+        """``path`` in full, relative to ``base`` (the project folder unless given)."""
         p = Path(os.path.expanduser(path))
-        return (p if p.is_absolute() else self.root / p).resolve()
+        return (p if p.is_absolute() else (base or self.root) / p).resolve()
 
     def inside(self, path: Path) -> bool:
         return path.is_relative_to(self.root) or self.permissions.allows(path)
 
-    async def allow(self, paths: list[Path], purpose: str) -> str | None:
-        """None when every path may be read; otherwise the refusal, for the model."""
+    async def allow(self, paths: list[Path], purpose: str,
+                    also: list[Path] | None = None) -> str | None:
+        """None when every path may be read; otherwise the refusal, for the model.
+
+        ``also`` are folders allowed for this one command line.
+        """
         for path in paths:
-            if self.inside(path):
+            if self.inside(path) or any(path.is_relative_to(f) for f in also or []):
                 continue
             folder = path if path.is_dir() else path.parent
             answer = await self.ask(folder, purpose) if self.ask else "deny"
@@ -399,7 +529,7 @@ class Workspace:
                         "folder). Ask them, or stay inside the project folder.")
         return None
 
-    def paths_in(self, words: list[str]) -> list[Path]:
+    def paths_in(self, words: list[str], base: Path | None = None) -> list[Path]:
         """The words of a command that name a file or folder, resolved.
 
         A word counts if it exists, or looks like a path (absolute, ``~``, ``..``), so
@@ -416,8 +546,8 @@ class Workspace:
                 continue
             looks = value.startswith(("/", "~")) or ".." in Path(value).parts
             try:
-                path = self.resolve(value)
-                if looks or os.path.lexists(self.root / os.path.expanduser(value)):
+                path = self.resolve(value, base)
+                if looks or os.path.lexists((base or self.root) / os.path.expanduser(value)):
                     found.append(path)
             except (OSError, ValueError):
                 continue
@@ -465,16 +595,20 @@ class Workspace:
             return " Nothing with a similar name nearby: search with fd -i or find -iname."
         return " Similar names: " + ", ".join(found) + ". Read the right one."
 
-    def expand(self, word: Word) -> list[str]:
-        """Expand an unquoted glob (``*.py``) inside the workspace, like a shell would."""
-        if word.quoted or not any(c in word.text for c in "*?[") or word.text.startswith("-"):
-            return [word.text]
-        pattern = os.path.expanduser(word.text)
-        base = "" if os.path.isabs(pattern) else str(self.root) + os.sep
-        matches = sorted(glob.glob(base + pattern))
+    def expand(self, word: Word, base: Path | None = None) -> list[str]:
+        """Expand ``~`` and unquoted globs (``*.py``) in ``base``, like a shell would."""
+        text = word.text
+        if word.quoted:
+            return [text]
+        if text == "~" or text.startswith("~/"):
+            text = os.path.expanduser(text)
+        if not any(c in text for c in "*?[") or text.startswith("-"):
+            return [text]
+        prefix = "" if os.path.isabs(text) else str(base or self.root) + os.sep
+        matches = sorted(glob.glob(glob.escape(prefix) + text))
         if not matches:
-            return [word.text]
-        return [m[len(base):] if base and m.startswith(base) else m for m in matches]
+            return [text]
+        return [m[len(prefix):] if prefix and m.startswith(prefix) else m for m in matches]
 
 
 # A path written straight after short options: -f/etc/x, -nf../x
@@ -559,13 +693,22 @@ _ENV = {"PAGER": "cat", "GIT_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0", "NO_COLO
         "TERM": "dumb", "LC_MESSAGES": "C"}  # C: sed's sandbox error is looked for
 
 
-async def _run_one(argv: list[str], data: bytes | None, cwd: Path,
-                   deadline: float) -> tuple[bytes, bytes, int | None, bool]:
-    """Run one command: (stdout, stderr, exit code or None if stopped, output cut)."""
+async def _run_one(argv: list[str], data: bytes | None, cwd: Path, deadline: float,
+                   source: BinaryIO | None = None,
+                   merge: bool = False) -> tuple[bytes, bytes, int | None, bool]:
+    """Run one command: (stdout, stderr, exit code or None if stopped, output cut).
+
+    Its input is ``source`` (an open file), else ``data``, else nothing. With ``merge``
+    stderr arrives in stdout, in the order it was written.
+    """
+    if source is not None:
+        data, stdin = None, source
+    else:
+        stdin = asyncio.subprocess.PIPE if data is not None else asyncio.subprocess.DEVNULL
     proc = await asyncio.create_subprocess_exec(
-        *argv, cwd=cwd, env={**os.environ, **_ENV},
-        stdin=asyncio.subprocess.PIPE if data is not None else asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        *argv, cwd=cwd, env={**os.environ, **_ENV}, stdin=stdin,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT if merge else asyncio.subprocess.PIPE,
         start_new_session=True,
     )
     loop = asyncio.get_running_loop()
@@ -581,8 +724,10 @@ async def _run_one(argv: list[str], data: bytes | None, cwd: Path,
             finally:
                 proc.stdin.close()
 
-    async def read(stream: asyncio.StreamReader, limit: int) -> bytes:
+    async def read(stream: asyncio.StreamReader | None, limit: int) -> bytes:
         nonlocal cut
+        if stream is None:  # merged into stdout
+            return b""
         out = bytearray()
         while chunk := await stream.read(65536):
             out += chunk
@@ -623,52 +768,130 @@ def _short(command: str) -> str:
 async def run_command(ws: Workspace, command: str, timeout: float | None = None) -> Result:
     timeout = timeout or ws.timeout
     short = _short(command)
-    argvs = []
     try:
-        for words in split_pipeline(command):
-            argv = [arg for w in words for arg in ws.expand(w)]
-            if reason := why_not_read_only(argv):
-                raise CommandError(f"{reason}, so it can't run in read-only mode. Read-only "
-                                   f"commands: {', '.join(READ_ONLY)}")
-            argvs.append(argv)
+        pipelines = split_command(command)
+        for pipeline in pipelines:
+            for stage in pipeline.stages:
+                _check_read_only([w.text for w in stage.words])
+        return await _run_read_only(ws, pipelines, short, timeout)
     except CommandError as e:
         if ws.run_any:
             return await run_approved(ws, command, timeout)
         return Result(f"Error: {e}.", f"refused: {short}", ok=False)
-    paths = [p for argv in argvs for p in ws.paths_in(argv[1:])]
-    if refusal := await ws.allow(paths, f"run {short}"):
-        return Result(f"Error: {refusal}", f"not allowed: {short}", ok=False)
+
+
+def _check_read_only(argv: list[str]) -> None:
+    if reason := why_not_read_only(argv):
+        raise CommandError(f"{reason}, so it can't run in read-only mode. Read-only "
+                           f"commands: {', '.join(READ_ONLY)}")
+
+
+def _change_folder(ws: Workspace, args: list[str], cwd: Path) -> tuple[Path, str]:
+    """Where ``cd`` leads from ``cwd``: (the folder, why it can't go there or "")."""
+    named = [a for a in args if a not in ("-L", "-P", "--")]
+    name = named[0] if named else "~"
+    target = ws.resolve(name, cwd)
+    if target.is_dir():
+        return target, ""
+    problem = "Not a directory" if target.exists() else "No such file or directory"
+    return target, f"cd: {name}: {problem}\n"
+
+
+async def _run_read_only(ws: Workspace, pipelines: list[Pipeline], short: str,
+                         timeout: float) -> Result:
+    """Run a line that was checked to be read-only, one command at a time, without a shell.
+
+    Each command is checked again once its globs are expanded, and asks for permission
+    to read what it names, from the folder it runs in.
+    """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
-    data: bytes | None = None
-    err_all = b""
+    cwd = ws.root
+    visited: list[Path] = []  # folders cd was allowed into, for the rest of this line
+    ran: list[tuple[Path, list[str]]] = []
+    out_all = bytearray()
+    err_all = bytearray()
     code: int | None = 0
     cut = False
-    for argv in argvs:
-        try:
-            out, err, code, cut_here = await _run_one(hardened(argv), data, ws.root, deadline)
-        except FileNotFoundError:
-            return Result(f"Error: {argv[0]} is not installed.", f"{argv[0]}: not installed", ok=False)
-        if argv[0] == "sed" and code and b"sandbox mode" in err:
-            if ws.run_any:
-                return await run_approved(ws, command, timeout)
-            return Result("Error: this sed script writes a file, runs a command or reads "
-                          "another file (w, e or r), so it can't run in read-only mode.",
-                          f"refused: {short}", ok=False)
-        cut = cut_here  # only the last command's output is what the model sees
-        err_all += err
-        data = out
-        if code is None and not cut_here:
-            return Result(f"Error: the command took longer than {timeout:.0f} s and was stopped.",
-                          f"timed out: {short}", ok=False)
+    for pipeline in pipelines:
+        if (pipeline.op == "&&" and code) or (pipeline.op == "||" and not code):
+            continue
+        data: bytes | None = None
+        for stage in pipeline.stages:
+            argv = [arg for w in stage.words for arg in ws.expand(w, cwd)]
+            _check_read_only(argv)
+            name = argv[0]
+            source = None
+            if stage.stdin is not None:
+                source = ws.expand(stage.stdin, cwd)[0]
+            if name == "cd":
+                folder, problem = _change_folder(ws, argv[1:], cwd)
+                paths = [folder]
+            else:
+                paths = ws.paths_in(argv[1:], cwd)
+            if source not in (None, "/dev/null"):
+                paths.append(ws.resolve(source, cwd))
+            asked = loop.time()
+            if refusal := await ws.allow(paths, f"run {short}", visited):
+                return Result(f"Error: {refusal}", f"not allowed: {short}", ok=False)
+            deadline += loop.time() - asked  # your time to answer isn't the command's
+
+            merge = stage.out == stage.err != "null"
+            cut = False
+            handle = None
+            try:
+                if source is not None:
+                    path = ws.resolve(source, cwd)
+                    if path.exists() and not (path.is_file() or str(path) == "/dev/null"):
+                        raise OSError(0, "Not a regular file")
+                    handle = open(path, "rb")
+            except OSError as e:
+                out, err, code = b"", f"{source}: {e.strerror or e}\n".encode(), 1
+            else:
+                if name == "cd":
+                    out, err, code = b"", problem.encode(), 1 if problem else 0
+                    if not problem and len(pipeline.stages) == 1:  # in a pipe it moves nothing
+                        cwd = folder
+                        visited.append(folder)
+                else:
+                    ran.append((cwd, argv))
+                    try:
+                        out, err, code, cut = await _run_one(
+                            hardened(argv), data, cwd, deadline, handle, merge)
+                    except FileNotFoundError:
+                        return Result(f"Error: {name} is not installed.",
+                                      f"{name}: not installed", ok=False)
+                    if code is None and not cut:
+                        return Result(f"Error: the command took longer than {timeout:.0f} s "
+                                      "and was stopped.", f"timed out: {short}", ok=False)
+                    if name == "sed" and code and b"sandbox mode" in (out if merge else err):
+                        raise CommandError(
+                            "this sed script writes a file, runs a command or reads another "
+                            "file (w, e or r), so it can't run in read-only mode")
+            finally:
+                if handle:
+                    handle.close()
+            # send each stream where its redirects point; "out" is what the next one reads
+            data = b""
+            for destination, chunk in ((stage.out, out), (stage.err, err)):
+                if destination == "out":
+                    data += chunk
+                elif destination == "err":
+                    err_all += chunk
+        out_all += data or b""
+        if cut or len(out_all) > MAX_OUTPUT_BYTES:  # only a pipeline's last command counts
+            cut, code = True, None
+            break
     extra = ""
     if code and b"No such file" in err_all:
-        missing = [a for argv in argvs for a in argv[1:]
+        # named from the project folder, wherever cd had gone
+        missing = [a if cwd == ws.root else os.path.relpath(cwd / a, ws.root)
+                   for cwd, argv in ran for a in argv[1:]
                    if not a.startswith("-") and ("/" in a or "." in a)
-                   and not os.path.lexists(ws.resolve(a))]
+                   and not os.path.lexists(ws.resolve(a, cwd))]
         for name in dict.fromkeys(missing):
             extra += f"\n[{name} was not found.{ws.hint(name)}]"
-    return _output(data or b"", err_all, code, cut, short, extra=extra)
+    return _output(bytes(out_all[:MAX_OUTPUT_BYTES]), bytes(err_all), code, cut, short, extra=extra)
 
 
 def _output(out: bytes, err: bytes, code: int | None, cut: bool, short: str,

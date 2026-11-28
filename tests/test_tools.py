@@ -13,7 +13,7 @@ from aurora.tools import (
     call,
     read_file,
     run_command,
-    split_pipeline,
+    split_command,
     why_not_read_only,
 )
 
@@ -87,17 +87,59 @@ def test_commands_that_could_change_something_are_not(argv):
 
 
 # ---- parsing ---------------------------------------------------------------------------
-def test_split_pipeline_keeps_quotes_and_splits_on_pipes():
-    stages = split_pipeline("cat 'a b.json' | jq '.x | .y'")
-    assert [[w.text for w in s] for s in stages] == [["cat", "a b.json"], ["jq", ".x | .y"]]
-    assert stages[0][1].quoted and not stages[0][0].quoted
+def words(command):
+    return [(p.op, [[w.text for w in s.words] for s in p.stages]) for p in split_command(command)]
 
 
-@pytest.mark.parametrize("command", ["ls && rm x", "ls; rm x", "cat a > b", "cat < a",
-                                     "ls || ls", "(ls)", "ls &", "", "cat 'open", "ls |"])
-def test_shell_syntax_is_refused(command):
+def test_split_command_keeps_quotes_and_splits_on_operators():
+    assert words("cat 'a b.json' | jq '.x | .y' && ls; pwd || ls") == [
+        (";", [["cat", "a b.json"], ["jq", ".x | .y"]]), ("&&", [["ls"]]),
+        (";", [["pwd"]]), ("||", [["ls"]]),
+    ]
+    stage = split_command("cat 'a b.json'")[0].stages[0]
+    assert stage.words[1].quoted and not stage.words[0].quoted
+
+
+@pytest.mark.parametrize("command, expected", [
+    ('git log --format="%h %s"', ["git", "log", "--format=%h %s"]),
+    (r"find . \( -name a\ b \)", ["find", ".", "(", "-name", "a b", ")"]),
+    (r"""grep "say \"hi\"" 'a\b' """, ["grep", 'say "hi"', "a\\b"]),
+    ("rg 'foo$' # a comment", ["rg", "foo$"]),
+    ('rg "foo$" a#b', ["rg", "foo$", "a#b"]),
+    ("head -n 2 \\\n f2", ["head", "-n", "2", "f2"]),
+])
+def test_words_are_unquoted_like_a_shell_would(command, expected):
+    assert words(command) == [(";", [expected])]
+
+
+def test_lines_are_separate_commands():
+    assert words("ls\n\npwd;\ncat a |\n head &&\n ls\n") == [
+        (";", [["ls"]]), (";", [["pwd"]]), (";", [["cat", "a"], ["head"]]), ("&&", [["ls"]]),
+    ]
+
+
+@pytest.mark.parametrize("command, out, err", [
+    ("ls 2>/dev/null", "out", "null"), ("ls >/dev/null", "null", "err"),
+    ("ls 1> /dev/null", "null", "err"), ("ls &>/dev/null", "null", "null"),
+    ("ls 2>&1", "out", "out"), ("ls >&2", "err", "err"),
+    ("ls >/dev/null 2>&1", "null", "null"), ("ls 2>&1 >/dev/null", "null", "out"),
+])
+def test_redirects_that_write_nothing(command, out, err):
+    stage = split_command(command)[0].stages[0]
+    assert (stage.out, stage.err) == (out, err)
+    assert [w.text for w in stage.words] == ["ls"]
+
+
+@pytest.mark.parametrize("command", [
+    "cat a > b", "cat a >> b", "ls 2>errors", "ls &> all", "ls >& all", "ls > /dev/null/x",
+    "ls >| b", "cat <> a", "cat << end", "ls 3>&1", "ls >&-", "(ls)", "ls &", "ls ;; ls", "",
+    "# only a comment", "cat 'open", 'cat "open', "ls |", "| ls", "ls &&", "; ls", "ls >",
+    "> /dev/null", "echo $HOME", 'cat "$HOME/x"', "ls $(pwd)", "ls `pwd`", "cat ${X}",
+    "cat $'a'", 'cat $"a"',
+])
+def test_other_shell_syntax_is_refused(command):
     with pytest.raises(CommandError):
-        split_pipeline(command)
+        split_command(command)
 
 
 # ---- running commands -----------------------------------------------------------------
@@ -133,7 +175,65 @@ async def test_refusals_explain_themselves(root, tmp_path):
     assert not r.ok and "sed -i edits files in place" in r.output and "read-only" in r.output
     assert (root / "src" / "a.py").read_text().endswith("return 1\n")
     r = await run_command(ws, "ls && rm data.json")
-    assert not r.ok and "no shell" in r.output and (root / "data.json").exists()
+    assert not r.ok and "rm is not on the read-only list" in r.output
+    r = await run_command(ws, "cat data.json > copy")
+    assert not r.ok and "nothing can be written" in r.output and not (root / "copy").exists()
+    assert (root / "data.json").exists()
+
+
+@pytest.mark.parametrize("command, output", [
+    ("head -n 1 src/a.py && head -n 1 src/b.py", "def main():\nimport a"),
+    ("cat nope 2>/dev/null || head -n 1 src/b.py", "import a"),
+    ("cat src/b.py || head -n 1 data.json", "import a"),
+    ("cat nope 2>/dev/null; head -n 1 src/b.py", "import a"),
+    ("cd src && ls", "a.py\nb.py"),
+    ("cd src; cat b.py; cd ..; head -n 1 big.txt", "import a\nline 1"),
+    ("cd src | cat; ls blob.bin", "blob.bin"),
+    ("cd src && ls *.py | head -n 1", "a.py"),
+    ("wc -l < big.txt", "1000"),
+    ("cat nope 2>&1 | wc -l", "1"),
+    ("cat nope |& wc -l", "1"),
+    ("cat src/b.py >/dev/null", "(no output)"),
+])
+async def test_commands_follow_each_other_like_in_a_shell(root, tmp_path, command, output):
+    ws, asker = workspace(root, tmp_path)
+    r = await run_command(ws, command)
+    assert r.ok and r.output == output and asker.asked == []
+
+
+async def test_a_failed_chain_stops_and_says_so(root, tmp_path):
+    ws, _ = workspace(root, tmp_path)
+    r = await run_command(ws, "cd nope && cat data.json")
+    assert not r.ok and "cd: nope: No such file or directory" in r.output
+    assert "aurora" not in r.output
+    r = await run_command(ws, "wc -l < nope")
+    assert not r.ok and "nope: No such file" in r.output
+    r = await run_command(ws, "cd src && cat ../dat.json")
+    assert not r.ok and "[dat.json was not found. Similar names: data.json" in r.output
+
+
+@pytest.mark.parametrize("command", [
+    "cd {} && cat secret.txt", "cd {}; ls", "cat data.json; cat {}/secret.txt",
+    "cat < {}/secret.txt", "cd src && cat ../../elsewhere/secret.txt",
+])
+async def test_chains_cd_and_input_files_cannot_leave_unasked(root, outside, tmp_path, command):
+    ws, asker = workspace(root, tmp_path, "deny")
+    r = await run_command(ws, command.format(outside))
+    assert asker.asked == [outside] and not r.ok and "hidden" not in r.output
+
+
+async def test_allowing_cd_once_covers_the_rest_of_the_line(root, outside, tmp_path):
+    ws, asker = workspace(root, tmp_path, "once")
+    r = await run_command(ws, f"cd {outside} && cat secret.txt && ls")
+    assert r.output == "hidden\nsecret.txt" and asker.asked == [outside]
+    assert (await run_command(ws, "ls")).output.startswith("big.txt")  # back in the project
+
+
+async def test_a_glob_cannot_smuggle_in_a_flag(root, tmp_path):
+    ws, _ = workspace(root, tmp_path)
+    (root / "src" / "-delete").write_text("")
+    r = await run_command(ws, "cd src && find . *")
+    assert not r.ok and "find -delete" in r.output and (root / "src" / "a.py").exists()
 
 
 @pytest.mark.parametrize("command", [
