@@ -146,9 +146,19 @@ The model can look at files in the folder you started Aurora in (the *project fo
 `tools = "read"` (the default) it can:
 
 - **read files:** `read_file`, with line numbers, 400 lines at a time;
-- **run read-only commands:** `cat head tail wc ls tree file stat du find fd grep rg jq sed sort
-  uniq cut tr column diff`, and `git` `status log diff show blame branch rev-list rev-parse
-  ls-files shortlog describe`. Pipes between them work (`cat data.json | jq .name`).
+- **run read-only commands:**
+  - files and text: `cat head tail wc ls tree file stat du find fd grep rg jq sed sort uniq
+    cut tr column diff nl tac rev fold comm paste join cmp od strings md5sum sha1sum
+    sha256sum sha512sum cksum`;
+  - paths and output: `cd pwd echo printf which basename dirname realpath readlink seq true
+    false`;
+  - the system: `ps df free uptime uname hostname whoami id nproc date`;
+  - `git`: `status log diff show blame branch rev-list rev-parse ls-files ls-tree shortlog
+    describe grep cat-file for-each-ref show-ref merge-base name-rev check-ignore
+    count-objects`, and the listing or reading forms of `tag remote config stash reflog
+    worktree`.
+- **join them** with `|`, `|&`, `&&`, `||`, `;` or new lines (`cd src && rg -n main | head`),
+  and use `2>/dev/null`, `>/dev/null`, `2>&1` and `< file`.
 
 Ask things like "what does this project depend on?", "where is `main` defined?" or "what
 changed in the last commit?". Each tool call shows in the reply as a line, e.g. `ran rg -n
@@ -156,15 +166,19 @@ main (3 lines)`, which opens to show exactly what the model was given.
 
 What keeps it read-only:
 
-- **No shell.** The command is split into words and run directly. `;`, `&&`, `>`, variables
-  and `$(...)` don't exist, so they can't sneak anything in.
-- **Flags are checked, not just names.** `sed -i`, `sed` scripts with `w` or `e`, `find -exec`
-  or `-delete`, `fd -x`, `rg --pre`, `sort -o`, `tree -o`, `uniq in out` and git writing
-  options are refused, as are `awk`, `tee` and anything not on the list. The model is told why.
-- **Outside the project folder, it asks.** Any path that leads out, through `..` or a
-  symlink too, opens a prompt: `o` allow once, `a` always (remembered for that folder in
-  `~/.local/share/aurora/permissions.json`), `n` or `Esc` deny. `/permissions` lists what you
-  allowed; `/permissions revoke 1` takes it back.
+- **No shell.** Aurora parses the line itself and runs each command directly. Writing to a
+  file with `>`, background `&`, `( )`, variables, `$(...)` and backticks don't exist, so
+  they can't sneak anything in.
+- **Flags are checked, not just names.** `sed -i`, `find -exec` or `-delete`, `fd -x`,
+  `rg --pre`, `sort -o`, `tree -o`, `uniq in out`, `date -s`, `ps e` (it shows other
+  programs' environment) and git writing options are refused, shortened spellings too. `sed`
+  runs with `--sandbox`, so its scripts can't write files, run programs or read other files.
+  `awk`, `tee`, `xargs`, `env` and anything else not on the list are refused. The model is
+  told why.
+- **Outside the project folder, it asks.** A path named on the command line that leads out,
+  through `cd`, `..` or a symlink too, opens a prompt: `o` allow once, `a` always
+  (remembered for that folder in `~/.local/share/aurora/permissions.json`), `n` or `Esc`
+  deny. `/permissions` lists what you allowed; `/permissions revoke 1` takes it back.
 - **Limits.** Commands stop after 30 s (`tool_timeout`), the model gets at most about 3k
   tokens of output per call, and after 10 tool calls in a row it has to answer. `Ctrl+Q` stops
   everything.
