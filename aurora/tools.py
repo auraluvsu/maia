@@ -255,11 +255,12 @@ def _short_flags(word: str) -> str:
 
 
 def _has_long(args: list[str], *names: str) -> bool:
-    return any(a == n or a.startswith(n + "=") for a in args for n in names)
+    """Whether a long option is one of ``names``, or a shortening of one.
 
-
-# A sed script that writes a file (w, W, s///w) or runs a command (e, s///e).
-_SED_WRITE = re.compile(r"(?:^|[;\n{}]|[0-9$/])\s*[wWe](?:\s|$)|s(.).*?\1.*?\1[a-zA-Z0-9]*[we]")
+    GNU tools and git accept ``--outp=x`` for ``--output=x``.
+    """
+    flags = (a.split("=", 1)[0] for a in args if a.startswith("--") and len(a) > 2)
+    return any(name.startswith(flag) for flag in flags for name in names)
 
 
 def why_not_read_only(argv: list[str]) -> str | None:
@@ -272,9 +273,7 @@ def why_not_read_only(argv: list[str]) -> str | None:
             "i" in _short_flags(a) or "f" in _short_flags(a) for a in args
         ):
             return "sed -i edits files in place (and -f reads a script that could)"
-        for a in args:
-            if not a.startswith("-") and _SED_WRITE.search(a):
-                return "this sed script writes a file or runs a command (w or e)"
+        # What the script itself may do is limited by --sandbox (see hardened).
     elif name == "find":
         for a in args:
             if a in ("-exec", "-execdir", "-ok", "-okdir", "-delete") or a.startswith("-fprint") or a == "-fls":
@@ -283,14 +282,14 @@ def why_not_read_only(argv: list[str]) -> str | None:
         if _has_long(args, "--exec", "--exec-batch") or any(set(_short_flags(a)) & {"x", "X"} for a in args):
             return "fd -x runs a command for each result"
     elif name == "rg":
-        if _has_long(args, "--pre"):
-            return "rg --pre runs a program on each file"
+        if _has_long(args, "--pre", "--hostname-bin"):
+            return "rg --pre and --hostname-bin run a program"
     elif name == "sort":
         if _has_long(args, "--output", "--compress-program") or any("o" in _short_flags(a) for a in args):
             return "sort -o writes a file"
     elif name == "tree":
-        if "-o" in args or _has_long(args, "--output"):
-            return "tree -o writes a file"
+        if any(set(_short_flags(a)) & {"o", "R"} for a in args) or _has_long(args, "--output"):
+            return "tree -o and -R write files"
     elif name == "file":
         if any("C" in _short_flags(a) for a in args) or _has_long(args, "--compile"):
             return "file -C writes a file"
@@ -318,15 +317,23 @@ def _why_not_read_only_git(args: list[str]) -> str | None:
     if not rest or rest[0] not in GIT_READ:
         return f"git {rest[0] if rest else ''} is not one of: {', '.join(GIT_READ)}".rstrip()
     sub, opts = rest[0], rest[1:]
-    if _has_long(opts, "--output", "--ext-diff", "--textconv", "--exec"):
+    checked = [o for o in opts if o != "--text"]  # a real option, not short for --textconv
+    if _has_long(checked, "--output", "--ext-diff", "--textconv", "--exec"):
         return f"git {sub} with that option writes a file or runs a program"
     if sub == "branch" and any(o not in _GIT_BRANCH_FLAGS and not o.startswith("--format") for o in opts):
         return "git branch can only list branches here"
     return None
 
 
-def safe_git(argv: list[str]) -> list[str]:
-    """Keep git from running configured diff programs and from paging."""
+def hardened(argv: list[str]) -> list[str]:
+    """A read-only command with the options that hold it to reading.
+
+    sed's ``--sandbox`` turns off the script commands that write files, run programs or
+    read other files (w, e, r). git is kept from running configured diff programs and
+    from paging.
+    """
+    if argv[0] == "sed":
+        return ["sed", "--sandbox", *argv[1:]]
     if argv[0] != "git":
         return argv
     rest = argv[1:]
@@ -396,12 +403,16 @@ class Workspace:
         """The words of a command that name a file or folder, resolved.
 
         A word counts if it exists, or looks like a path (absolute, ``~``, ``..``), so
-        a search pattern is not mistaken for one unless it could reach outside.
+        a search pattern is not mistaken for one unless it could reach outside. A value
+        joined to its option counts too (``--file=x``, ``-f/etc/x``).
         """
         found = []
         for word in words:
             value = word.split("=", 1)[1] if word.startswith("--") and "=" in word else word
-            if not value or (value.startswith("-") and value == word):
+            if value.startswith("-") and value == word:
+                attached = _ATTACHED.match(word)
+                value = attached.group(1) if attached else ""
+            if not value:
                 continue
             looks = value.startswith(("/", "~")) or ".." in Path(value).parts
             try:
@@ -465,6 +476,9 @@ class Workspace:
             return [word.text]
         return [m[len(base):] if base and m.startswith(base) else m for m in matches]
 
+
+# A path written straight after short options: -f/etc/x, -nf../x
+_ATTACHED = re.compile(r"^-[A-Za-z0-9]+?((?:/|~|\.\.(?:/|$)).*)$")
 
 _SKIP_DIRS = {"node_modules", "__pycache__", "venv", "target", "dist", "build", "site-packages"}
 
@@ -542,7 +556,7 @@ async def read_file(ws: Workspace, path: str, start_line: int | None = None,
 
 # ---- run_command ---------------------------------------------------------------------
 _ENV = {"PAGER": "cat", "GIT_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0", "NO_COLOR": "1",
-        "TERM": "dumb"}
+        "TERM": "dumb", "LC_MESSAGES": "C"}  # C: sed's sandbox error is looked for
 
 
 async def _run_one(argv: list[str], data: bytes | None, cwd: Path,
@@ -632,9 +646,15 @@ async def run_command(ws: Workspace, command: str, timeout: float | None = None)
     cut = False
     for argv in argvs:
         try:
-            out, err, code, cut_here = await _run_one(safe_git(argv), data, ws.root, deadline)
+            out, err, code, cut_here = await _run_one(hardened(argv), data, ws.root, deadline)
         except FileNotFoundError:
             return Result(f"Error: {argv[0]} is not installed.", f"{argv[0]}: not installed", ok=False)
+        if argv[0] == "sed" and code and b"sandbox mode" in err:
+            if ws.run_any:
+                return await run_approved(ws, command, timeout)
+            return Result("Error: this sed script writes a file, runs a command or reads "
+                          "another file (w, e or r), so it can't run in read-only mode.",
+                          f"refused: {short}", ok=False)
         cut = cut_here  # only the last command's output is what the model sees
         err_all += err
         data = out

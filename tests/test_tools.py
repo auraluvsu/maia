@@ -62,6 +62,7 @@ def workspace(root, tmp_path, answer="deny"):
     ["sort", "-u", "f"], ["uniq", "-c"], ["git", "log", "--oneline"], ["git", "-C", "x", "status"],
     ["git", "branch", "-a"], ["tree", "-L", "2"], ["head", "-n", "5", "f"],
     ["git", "rev-list", "--count", "HEAD"], ["git", "ls-files"], ["git", "shortlog", "-sn"],
+    ["git", "diff", "--text"],
 ])
 def test_read_only_commands_are_allowed(argv):
     assert why_not_read_only(argv) is None
@@ -71,7 +72,9 @@ def test_read_only_commands_are_allowed(argv):
     ["rm", "-rf", "x"], ["awk", "{print}"], ["tee", "f"], ["python", "-c", "1"],
     ["/bin/cat", "f"],  # only the plain name is on the list
     ["sed", "-i", "s/a/b/", "f"], ["sed", "-ni", "p", "f"], ["sed", "--in-place=.bak", "p", "f"],
-    ["sed", "s/a/b/w out", "f"], ["sed", "1e date", "f"], ["sed", "-f", "script.sed", "f"],
+    ["sed", "--in-pl", "p", "f"], ["sed", "-f", "script.sed", "f"],
+    ["sort", "--outp=f"], ["tree", "-Co", "f"], ["tree", "-R", "-H", "."],
+    ["rg", "--hostname-bin=sh", "x"], ["git", "diff", "--outp=f"],
     ["find", ".", "-delete"], ["find", ".", "-exec", "rm", "{}", ";"], ["find", ".", "-fprint", "x"],
     ["fd", "-x", "rm"], ["fd", "--exec=rm"], ["rg", "--pre", "sh", "x"], ["sort", "-o", "f", "f"],
     ["sort", "-uo", "f"], ["sort", "--output=f"], ["tree", "-o", "f"], ["file", "-C"],
@@ -131,6 +134,25 @@ async def test_refusals_explain_themselves(root, tmp_path):
     assert (root / "src" / "a.py").read_text().endswith("return 1\n")
     r = await run_command(ws, "ls && rm data.json")
     assert not r.ok and "no shell" in r.output and (root / "data.json").exists()
+
+
+@pytest.mark.parametrize("command", [
+    "sed -n 'wmade' data.json", "sed -n 'w made' data.json", "sed -e'wmade' data.json",
+    "sed 's/a/b/w made' data.json", "sed 's/.*/touch made/;e' data.json",
+    "sed '1e touch made' data.json", "sed '1r big.txt' data.json",
+])
+async def test_sed_scripts_cannot_write_run_or_read_other_files(root, tmp_path, command):
+    ws, _ = workspace(root, tmp_path)
+    r = await run_command(ws, command)
+    assert not r.ok and "read-only mode" in r.output
+    assert not (root / "made").exists()
+
+
+@pytest.mark.parametrize("option", ["-f{}", "-nf{}", "--file={}"])
+async def test_a_path_joined_to_an_option_asks_too(root, outside, tmp_path, option):
+    ws, asker = workspace(root, tmp_path, "deny")
+    r = await run_command(ws, f"grep {option.format(outside / 'secret.txt')} data.json")
+    assert asker.asked == [outside] and not r.ok
 
 
 async def test_errors_and_exit_codes_reach_the_model(root, tmp_path):
