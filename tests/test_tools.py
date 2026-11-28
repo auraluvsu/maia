@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import subprocess
 
 import pytest
 
@@ -63,6 +64,16 @@ def workspace(root, tmp_path, answer="deny"):
     ["git", "branch", "-a"], ["tree", "-L", "2"], ["head", "-n", "5", "f"],
     ["git", "rev-list", "--count", "HEAD"], ["git", "ls-files"], ["git", "shortlog", "-sn"],
     ["git", "diff", "--text"],
+    ["uniq", "--", "f"], ["uniq", "-"], ["pwd"], ["echo", "-n", "hi"], ["which", "python"], ["ps", "aux"], ["ps", "-ef"],
+    ["ps", "-o", "pid,user", "-C", "sleep"], ["date"], ["date", "-d", "yesterday", "+%F"],
+    ["date", "-Iseconds"], ["date", "-r", "f"], ["hostname", "-f"], ["sha256sum", "f"],
+    ["git", "tag"], ["git", "tag", "-l", "v*"], ["git", "tag", "-n5", "--sort=-creatordate"],
+    ["git", "remote"], ["git", "remote", "-v"], ["git", "remote", "get-url", "origin"],
+    ["git", "remote", "show", "-n", "origin"], ["git", "config", "--get", "user.name"],
+    ["git", "config", "--global", "--list"], ["git", "config", "get", "user.name"],
+    ["git", "stash", "list"], ["git", "stash", "show", "-p"], ["git", "reflog"],
+    ["git", "worktree", "list"], ["git", "grep", "-n", "main"], ["git", "cat-file", "-p", "HEAD"],
+    ["git", "rev-list", "--filter=blob:none", "HEAD"],
 ])
 def test_read_only_commands_are_allowed(argv):
     assert why_not_read_only(argv) is None
@@ -75,6 +86,17 @@ def test_read_only_commands_are_allowed(argv):
     ["sed", "--in-pl", "p", "f"], ["sed", "-f", "script.sed", "f"],
     ["sort", "--outp=f"], ["tree", "-Co", "f"], ["tree", "-R", "-H", "."],
     ["rg", "--hostname-bin=sh", "x"], ["git", "diff", "--outp=f"],
+    ["uniq", "-", "out"], ["uniq", "in", "--", "-out"], ["strings", "@args"], ["xargs", "rm"], ["env"], ["printenv"], ["ps", "auxe"], ["ps", "e"], ["ps", "aux", "-e"],
+    ["date", "-s", "now"], ["date", "-us", "now"], ["date", "--se=now"], ["date", "010100002030"],
+    ["hostname", "newname"], ["hostname", "-F", "f"], ["sort", "--files0-from=f"],
+    ["wc", "--files0-from=f"], ["git", "tag", "v1"], ["git", "tag", "-d", "v1"],
+    ["git", "tag", "-l", "-d", "v1"], ["git", "remote", "add", "x", "url"],
+    ["git", "remote", "show", "origin"], ["git", "config", "user.name", "me"],
+    ["git", "config", "--unset", "user.name"], ["git", "config", "--get", "--add", "a.b", "c"],
+    ["git", "config", "set", "a.b", "c"], ["git", "stash"], ["git", "stash", "pop"],
+    ["git", "reflog", "expire", "--all"], ["git", "worktree", "add", "x"],
+    ["git", "grep", "-Ovim", "x"], ["git", "grep", "--open-files-in-pager=vim", "x"],
+    ["git", "cat-file", "--filters", "HEAD:f"],
     ["find", ".", "-delete"], ["find", ".", "-exec", "rm", "{}", ";"], ["find", ".", "-fprint", "x"],
     ["fd", "-x", "rm"], ["fd", "--exec=rm"], ["rg", "--pre", "sh", "x"], ["sort", "-o", "f", "f"],
     ["sort", "-uo", "f"], ["sort", "--output=f"], ["tree", "-o", "f"], ["file", "-C"],
@@ -227,6 +249,47 @@ async def test_allowing_cd_once_covers_the_rest_of_the_line(root, outside, tmp_p
     r = await run_command(ws, f"cd {outside} && cat secret.txt && ls")
     assert r.output == "hidden\nsecret.txt" and asker.asked == [outside]
     assert (await run_command(ws, "ls")).output.startswith("big.txt")  # back in the project
+
+
+async def test_commands_that_read_no_files_never_ask(root, tmp_path):
+    ws, asker = workspace(root, tmp_path, "deny")
+    r = await run_command(ws, "echo /etc/hosts && basename /etc/hosts && pwd")
+    assert r.output == f"/etc/hosts\nhosts\n{root}" and asker.asked == []
+
+
+async def test_a_home_path_is_expanded(root, tmp_path, monkeypatch):
+    ws, asker = workspace(root, tmp_path, "once")
+    monkeypatch.setenv("HOME", str(root))
+    assert (await run_command(ws, "head -n 1 ~/src/b.py")).output == "import a"
+    assert (await run_command(ws, "echo '~'")).output == "~"
+
+
+@pytest.mark.parametrize("command", [
+    "git log --oneline", "git diff", "git show HEAD", "git blame f", "git grep one",
+    "git stash list", "git stash show -p", "git reflog", "git reflog show -n 1",
+    "git tag -l", "git remote -v", "git config --get user.name", "git ls-tree HEAD",
+    "git worktree list", "git for-each-ref", "git cat-file -p HEAD",
+])
+async def test_each_git_command_runs_with_the_added_options(root, tmp_path, command):
+    if shutil.which("git") is None:
+        pytest.skip("git not installed")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+                        *args], cwd=repo, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.name", "t")
+    (repo / "f").write_text("one\n")
+    git("add", "f")
+    git("commit", "-qm", "first")
+    (repo / "f").write_text("one\ntwo\n")
+    git("stash", "-q")
+    ws, _ = workspace(repo, tmp_path)
+    r = await run_command(ws, command)
+    assert r.ok, r.output
 
 
 async def test_a_glob_cannot_smuggle_in_a_flag(root, tmp_path):

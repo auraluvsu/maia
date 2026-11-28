@@ -213,12 +213,12 @@ async def test_always_is_remembered_and_listed(tmp_path, project):
     env = all_env(tmp_path)
     async with env.app.run_test(size=(110, 40)) as pilot:
         await boot(env, pilot)
-        await say(pilot, call("run_command", command="echo ok"))
+        await say(pilot, call("run_command", command="sh -c 'echo ok'"))
         await wait_for(lambda: command_screen(env.app), pilot)
         await pilot.press("a")
         await settle(env, pilot)
-        assert env.app.permissions.commands() == ["echo ok"]
-        await say(pilot, call("run_command", command="echo ok"))
+        assert env.app.permissions.commands() == ["sh -c 'echo ok'"]
+        await say(pilot, call("run_command", command="sh -c 'echo ok'"))
         await settle(env, pilot)
         assert command_screen(env.app) is None
         assert env.app.query(".assistant").last()._answer._markdown == "saw:ok"
@@ -228,7 +228,7 @@ async def test_editing_runs_the_edited_line(tmp_path, project):
     env = all_env(tmp_path)
     async with env.app.run_test(size=(110, 40)) as pilot:
         await boot(env, pilot)
-        await say(pilot, call("run_command", command="echo first"))
+        await say(pilot, call("run_command", command="sh -c 'echo first'"))
         await wait_for(lambda: command_screen(env.app), pilot)
         await pilot.press("e")
         line = command_screen(env.app).query_one("#command-line")

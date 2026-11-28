@@ -81,7 +81,7 @@ async def test_risky_lines_ask_every_time_and_are_never_remembered(tmp_path):
 
 async def test_an_edited_command_is_what_runs_and_the_model_is_told(tmp_path):
     ws, _ = workspace(tmp_path, edit="echo safer")
-    result = await run_command(ws, "echo risky")
+    result = await run_command(ws, "touch risky")
     assert result.output == "(The user changed the command to: echo safer)\nsafer"
     assert result.summary.startswith("ran echo safer")
 

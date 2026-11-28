@@ -46,10 +46,18 @@ MAX_WRITE_CHARS = 200_000  # the most one write_file or edit_file may produce
 READ_ONLY = (
     "cat", "head", "tail", "wc", "ls", "tree", "file", "stat", "du",
     "find", "fd", "grep", "rg", "jq", "sed", "sort", "uniq", "cut", "tr", "column",
-    "diff", "git", "cd",
+    "diff", "git", "cd", "pwd", "echo", "printf", "which", "nl", "tac", "rev", "fold",
+    "comm", "paste", "join", "cmp", "od", "strings", "md5sum", "sha1sum", "sha256sum",
+    "sha512sum", "cksum", "basename", "dirname", "realpath", "readlink", "seq", "true",
+    "false", "ps", "df", "free", "uptime", "uname", "hostname", "whoami", "id", "nproc",
+    "date",
 )
 GIT_READ = ("status", "log", "diff", "show", "blame", "branch", "rev-list", "rev-parse",
-            "ls-files", "shortlog", "describe")
+            "ls-files", "ls-tree", "shortlog", "describe", "grep", "cat-file",
+            "for-each-ref", "show-ref", "merge-base", "name-rev", "check-ignore",
+            "count-objects", "tag", "remote", "config", "stash", "reflog", "worktree")
+# Commands whose words are never files they read, so they need no permission.
+_NO_FILES = {"echo", "printf", "which", "basename", "dirname", "seq"}
 
 # ---- what the model may do -----------------------------------------------------------
 MODES = ("off", "read", "all")  # the `tools` setting
@@ -419,15 +427,78 @@ def why_not_read_only(argv: list[str]) -> str | None:
         if any("C" in _short_flags(a) for a in args) or _has_long(args, "--compile"):
             return "file -C writes a file"
     elif name == "uniq":
-        if len([a for a in args if not a.startswith("-")]) > 1:
+        end = args.index("--") if "--" in args else len(args)
+        names = [a for a in args[:end] if a == "-" or not a.startswith("-")] + args[end + 1:]
+        if len(names) > 1:  # "-" (standard input) counts as the first
             return "uniq writes its second file name"
+    elif name == "strings":
+        if any(a.startswith("@") for a in args):
+            return "strings @file takes more arguments from a file"
+    elif name == "ps":
+        return _why_not_read_only_ps(args)
+    elif name == "date":
+        return _why_not_read_only_date(args)
+    elif name == "hostname":
+        if any(a not in _HOSTNAME_FLAGS for a in args):
+            return "hostname can only show the name here"
     elif name == "git":
         return _why_not_read_only_git(args)
+    if name in ("sort", "wc", "du") and _has_long(args, "--files0-from"):
+        return f"{name} --files0-from reads files that the command doesn't name"
+    return None
+
+
+_HOSTNAME_FLAGS = {"-f", "-s", "-d", "-i", "-I", "-A", "--fqdn", "--long", "--short",
+                   "--domain", "--ip-address", "--all-ip-addresses", "--all-fqdns"}
+
+
+def _why_not_read_only_ps(args: list[str]) -> str | None:
+    """ps's ``e`` shows each process's environment, which can hold keys and passwords."""
+    plain = []  # letters written without a dash, as in ps aux
+    takes_value = False
+    for a in args:
+        if takes_value:
+            takes_value = False
+            continue
+        if not a.startswith("-"):
+            plain.append(a)
+        takes_value = a == "--sort" or (not a.startswith("--") and a[-1:] in "oOpCuUgGtq")
+    dashed_e = any("e" in _short_flags(a) for a in args)
+    if any("e" in a for a in plain) or (plain and dashed_e):
+        return "ps e shows the environment of processes (use ps -ef or ps aux)"
+    return None
+
+
+def _why_not_read_only_date(args: list[str]) -> str | None:
+    refusal = "date can only show the time here (-s or a new time would set the clock)"
+    takes_value = False
+    for a in args:
+        if takes_value:
+            takes_value = False
+        elif a.startswith("--"):
+            if _has_long([a], "--set"):
+                return refusal
+            takes_value = a in ("--date", "--file", "--reference")
+        elif a.startswith("-"):
+            for i, letter in enumerate(a[1:], 1):
+                if letter == "s":
+                    return refusal
+                if letter in "dfrI":  # the rest of the word, or the next one, is its value
+                    takes_value = letter != "I" and i == len(a) - 1
+                    break
+        elif not a.startswith("+"):
+            return refusal
     return None
 
 
 _GIT_BRANCH_FLAGS = {"-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "-l", "--list",
                      "--show-current", "--merged", "--no-merged", "--contains"}
+_GIT_TAG_FLAGS = re.compile(r"-l|--list|-n\d*|-i|--ignore-case|--(?:no-)?column|--(?:sort|format)=.*|"
+                            r"--(?:no-)?(?:contains|merged)(?:=.*)?|--points-at(?:=.*)?")
+_GIT_CONFIG_READS = ("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l")
+_GIT_CONFIG_FLAGS = {*_GIT_CONFIG_READS, "--global", "--system", "--local", "--worktree",
+                     "--show-origin", "--show-scope", "--name-only", "--null", "-z",
+                     "--all", "--regexp", "--includes", "--no-includes"}
 
 
 def _why_not_read_only_git(args: list[str]) -> str | None:
@@ -447,6 +518,29 @@ def _why_not_read_only_git(args: list[str]) -> str | None:
         return f"git {sub} with that option writes a file or runs a program"
     if sub == "branch" and any(o not in _GIT_BRANCH_FLAGS and not o.startswith("--format") for o in opts):
         return "git branch can only list branches here"
+    if sub == "tag":
+        listing = "-l" in opts or "--list" in opts
+        if any(not (_GIT_TAG_FLAGS.fullmatch(o) if o.startswith("-") else listing) for o in opts):
+            return "git tag can only list tags here (git tag -l 'v1*')"
+    if sub == "remote":
+        listing = all(o in ("-v", "--verbose") for o in opts)
+        if not (listing or opts[0] == "get-url" or (opts[0] == "show" and "-n" in opts)):
+            return "git remote can only list here (-v, get-url, show -n)"
+    if sub == "config":
+        reads = opts[:1] in (["get"], ["list"]) or any(o in _GIT_CONFIG_READS for o in opts)
+        if not reads or any(o.startswith("-") and o not in _GIT_CONFIG_FLAGS for o in opts):
+            return "git config can only read here (--get name, --list)"
+    if sub == "stash" and opts[:1] not in (["list"], ["show"]):
+        return "git stash can only list and show here"
+    if sub == "reflog" and opts[:1] not in ([], ["show"]):
+        return "git reflog can only show here"
+    if sub == "worktree" and opts[:1] != ["list"]:
+        return "git worktree can only list here"
+    if sub == "grep" and (_has_long(opts, "--open-files-in-pager")
+                          or any("O" in _short_flags(o) for o in opts)):
+        return "git grep -O runs a program"
+    if sub == "cat-file" and _has_long(opts, "--filters"):
+        return "git cat-file --filters runs a program"
     return None
 
 
@@ -465,8 +559,16 @@ def hardened(argv: list[str]) -> list[str]:
     i = 0
     while i < len(rest) and rest[i].startswith("-"):
         i += 2 if rest[i] == "-C" else 1
-    if i < len(rest) and rest[i] in ("diff", "show", "log"):
-        rest = rest[: i + 1] + ["--no-ext-diff", "--no-textconv"] + rest[i + 1:]
+    command = rest[i] if i < len(rest) else ""
+    after = i + 1  # where the options of the command start
+    if command == "reflog" and rest[after:after + 1] != ["show"]:
+        rest = rest[:after] + ["show"] + rest[after:]
+    if command in ("reflog", "stash"):
+        after += 1
+    if command in ("diff", "show", "log", "reflog", "stash"):
+        rest = rest[:after] + ["--no-ext-diff", "--no-textconv"] + rest[after:]
+    elif command == "blame":
+        rest = rest[:after] + ["--no-textconv"] + rest[after:]
     return ["git", "--no-pager"] + rest
 
 
@@ -828,7 +930,7 @@ async def _run_read_only(ws: Workspace, pipelines: list[Pipeline], short: str,
                 folder, problem = _change_folder(ws, argv[1:], cwd)
                 paths = [folder]
             else:
-                paths = ws.paths_in(argv[1:], cwd)
+                paths = [] if name in _NO_FILES else ws.paths_in(argv[1:], cwd)
             if source not in (None, "/dev/null"):
                 paths.append(ws.resolve(source, cwd))
             asked = loop.time()
