@@ -32,7 +32,7 @@ function notice(text: string, kind = '', stay = 7000) {
 // ---- mood --------------------------------------------------------------------------------------
 const WORDS: Record<Mood, string> = { booting: 'Starting', idle: 'Ready', listening: 'Listening', thinking: 'Thinking', working: 'Working', speaking: 'Speaking', offline: 'Offline' }
 const DOING: Record<string, string> = {
-  web_search: 'Searching the web', read_page: 'Reading a page', get_weather: 'Checking the weather', run_python: 'Running Python', open_app: 'Opening an app', open_link: 'Opening a link',
+  web_search: 'Searching the web', read_page: 'Reading a page', get_weather: 'Checking the weather', run_code: 'Running code', open_app: 'Opening an app', open_link: 'Opening a link',
   list_windows: 'Looking at your windows', focus_window: 'Switching window', media: 'Media', volume: 'Volume', system_status: 'Checking the system', look_at_screen: 'Looking at your screen',
   add_task: 'Adding a task', list_tasks: 'Reading your tasks', update_task: 'Updating a task', set_reminder: 'Setting a reminder', reminders: 'Reminders', save_idea: 'Saving an idea', list_ideas: 'Reading the idea board',
   update_idea: 'Updating an idea', create_artifact: 'Making an artifact', edit_artifact: 'Changing an artifact', list_artifacts: 'Reading artifacts', remember: 'Remembering', read_file: 'Reading a file',
@@ -331,7 +331,7 @@ const on: Record<string, (d: any) => void> = {
     else if (live && d.tps) keepEnd(() => live!.box.append(h('div.stats', {}, `${d.seconds} s, ${d.tokens} tokens at ${d.tps}/s`)))
     live = null
   },
-  audio(d) { sound.play(d.pcm, d.rate, d.text) },
+  audio(d) { sound.play(d.pcm, d.rate, d.parts, d.pause) },
   hush() { sound.hush(); mood() },
   approval, approval_done(d) { document.getElementById(`ask-${d.id}`)?.remove() },
   changed(d) {

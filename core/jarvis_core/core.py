@@ -29,7 +29,7 @@ from aurora.permissions import Permissions
 from aurora.thinking import parse_reply
 from aurora.tools import Workspace
 
-from .voice import VOICES, Sentences, Voice
+from .voice import VOICES, Sentences, Voice, joined, take
 
 SETTINGS = Path.home() / ".config" / "aurora" / "jarvis.json"
 DEFAULTS = {"voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "thinking": False,
@@ -193,26 +193,62 @@ class Core:
                         self.emit("reminder", {**r, "late": late})
                         self.emit("changed", {"what": "reminders", "id": r["id"], "items": self._list("reminders")})
                         self._say(f"{'You missed a reminder' if late else 'A reminder'}: {r['text']}.")
+                        self._said()
                         await desktop.notify("Missed reminder" if late else "Reminder", r["text"])
             except Exception as e:
                 self.emit("log", f"reminders: {e}")
             await asyncio.sleep(1)
 
     async def _talk(self) -> None:
+        loop = asyncio.get_running_loop()
+        waiting: list[str] = []
+        id_, until, complete = self.speech_id, 0.0, False  # until: when the speech sent so far ends
+
+        def add(item: tuple[int, str | None]) -> None:
+            nonlocal id_, until, complete
+            if item[0] != self.speech_id:
+                return
+            if item[0] != id_:
+                waiting.clear()
+                id_, until = item[0], 0.0
+            complete = item[1] is None
+            if item[1]:
+                waiting.append(item[1])
+
         while True:
-            id_, text = await self.speech.get()
-            if id_ != self.speech_id:
+            if not waiting or id_ != self.speech_id:
+                waiting.clear()
+                add(await self.speech.get())
+            while not self.speech.empty():
+                add(self.speech.get_nowait())
+            if not waiting:
                 continue
+            ahead = until - loop.time()
+            if not complete and ahead < 1.5 and sum(map(len, waiting)) < 40:
+                # A short opener would be over before the next sentence is made: give it company.
+                try:
+                    add(await asyncio.wait_for(self.speech.get(), 0.6))
+                    continue
+                except asyncio.TimeoutError:
+                    pass
+            parts, waiting[:] = take(waiting, ahead)
+            made_for = id_
             try:
-                pcm, rate = await self.voice.speak(text, self.settings["voice_name"], self.settings["voice_speed"])
-                if id_ == self.speech_id:
-                    self.emit("audio", {"pcm": pcm, "rate": rate, "text": text})
+                pcm, rate = await self.voice.speak(joined(parts), self.settings["voice_name"], self.settings["voice_speed"])
+                if made_for == self.speech_id:
+                    pause = 0.05 if parts[-1].endswith((",", ";", "\u2013", "\u2014")) else 0.25
+                    until = max(loop.time(), until) + len(pcm) * 3 / 8 / rate + pause  # base64 of 16-bit
+                    self.emit("audio", {"pcm": pcm, "rate": rate, "parts": parts, "pause": pause})
             except Exception as e:
                 self.emit("log", f"speech: {e}")
 
     def _say(self, text: str) -> None:
         if self.settings["voice"] and self.voice.can_speak:
             self.speech.put_nowait((self.speech_id, text))
+
+    def _said(self) -> None:
+        """Nothing more follows for now, so don't wait for it."""
+        self.speech.put_nowait((self.speech_id, None))
 
     def _hush(self) -> None:
         self.speech_id += 1
@@ -310,6 +346,7 @@ class Core:
                 if isinstance(piece, ToolCall):
                     for s in cut.feed("", final=True):
                         self._say(s)
+                    self._said()
                     self.emit("tool", {"id": piece.id, "name": piece.name, "args": piece.arguments[:4000]})
                     self._state("working", piece.name)
                 elif isinstance(piece, ToolDone):
@@ -333,6 +370,7 @@ class Core:
                             self._say(s)
             for s in cut.feed("", final=True):
                 self._say(s)
+            self._said()
             ok = True
         except EngineError as e:
             error = f"{e}. {e.details}".strip()

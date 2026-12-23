@@ -11,7 +11,7 @@ import pytest
 from aurora.config import Config
 from aurora.engine import ToolCall, ToolDone
 from jarvis_core.core import Core
-from jarvis_core.voice import Sentences, speakable
+from jarvis_core.voice import Sentences, joined, speakable, take
 
 
 class Model:
@@ -211,3 +211,49 @@ def test_speech_text():
         out += s.feed(ch)
     assert out + s.feed("", final=True) == ["Hello there, sir.", "It is 3.5 degrees.", "A bold item"]
     assert speakable("| a | b |\n[docs](http://x)") == "docs"
+
+
+def test_speech_is_grouped_without_running_dry():
+    long = "The paradox says that in a room of twenty-three people, " + "there is an even chance of a match, " * 4 + "which is odd."
+    head, rest = take([long, "Next one."], 0)
+    assert len(head) == 1 and len(head[0]) <= 110 and head[0].endswith(",")
+    assert " ".join([head[0], rest[0]]) == long and rest[1] == "Next one."
+    assert take(["One.", "Two.", "Three."], 0) == (["One.", "Two.", "Three."], [])
+    assert take([long, "Next."], 10) == ([long, "Next."], [])  # plenty of time: keep it whole
+    unbroken = "word " * 60
+    assert take([unbroken], 0) == ([unbroken], [])
+    assert joined(["Buy flour", "Mix.", "Is it done?", 'He said "go."']) == 'Buy flour. Mix. Is it done? He said "go."'
+
+
+async def test_speech_order_and_stop(core):
+    said = []
+
+    class Fake:
+        can_speak = True
+
+        async def speak(self, text, voice, speed):
+            said.append(text)
+            await asyncio.sleep(0.05)
+            return "A" * 3200, 24000
+
+    core.voice, core.settings["voice"] = Fake(), True
+    task = asyncio.create_task(core._talk())
+    try:
+        core._say("Good question.")
+        core._say("Here is why.")
+        core._said()
+        await until(lambda: events(core, "audio"))
+        assert said == ["Good question. Here is why."]
+        assert events(core, "audio")[0]["parts"] == ["Good question.", "Here is why."]
+        core._say("This one is long enough to be started at once, no waiting.")
+        await until(lambda: len(said) == 2)
+        core._say("Never spoken.")
+        core._hush()
+        core._say("After the stop.")
+        core._said()
+        await until(lambda: len(events(core, "audio")) == 2)
+        assert said[2:] == ["After the stop."]
+        core._say("Alone.")  # nothing follows and nobody says so: spoken after a short wait
+        await until(lambda: said[-1] == "Alone.")
+    finally:
+        task.cancel()

@@ -68,6 +68,39 @@ class Sentences:
         return [s for s in map(speakable, out) if re.search(r"\w", s)]
 
 
+def _split(text: str, limit: int) -> tuple[str, str]:
+    """Cut a long sentence after a clause, near ``limit`` and never leaving a scrap."""
+    cuts = [m.end() for m in re.finditer(r"[,;:\u2013\u2014](?=\s)", text) if 30 <= m.end() <= len(text) - 20]
+    if not cuts:
+        return text, ""
+    at = max((c for c in cuts if c <= limit), default=cuts[0])
+    return text[:at], text[at:].strip()
+
+
+def take(parts: list[str], ahead: float) -> tuple[list[str], list[str]]:
+    """Which of the waiting sentences to speak as one clip, and what is left.
+
+    Sentences spoken together flow, with natural pauses. But a clip has to be made before
+    the ``ahead`` seconds of speech already waiting run out, or there is dead air.
+    """
+    limit = int(max(110, min(350, ahead * 80)))  # about 100 characters are made per second
+    now, size = [], 0
+    for i, part in enumerate(parts):
+        if now and size + len(part) > limit:
+            return now, parts[i:]
+        if not now and len(part) > limit:
+            head, rest = _split(part, limit)
+            return [head], [*([rest] if rest else []), *parts[i + 1:]]
+        now.append(part)
+        size += len(part)
+    return now, []
+
+
+def joined(parts: list[str]) -> str:
+    """List items and headings get a full stop, so that they are not run together."""
+    return " ".join(p if re.search(r"[.!?\u2026:;,][\"')\]]*$", p) else p + "." for p in parts)
+
+
 class Voice:
     def __init__(self) -> None:
         self._tts = self._stt = None
@@ -86,7 +119,7 @@ class Voice:
                 from kokoro_onnx import Kokoro
 
                 options = ort.SessionOptions()
-                options.intra_op_num_threads = 4  # leave the rest for the window
+                options.intra_op_num_threads = 6  # leave the rest for the window
                 options.add_session_config_entry("session.intra_op.allow_spinning", "0")
                 session = ort.InferenceSession(str(FOLDER / "kokoro.onnx"), options,
                                                providers=["CPUExecutionProvider"])

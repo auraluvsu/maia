@@ -28,7 +28,7 @@ likely it is and save it to the idea board. *Project* turns an idea into a plan.
 | Free | Asks you first |
 |---|---|
 | Search the web, read pages, weather | Change or create a file (you see the diff) |
-| Run Python in a sandbox (no files, no internet) | Run any command that isn't read-only |
+| Run Python, C, C++, Rust, Go or JavaScript in a sandbox (no files, no internet) | Run any command that isn't read-only |
 | Read files in the project folder | Read outside the project folder |
 | Open apps and links, switch windows, media, volume | Open a web address it came up with itself |
 | Look at the screen when you ask | Remember a fact about you |
@@ -60,6 +60,9 @@ If it changes something of the user's, ask first: `await a.confirm("kind", "Titl
 Aurora's data stays in `~/.local/share/aurora` (chats and memories are shared with the terminal app),
 the voice models in its `voice` folder, and this app's settings in `~/.config/aurora/jarvis.json`.
 Don't run it next to the terminal app: two models don't fit in 8 GB of VRAM.
+
+The sandbox offers the languages whose compilers are installed. To add one, add a line to
+`_LANGUAGES` in `../aurora/aurora/abilities/sandbox.py`.
 
 ## Tests
 

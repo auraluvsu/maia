@@ -38,6 +38,14 @@ try {
   await t.mood('offline')
   check('says it is offline', (await page.textContent('#notices')).includes('not found in PATH'))
   await page.click('.notice button')
+  const spoken = await page.evaluate(async () => {
+    const seen = [], el = document.querySelector('#caption'), silence = btoa('\0'.repeat(24000)) // half a second
+    const o = new MutationObserver(() => el.textContent && seen.push(el.textContent)); o.observe(el, { childList: true })
+    jarvis.sound.play(silence, 24000, ['One.', 'Two.'], 0.1); jarvis.sound.play(silence, 24000, ['Three.'])
+    await new Promise((r) => setTimeout(r, 1800))
+    return seen.join(' ') + (jarvis.sound.speaking ? ' still speaking' : '')
+  })
+  check('captions follow the sentences in a clip', spoken === 'One. Two. Three.', spoken)
   await open('aaaaa1')
   check('document renders, scripts do not run', (await page.locator('.art h1').count()) === 1 && (await page.locator('.art table').count()) === 1 && !(await page.evaluate(() => window.pwned)) && !(await page.locator('.art img').count()))
   await open('aaaaa2')

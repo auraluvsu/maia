@@ -2,9 +2,9 @@
 export class Sound {
   onLine: (text: string) => void = () => {}
   onQuiet: () => void = () => {}
-  private ctx = new AudioContext()
+  private ctx = new AudioContext({ latencyHint: 'playback' }) // steady matters more than instant
   private out = this.ctx.createAnalyser()
-  private queue: { source: AudioBufferSourceNode; timer: number }[] = []
+  private queue: { source: AudioBufferSourceNode; timers: number[] }[] = []
   private until = 0
   private mic: { stream: MediaStream; ctx: AudioContext; node: AudioWorkletNode; analyser: AnalyserNode; chunks: Float32Array[] } | null = null
   private bins = new Uint8Array(1024)
@@ -16,7 +16,8 @@ export class Sound {
   get speaking() { return this.queue.length > 0 }
   get listening() { return this.mic !== null }
 
-  play(pcm: string, rate: number, text: string) {
+  /** `parts` are the sentences in the clip, for the caption; `pause` is the silence after it. */
+  play(pcm: string, rate: number, parts: string[], pause = 0.25) {
     const bytes = Uint8Array.from(atob(pcm), (c) => c.charCodeAt(0))
     const samples = new Int16Array(bytes.buffer)
     if (!samples.length) return
@@ -29,8 +30,15 @@ export class Sound {
     void this.ctx.resume()
     const at = Math.max(this.ctx.currentTime + 0.03, this.until)
     source.start(at)
-    this.until = at + buffer.duration + 0.09
-    const item = { source, timer: window.setTimeout(() => this.onLine(text), (at - this.ctx.currentTime) * 1000) }
+    this.until = at + buffer.duration + pause
+    const total = parts.reduce((n, p) => n + p.length, 0) || 1
+    let before = 0
+    const timers = parts.map((p) => {
+      const when = at - this.ctx.currentTime + buffer.duration * before / total
+      before += p.length
+      return window.setTimeout(() => this.onLine(p), when * 1000)
+    })
+    const item = { source, timers }
     this.queue.push(item)
     source.onended = () => {
       this.queue = this.queue.filter((q) => q !== item)
@@ -40,7 +48,7 @@ export class Sound {
 
   hush() {
     const had = this.queue.length > 0
-    for (const q of this.queue) { clearTimeout(q.timer); q.source.onended = null; q.source.stop() }
+    for (const q of this.queue) { q.timers.forEach(clearTimeout); q.source.onended = null; q.source.stop() }
     this.queue = []
     this.until = 0
     if (had) this.onQuiet()
