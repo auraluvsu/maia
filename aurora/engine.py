@@ -222,6 +222,8 @@ class LlamaServer:
         # both; without them the model has no tools).
         self.tools: list[dict] | None = None
         self.tool_runner: Callable[[ToolCall], Awaitable[ToolOutcome]] | None = None
+        # Called while the model writes a tool call: its name and its arguments so far.
+        self.on_tool_writing: Callable[[str, str], None] | None = None
         # Set when the server ends without being asked to: a sentence saying how.
         self.exit_reason: str | None = None
         # Called with exit_reason when that happens (the app shows it).
@@ -555,6 +557,8 @@ class LlamaServer:
                     fn = tc.get("function") or {}
                     slot["name"] += fn.get("name") or ""
                     slot["arguments"] += fn.get("arguments") or ""
+                    if self.on_tool_writing is not None:
+                        self.on_tool_writing(slot["name"], slot["arguments"])
                 piece = state.text_piece(delta.get("reasoning_content"), delta.get("content"))
                 if piece:
                     state.last = loop.time()

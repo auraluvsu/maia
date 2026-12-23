@@ -1,0 +1,180 @@
+"""aurora.abilities: the tools beyond reading files. No network here."""
+
+import json
+from datetime import datetime, timedelta
+
+import pytest
+
+from aurora import abilities as ab
+from aurora.abilities import artifacts, desktop, sandbox, web
+from aurora.memory import MemoryStore
+from aurora.permissions import Permissions
+from aurora.tools import Workspace
+
+
+@pytest.fixture
+def a(tmp_path):
+    root = tmp_path / "work"
+    root.mkdir()
+    ws = Workspace(root, Permissions(tmp_path / "perm.json"))
+    ws.run_any = True
+    made = ab.Abilities(ws, data_dir=tmp_path / "data", memory=MemoryStore(tmp_path / "m.md"))
+    made.log = []
+    made.changed = lambda what, item: made.log.append(what)
+    return made
+
+
+async def use(a, name, **args):
+    return await a.call(name, json.dumps(args))
+
+
+async def test_tasks(a):
+    r = await use(a, "add_task", title="Ship it", due="2026-12-24")
+    assert r.ok and a.log == ["tasks"]
+    id_ = a.tasks.all()[0]["id"]
+    assert (await use(a, "update_task", id=id_, status="done")).ok
+    assert "done: Ship it (due 2026-12-24)" in (await use(a, "list_tasks")).output
+    assert not (await use(a, "update_task", id=id_, status="nope")).ok
+    assert not (await use(a, "update_task", id="zzz", status="done")).ok
+    assert not (await use(a, "add_task", title="x", due="tomorrow")).ok
+
+
+async def test_reminders(a):
+    assert (await use(a, "set_reminder", text="tea", minutes=5)).ok
+    at = datetime.fromisoformat(a.reminders.all()[0]["at"])
+    assert timedelta(minutes=4) < at - datetime.now() <= timedelta(minutes=5)
+    assert (await use(a, "set_reminder", text="egg", seconds=3)).ok
+    egg = datetime.fromisoformat(a.reminders.all()[1]["at"])
+    assert egg - datetime.now() <= timedelta(seconds=3)
+    a.reminders.remove(a.reminders.all()[1]["id"])
+    assert not (await use(a, "set_reminder", text="late", at="2020-01-01T00:00")).ok
+    assert not (await use(a, "set_reminder", text="when?")).ok
+    assert (await use(a, "reminders", cancel=a.reminders.all()[0]["id"])).ok
+    assert a.reminders.all() == []
+
+
+async def test_ideas(a):
+    assert (await use(a, "save_idea", title="T", kind="theory", summary="s", confidence=140)).ok
+    idea = a.ideas.all()[0]
+    assert idea["confidence"] == 100
+    assert (await use(a, "update_idea", id=idea["id"], status="refuted", add_note="tested")).ok
+    idea = a.ideas.get(idea["id"])
+    assert idea["status"] == "refuted" and "tested" in idea["notes"]
+
+
+async def test_artifacts_keep_versions(a):
+    assert (await use(a, "create_artifact", title="D", kind="document", content="one two")).ok
+    id_ = a.artifacts.all()[0]["id"]
+    assert (await use(a, "edit_artifact", id=id_, old="two", new="three")).ok
+    assert not (await use(a, "edit_artifact", id=id_, old="gone", new="x")).ok
+    art = a.artifacts.load(id_)
+    assert art["content"] == "one three" and art["history"][0]["content"] == "one two"
+    with pytest.raises(artifacts.ArtifactError):
+        a.artifacts.load("../../etc/passwd")
+
+
+def test_artifact_content_is_checked():
+    assert artifacts.clean("app", "```html\n<p>hi</p>\n```") == "<p>hi</p>"
+    assert json.loads(artifacts.clean("chart", {"type": "bar", "data": {}}))["type"] == "bar"
+    for kind, bad in [("chart", "{type: 'bar'}"), ("image", "hello"), ("app", "hello"), ("code", " ")]:
+        with pytest.raises(artifacts.ArtifactError):
+            artifacts.clean(kind, bad)
+
+
+async def test_made_up_addresses_need_approval(a):
+    url = "https://evil.example/?leak=secret"
+    assert "did not allow" in (await use(a, "read_page", url=url)).output
+    assert "did not allow" in (await use(a, "open_link", url=url)).output
+    a.seen.add_text("look at https://example.com/page.")
+    assert "https://example.com/page" in a.seen and "https://example.com/other" not in a.seen
+
+
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1/", "http://localhost:8080/", "http://192.168.1.1/", "http://[::1]/",
+    "http://169.254.169.254/latest", "file:///etc/passwd", "http://u:p@93.184.215.14/",
+    "http://0.0.0.0/", "http://[::ffff:127.0.0.1]/", "http://2130706433/",
+])
+async def test_local_addresses_are_never_fetched(url):
+    with pytest.raises(web.WebError):
+        await web.check_public(url)
+
+
+async def test_remember_needs_approval(a):
+    assert not (await use(a, "remember", fact="Likes tea")).ok
+    asked = []
+
+    async def yes(*what):
+        asked.append(what)
+        return True
+    a.confirm = yes
+    assert (await use(a, "remember", fact="Likes tea")).ok
+    assert a.memory.all() == ["Likes tea"] and asked[0][2] == "Likes tea"
+
+
+async def test_file_changes_still_need_review(a):
+    assert not (await use(a, "write_file", path="x.txt", content="hi")).ok
+    assert not (a.ws.root / "x.txt").exists()
+
+
+async def test_bad_calls(a):
+    assert not (await a.call("add_task", "not json")).ok
+    assert "also needs title" in (await use(a, "add_task")).output
+    assert not (await use(a, "no_such_tool")).ok
+    assert (await use(a, "add_task", title="t", made_up=1)).ok  # extra arguments are ignored
+
+
+def test_specs_are_complete(a):
+    specs = a.specs()
+    names = [s["function"]["name"] for s in specs]
+    assert len(names) == len(set(names)) and "look_at_screen" not in names
+    for s in specs:
+        p = s["function"]["parameters"]
+        assert set(p.get("required", [])) <= set(p["properties"])
+
+
+async def test_a_locked_screen_is_not_captured(monkeypatch):
+    async def yes():
+        return True
+    monkeypatch.setattr(desktop, "locked", yes)
+    with pytest.raises(desktop.DesktopError, match="locked"):
+        await desktop.screenshot()
+
+
+def test_match_app():
+    have = {"Google Chrome": "google-chrome", "Discord": "discord", "Files": "org.kde.dolphin"}
+    assert desktop.match_app("chrome", have) == "Google Chrome"
+    assert desktop.match_app("dolphin", have) == "Files"
+    assert desktop.match_app("discrod", have) == "Discord"
+    assert desktop.match_app("photoshop", have) is None
+
+
+def test_broken_store_is_kept(a):
+    a.tasks.path.parent.mkdir(parents=True, exist_ok=True)
+    a.tasks.path.write_text("{oops")
+    assert a.tasks.all() == []
+    assert len(list(a.tasks.path.parent.glob("*.broken"))) == 1
+
+
+needs_sandbox = pytest.mark.skipif(not sandbox.available(), reason="no bwrap")
+
+
+@needs_sandbox
+async def test_sandbox_runs_python():
+    assert (await sandbox.run_python("print(6*7)")).output == "42"
+    assert not (await sandbox.run_python("1/0")).ok
+
+
+@needs_sandbox
+async def test_sandbox_is_closed():
+    code = """
+import os, socket
+from pathlib import Path
+print(os.path.exists('/home'), os.path.exists('/etc/passwd'), len(os.environ) < 12)
+try:
+    socket.create_connection(('1.1.1.1', 53), 2); print('online')
+except OSError: print('offline')
+try:
+    Path('/usr/x').write_text('x'); print('wrote')
+except OSError: print('read-only')
+"""
+    assert (await sandbox.run_python(code)).output.split() == ["False", "False", "True", "offline", "read-only"]

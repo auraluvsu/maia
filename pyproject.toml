@@ -7,6 +7,8 @@ dependencies = ["textual>=0.80", "httpx>=0.27"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio"]
+# What aurora.abilities needs (the web, the desktop); the terminal app runs without it.
+abilities = ["ddgs", "trafilatura", "psutil"]
 
 [project.scripts]
 aurora = "aurora.app:main"
@@ -16,7 +18,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["aurora"]
+packages = ["aurora", "aurora.abilities"]
 
 [tool.setuptools.package-data]
 aurora = ["style.tcss"]
