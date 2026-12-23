@@ -1,6 +1,6 @@
 """Speaking and listening, all on this machine and on the CPU (the GPU holds the model).
 
-Speech: Kokoro. Listening: Whisper. Both load on first use and work in threads.
+Speech: Kokoro. Listening: Parakeet, or Whisper if that isn't installed. Both load on first use and work in threads.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import threading
 from pathlib import Path
 
 FOLDER = Path.home() / ".local" / "share" / "aurora" / "voice"
+PARAKEET = FOLDER / "parakeet"
 VOICES = {"bm_george": "George (British)", "bm_fable": "Fable (British)", "bm_lewis": "Lewis (British)",
           "bf_emma": "Emma (British)", "bf_isabella": "Isabella (British)",
           "am_michael": "Michael (American)", "am_adam": "Adam (American)",
@@ -132,11 +133,19 @@ class Voice:
     async def speak(self, text: str, voice: str, speed: float) -> tuple[str, int]:
         return await asyncio.to_thread(self._speak, text, voice, speed)
 
-    def _hear(self, pcm: bytes) -> str:
-        import numpy as np
+    def _parakeet(self):
+        import sherpa_onnx
 
+        return sherpa_onnx.OfflineRecognizer.from_transducer(
+            **{part: str(PARAKEET / f"{part}.int8.onnx") for part in ("encoder", "decoder", "joiner")},
+            tokens=str(PARAKEET / "tokens.txt"), num_threads=8, model_type="nemo_transducer")
+
+    def write_down(self, audio) -> str:
+        """What was said in these 16 kHz samples."""
         with self._stt_lock:
-            if self._stt is None:
+            if self._stt is None and (PARAKEET / "tokens.txt").exists():
+                self._stt = self._parakeet()  # as accurate as Whisper small, four times as fast
+            elif self._stt is None:
                 from faster_whisper import WhisperModel
 
                 where = dict(device="cpu", compute_type="int8", cpu_threads=8,
@@ -145,12 +154,18 @@ class Voice:
                     self._stt = WhisperModel("small.en", local_files_only=True, **where)
                 except Exception:
                     self._stt = WhisperModel("small.en", **where)
-            if not pcm:
+            if not len(audio):
                 return ""
-            audio = np.frombuffer(pcm, "<i2").astype("float32") / 32768
+            if hasattr(self._stt, "create_stream"):
+                stream = self._stt.create_stream()
+                stream.accept_waveform(16000, audio)
+                self._stt.decode_stream(stream)
+                return stream.result.text.strip()
             parts, _ = self._stt.transcribe(audio, language="en", vad_filter=True, beam_size=3,
                                             initial_prompt="Aurora, Jarvis, Hyprland.")
             return " ".join(p.text.strip() for p in parts).strip()
 
     async def hear(self, pcm: bytes) -> str:
-        return await asyncio.to_thread(self._hear, pcm)
+        import numpy as np
+
+        return await asyncio.to_thread(self.write_down, np.frombuffer(pcm, "<i2").astype("float32") / 32768)

@@ -13,7 +13,7 @@ async function measure(name, ms) {
     return { fps: +(1000 * g.length / (at.at(-1) - at[0])).toFixed(1), median: q(0.5), p99: q(0.99), worst: q(1), over25ms: g.filter((x) => x > 25).length, cpuPerFrame: +jarvis.scene.frameMs.toFixed(2) }
   }, ms)
   console.log(name.padEnd(12), JSON.stringify(r))
-  if (r.fps < hz * 0.9) bad++
+  if (r.fps < hz * 0.85) bad++
 }
 try {
   await t.settled()

@@ -12,6 +12,7 @@ import dataclasses
 import json
 import re
 import uuid
+from collections import deque
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -29,12 +30,13 @@ from .permissions import Permissions
 from .thinking import parse_reply
 from .tools import Workspace
 
+from .listen import Ears, Listener
 from .voice import VOICES, Sentences, Voice, joined, take
 
 SETTINGS = Path.home() / ".config" / "aurora" / "jarvis.json"
 DEFAULTS = {"voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "thinking": False,
             "workspace": str(Path.home() / "projects"), "place": "", "quality": "high",
-            "frames": "screen"}
+            "frames": "screen", "wake": True}
 PERSONA = (
     "You are Aurora, the user's personal AI, running entirely on their own computer and "
     "shown as a holographic interface in the spirit of J.A.R.V.I.S. You are calm, precise, "
@@ -94,6 +96,14 @@ class Core:
         self.engine.tools = self.can.specs()
         self.engine.tool_runner = lambda call: self.can.call(call.name, call.arguments)
         self.voice = Voice()
+        self._more_until = 0.0  # what you say before then, and before she speaks, continues your message
+        self.spoken: deque = deque(maxlen=6)  # her latest words, to recognise them in the microphone
+        self.ears = Ears(self.voice)
+        self.listener = Listener(
+            self.ears, heard=self._heard, interrupt=self._interrupted, spoken=lambda: " ".join(self.spoken),
+            busy=lambda: bool(self.turn and not self.turn.done() or self.waiting),
+            changed=lambda mode, by: self.emit("listen", {"mode": mode, "by": by}),
+            duck=lambda on: self.emit("duck", {"on": on}), hearing=lambda text: self.emit("hearing", {"text": text}))
         self.state, self.state_note = "booting", ""
         self.chat: Chat | None = None
         self.turns: list[tuple[str, str]] = []
@@ -119,6 +129,8 @@ class Core:
         await self._load()
         if self.settings["voice"] and self.voice.can_speak:
             self.job(self._warm())
+        if self.settings["wake"]:
+            self.job(self._listen())
 
     async def _warm(self) -> None:
         try:  # the first sentence then comes without a wait
@@ -127,6 +139,54 @@ class Core:
             self.emit("voice_ready", {})
         except Exception as e:
             self.emit("notice", {"level": "warn", "text": f"Voice is unavailable: {e}"})
+
+    async def _listen(self, by: str = "") -> None:
+        """Open the ears: to wait for the name, or (``by``) to start talking at once."""
+        try:
+            await asyncio.to_thread(self.ears.load)
+            self.job(self.voice.hear(b""))  # ready for the first words
+        except Exception as e:
+            self.emit("notice", {"level": "warn", "text": f"Listening is unavailable: {e}"})
+            return
+        self.listener.wake = self.settings["wake"]
+        if by or self.listener.mode != "live":
+            self.listener.set("live" if by else "off", by)
+
+    async def _interrupted(self, all_: bool) -> None:
+        if self.waiting and not all_:
+            self._hush()  # talking over her doesn't answer the question on the screen
+        else:
+            await self.halt()
+
+    async def _heard(self, text: str) -> None:
+        """Something said in a conversation."""
+        if self.waiting:  # approving needs a click: anyone in the room, or a video, could say yes
+            if re.fullmatch(r"(?:no|nope|don.?t|decline|deny|no thanks?)\b.*", text, re.I):
+                await self.halt()
+            else:
+                self.emit("notice", {"level": "warn", "text": "Approve or decline this on the screen first."})
+            return
+        try:
+            if asyncio.get_running_loop().time() < self._more_until:
+                text = await self._take_back() + text  # you only paused: it is all one message
+            await self.do_send(text)
+            self._more_until = asyncio.get_running_loop().time() + 6
+        except (EngineError, ValueError) as e:
+            self.emit("notice", {"level": "warn", "text": str(e)})
+
+    async def _take_back(self) -> str:
+        """Remove the last message, which nobody heard an answer to yet, and return its text."""
+        async with self._chat_lock:
+            await self.halt()
+            at = next((i for i in reversed(range(len(self.turns))) if self.turns[i][0] == "user"), None)
+            if at is None or at + 1 in self.tool_log:
+                return ""  # it already did something for you
+            text = self.turns[at][1]
+            del self.turns[at:]
+            while self.engine.messages and self.engine.messages.pop()["role"] != "user":
+                pass
+            self.emit("taken_back", {})
+            return text.rstrip(" .,…") + " "
 
     async def _load(self, restart: bool = False) -> None:
         self._state("booting", "Loading the model")
@@ -138,6 +198,7 @@ class Core:
                 self.engine.system_prompt = self._system()
                 await self.engine.start()
             self._state("idle")
+            self.job(self.engine.read_ahead())
         except EngineError as e:
             await self.engine.stop()
             self._state("offline", f"{e}\n{e.details}".strip())
@@ -236,15 +297,20 @@ class Core:
             made_for = id_
             try:
                 pcm, rate = await self.voice.speak(joined(parts), self.settings["voice_name"], self.settings["voice_speed"])
+                # Don't start talking while you are.
+                while made_for == self.speech_id and until < loop.time() and self.listener.mode == "live" and self.listener.talking:
+                    await asyncio.sleep(0.03)
                 if made_for == self.speech_id:
+                    self._more_until = 0.0
                     pause = 0.05 if parts[-1].endswith((",", ";", "\u2013", "\u2014")) else 0.25
                     until = max(loop.time(), until) + len(pcm) * 3 / 8 / rate + pause  # base64 of 16-bit
+                    self.spoken.append(" ".join(parts))
                     self.emit("audio", {"pcm": pcm, "rate": rate, "parts": parts, "pause": pause})
             except Exception as e:
                 self.emit("log", f"speech: {e}")
 
     def _say(self, text: str) -> None:
-        if self.settings["voice"] and self.voice.can_speak:
+        if (self.settings["voice"] or self.listener.mode == "live") and self.voice.can_speak:
             self.speech.put_nowait((self.speech_id, text))
 
     def _said(self) -> None:
@@ -262,6 +328,9 @@ class Core:
         future = asyncio.get_running_loop().create_future()
         self.waiting[id_] = (card, future)
         self.emit("approval", card)
+        if self.listener.mode == "live":
+            self._say("That needs your approval on the screen.")
+            self._said()
         try:
             return await future
         finally:
@@ -428,7 +497,7 @@ class Core:
         return await fn(**p)
 
     async def do_hello(self) -> dict:
-        return {"state": self.state, "note": self.state_note, "settings": self.settings, "voices": VOICES,
+        return {"state": self.state, "listen": self.listener.mode, "note": self.state_note, "settings": self.settings, "voices": VOICES,
                 "can_speak": self.voice.can_speak, "model": Path(self.cfg.model_path).stem,
                 "workspace": str(self.ws.root), "tools": len(self.engine.tools or []),
                 "waiting": [card for card, _ in self.waiting.values()],
@@ -450,6 +519,7 @@ class Core:
                 raise ValueError("The model is not running yet.")
             if self._day != datetime.now().date():  # it turned midnight since
                 self.engine.system_prompt = self._system()
+            self._more_until = 0.0
             self.can.seen.add_text(text)
             self.turns.append(("user", text))
             stream = self._checked(self.engine.ask(text))
@@ -541,6 +611,16 @@ class Core:
     async def do_transcribe(self, pcm: str) -> str:
         return await self.voice.hear(base64.b64decode(pcm))
 
+    async def do_mic(self, pcm: str, playing: bool = False) -> None:
+        self.listener.feed(base64.b64decode(pcm), playing is True)
+
+    async def do_live(self, on: bool) -> None:
+        if on:
+            await self._listen("button")
+        else:
+            await self.halt()
+            self.listener.set("off")
+
     async def do_media(self, action: str) -> object:
         return await desktop.media(action)
 
@@ -570,8 +650,14 @@ class Core:
         before = dict(self.settings)
         self.settings.update(changes)
         write_json(self.settings_path, self.settings)
-        if not self.settings["voice"]:
+        if not self.settings["voice"] and self.listener.mode != "live":
             self._hush()
+        if self.settings["wake"] != before["wake"]:
+            self.listener.wake = self.settings["wake"]
+            if self.settings["wake"]:
+                self.job(self._listen())
+            elif self.listener.mode == "wake":
+                self.listener.set("off")
         if self.settings["thinking"] != before["thinking"]:
             self.cfg.reasoning = "on" if self.settings["thinking"] else "off"
             self.job(self.do_reload())

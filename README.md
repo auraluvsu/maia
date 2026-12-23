@@ -19,11 +19,20 @@ To talk from anywhere, bind the second one in `hyprland.lua`, for example:
 | Key | Does |
 |---|---|
 | `Enter` / `Shift+Enter` | Send / new line |
-| hold `F2`, or click the mic | Talk |
+| say "Aurora" | Start a conversation, or go straight on: "Aurora, what's the weather?" |
+| `F4`, or click the sound wave | Start or end a conversation without her name |
+| hold `F2`, or click the mic | Say one thing |
 | `Esc` | Stop the reply, or close what is open |
 | `Ctrl+1` to `Ctrl+6` | Core, Artifacts, Ideas, History, Memory, Settings |
 | `/` | Jump to the message box |
 | `F11` | Full screen |
+
+In a conversation you just talk. She answers when you finish, and stops when you talk over her.
+"Stop" quiets her; "goodbye", or 12 seconds of silence (3 minutes if you started it with `F4`), ends
+it. Things that need approval still need a click, so that nobody else in the room can say yes.
+
+Waiting for her name keeps the microphone open. What it hears is checked on this computer and
+dropped unless it starts with her name. Settings, Answer to "Aurora" turns it off.
 
 **Ask / Theory / Project** above the message box: *Theory* asks Aurora to test a claim, estimate how
 likely it is and save it to the idea board. *Project* turns an idea into a plan.
@@ -42,8 +51,15 @@ uv tool install --editable .          # the `aurora` command, from any folder
 - **The model:** `llama server -hf unsloth/Qwen3.5-9B-GGUF:Q4_K_M` downloads it once. If its path
   differs from the default, set `model_path` (below).
 - **The voice:** save `kokoro-v1.0.onnx` and `voices-v1.0.bin` from the kokoro-onnx releases as
-  `kokoro.onnx` and `voices.bin` in `~/.local/share/aurora/voice`. Whisper, which listens,
-  downloads itself the first time.
+  `kokoro.onnx` and `voices.bin` in `~/.local/share/aurora/voice`. Whisper, which
+  listens, downloads itself the first time.
+- **Quicker listening** (recommended for conversations; without it Whisper does the work, more slowly):
+
+  ```sh
+  cd ~/.local/share/aurora/voice && mkdir -p parakeet
+  curl -L https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2 | tar xj -C parakeet --strip-components=1
+  curl -Lo smart-turn.onnx https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx
+  ```
 
 The window is built on first start, and again whenever its source changes.
 
@@ -126,7 +142,8 @@ args = ["-ngl", "99", "-ot", '\.ffn_.*_exps\.=CPU']   # single quotes keep the b
     window/               Electron and three.js: scene.ts (3D core), hud.ts (dials), audio.ts, main.ts
     aurora/bridge.py      started by the window; messages over stdin and stdout, no port
     aurora/core.py        the chat, approvals, reminders and speech
-    aurora/voice.py       Kokoro speaks, Whisper listens, both on the CPU
+    aurora/voice.py       Kokoro speaks, Parakeet or Whisper writes down what you say, on the CPU
+    aurora/listen.py      the open microphone: her name, when you are done, when you interrupt
     aurora/abilities/     what Aurora can do: web, sandbox, desktop, artifacts, tasks
     aurora/tools.py       files and commands, with the read-only checks and approvals
     aurora/engine.py      runs `llama server` and streams its replies
@@ -144,12 +161,8 @@ cd window && npm run check
 node tests/offline.mjs                 # the window and the artifact sandbox, no model needed
 node tests/live.mjs a                  # voice, reminders, theories, with the real model
 node tests/live.mjs b                  # building an app, seeing the screen, crash recovery
+node tests/talk.mjs                    # her name and a conversation, on a speaker and mic of its own
 node tests/perf.mjs                    # frame times in each state
 ```
 
 They use throwaway data, never yours. `AURORA_DEBUG=1 aurora` prints the core's log.
-
-## Later
-
-Wake word ("Hey Aurora"): the microphone code is in `window/ui/audio.ts`; it needs a small
-always-on detector (openWakeWord fits) that calls the same `talk()`.
