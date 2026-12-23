@@ -1,0 +1,391 @@
+import { Scene, type Mood } from './scene'
+import { Sound } from './audio'
+import { $, h, markdown, when } from './dom'
+import { drawDials, drawWave, telemetry } from './hud'
+import { showArtifact } from './artifact'
+
+declare global { interface Window { aurora: { call(m: string, p?: any): Promise<{ result?: any; error?: string }>; open(u: string): void; save(n: string, t: string): Promise<string | false>; on(f: (e: string, d: any) => void): void }; jarvis: any } }
+
+// ---- talking to the core -----------------------------------------------------------------
+async function call(method: string, params: any = {}) {
+  const r = await window.aurora.call(method, params)
+  if (r.error) throw new Error(r.error)
+  return r.result
+}
+const go = (method: string, params: any = {}) => call(method, params).catch((e) => { notice(e.message, 'warn'); return undefined })
+
+const S = {
+  mood: 'booting' as Mood, note: '', settings: {} as any, voices: {} as Record<string, string>, view: '', open: '', chat: null as string | null, workspace: '', model: '', canSpeak: false,
+  tasks: [] as any[], reminders: [] as any[], ideas: [] as any[], artifacts: [] as any[], chats: [] as any[], memories: [] as string[],
+}
+const body = document.body
+const input = $<HTMLTextAreaElement>('#input'), log = $('#log'), caption = $('#caption')
+const sound = new Sound()
+let scene: Scene | null = null
+
+function notice(text: string, kind = '', stay = 7000) {
+  const el = h(`div.notice${kind ? '.' + kind : ''}`, {}, h('span', {}, text), h('button', { onclick: () => el.remove(), 'aria-label': 'Dismiss' }, '✕'))
+  $('#notices').append(el)
+  if (stay) setTimeout(() => el.remove(), stay)
+}
+
+// ---- mood --------------------------------------------------------------------------------------
+const WORDS: Record<Mood, string> = { booting: 'Starting', idle: 'Ready', listening: 'Listening', thinking: 'Thinking', working: 'Working', speaking: 'Speaking', offline: 'Offline' }
+const DOING: Record<string, string> = {
+  web_search: 'Searching the web', read_page: 'Reading a page', get_weather: 'Checking the weather', run_python: 'Running Python', open_app: 'Opening an app', open_link: 'Opening a link',
+  list_windows: 'Looking at your windows', focus_window: 'Switching window', media: 'Media', volume: 'Volume', system_status: 'Checking the system', look_at_screen: 'Looking at your screen',
+  add_task: 'Adding a task', list_tasks: 'Reading your tasks', update_task: 'Updating a task', set_reminder: 'Setting a reminder', reminders: 'Reminders', save_idea: 'Saving an idea', list_ideas: 'Reading the idea board',
+  update_idea: 'Updating an idea', create_artifact: 'Making an artifact', edit_artifact: 'Changing an artifact', list_artifacts: 'Reading artifacts', remember: 'Remembering', read_file: 'Reading a file',
+  get_time: 'Checking the time', run_command: 'Running a command', write_file: 'Writing a file', edit_file: 'Editing a file',
+}
+let thinkingOfText = false
+function mood() {
+  // What you hear and say comes before what the model is doing.
+  let m = S.mood
+  if (m !== 'offline' && m !== 'booting') m = sound.listening ? 'listening' : m === 'working' || m === 'thinking' ? m : sound.speaking ? 'speaking' : m
+  body.dataset.mood = m
+  body.classList.toggle('busy', ['thinking', 'working', 'speaking'].includes(S.mood) || sound.speaking)
+  if (scene) scene.mood = m
+  $('#mood').textContent = WORDS[m]
+  if (m === 'working') { if (!thinkingOfText) $('#doing').textContent = DOING[S.note] ?? S.note }
+  else if (m === 'offline') $('#doing').textContent = S.note.split('\n')[0]
+  else if (m === 'booting') $('#doing').textContent = S.note
+  else if (m === 'listening') $('#doing').textContent = 'Click the mic again, or let go of F2, when you are done'
+  else if (!thinkingOfText) $('#doing').textContent = ''
+  input.placeholder = m === 'offline' ? 'Aurora is offline' : m === 'booting' ? 'One moment' : MODES[mode].hint
+}
+
+// ---- conversation ---------------------------------------------------------------------------------
+type Live = { box: HTMLElement; text: HTMLElement | null; raw: string; thought: HTMLElement | null; steps: Map<string, HTMLDetailsElement>; drawn: number }
+let live: Live | null = null
+const atEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 60
+function keepEnd(fn: () => void) { const stick = atEnd(); fn(); if (stick) log.scrollTop = log.scrollHeight }
+
+function step(title: string, detail: string, cls: string) {
+  const el = h(`details.step${cls}`, {}, h('summary', {}, title), h('pre', {}, detail)) as HTMLDetailsElement
+  return el
+}
+function intro() {
+  const tries = ['What can you see on my screen?', 'Theory: I get more done before noon than after. How could we test that?', 'Build me a small app: a pomodoro timer with a glowing ring', 'Search the news for something in tech I should know, and tell me why it matters']
+  return h('div.intro', {}, h('p', {}, 'Ask a question, propose a theory, or start a project. A few to try:'), ...tries.map((t) => h('button', { onclick: () => send(t) }, t)))
+}
+function showChat(view: any) {
+  live = null
+  S.chat = view.id
+  log.replaceChildren()
+  if (!view.messages.length) log.append(intro())
+  for (const m of view.messages) {
+    if (m.role === 'user') { log.append(h('div.msg.user', {}, m.text)); continue }
+    const box = h('div.msg')
+    for (const t of m.tools) box.append(step(t.summary, t.output, t.ok ? '' : '.bad'))
+    const text = h('div.md')
+    markdown(text, m.text)
+    box.append(text)
+    log.append(box)
+  }
+  log.scrollTop = log.scrollHeight
+}
+function reply(): Live {
+  if (!live) {
+    live = { box: h('div.msg'), text: null, raw: '', thought: null, steps: new Map(), drawn: 0 }
+    keepEnd(() => log.append(live!.box))
+  }
+  return live
+}
+function drawText(force = false) {
+  if (!live?.text || (!force && performance.now() - live.drawn < 70)) return
+  live.drawn = performance.now()
+  keepEnd(() => markdown(live!.text!, live!.raw))
+}
+
+const MODES = {
+  ask: { name: 'Ask', hint: 'Ask Aurora anything', wrap: (t: string) => t },
+  theory: { name: 'Theory', hint: 'State your theory, and Aurora will try to break it', wrap: (t: string) => `I propose a theory. Test it properly, tell me how likely it is to be true, and save it to the idea board.\n\n${t}` },
+  project: { name: 'Project', hint: 'Describe a project you have in mind', wrap: (t: string) => `I have an idea for a new project. Shape it into a plan with me: goal, smallest useful version, risks and first three steps. Save it to the idea board.\n\n${t}` },
+}
+let mode: keyof typeof MODES = 'ask'
+function drawModes() {
+  $('.modes').replaceChildren(...Object.entries(MODES).map(([k, m]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(k === mode), onclick: () => { mode = k as any; drawModes(); mood(); input.focus() } }, m.name)))
+}
+async function send(text = input.value) {
+  text = text.trim()
+  if (!text) return
+  const full = MODES[mode].wrap(text)
+  sound.hush()
+  try { await call('send', { text: full }) } catch (e: any) { notice(e.message, 'warn'); return }
+  if (input.value.trim() === text) { input.value = ''; grow() }
+  if (mode !== 'ask') { mode = 'ask'; drawModes(); mood() }
+}
+function grow() { input.style.height = 'auto'; input.style.height = `${Math.min(180, input.scrollHeight)}px` }
+
+let capTimer = 0
+function say(text: string, hold = 0) {
+  caption.textContent = text
+  caption.classList.toggle('on', !!text && !S.view)
+  clearTimeout(capTimer)
+  if (hold) capTimer = window.setTimeout(() => caption.classList.remove('on'), hold)
+}
+sound.onLine = (t) => { say(t); mood() }
+sound.onQuiet = () => { say('', 1); mood() }
+
+// ---- microphone --------------------------------------------------------------------------------------
+let micBusy = false
+async function talk(on = !sound.listening) {
+  if (micBusy || on === sound.listening) return
+  micBusy = true
+  try {
+    if (on) {
+      if (S.mood === 'offline' || S.mood === 'booting') return
+      await call('stop')
+      sound.hush()
+      await sound.listen()
+      mood()
+    } else {
+      const pcm = await sound.finish()
+      mood()
+      if (!pcm) { notice('That was too short to hear. Hold F2, or click the mic, while you talk.'); return }
+      thinkingOfText = true
+      $('#doing').textContent = 'Working out what you said'
+      const text = await call('transcribe', { pcm })
+      thinkingOfText = false
+      if (text) { if (input.value.trim()) { input.value += ' ' + text; grow() } else await send(text) } else notice("I didn't catch any words.")
+    }
+  } catch (e: any) {
+    notice(e.name === 'NotAllowedError' || e.name === 'NotFoundError' ? 'No microphone is available.' : e.message, 'warn')
+  } finally { micBusy = thinkingOfText = false; mood() }
+}
+
+
+// ---- approvals ------------------------------------------------------------------------------------------
+function approval(card: any) {
+  const answer = (a: string) => go('answer', { id: card.id, answer: a, text: (el.querySelector('textarea') as HTMLTextAreaElement)?.value ?? '' })
+  let detail: HTMLElement
+  if (card.editable) detail = h('textarea', { value: card.detail, rows: Math.min(8, card.detail.split('\n').length + 1), 'aria-label': 'Command', spellcheck: false })
+  else {
+    detail = h('pre')
+    if (card.kind === 'change') for (const l of card.detail.split('\n')) detail.append(h(l[0] === '+' ? 'span.add' : l[0] === '-' ? 'span.del' : l[0] === '@' ? 'span.at' : 'span', {}, l + '\n'))
+    else detail.textContent = card.detail
+  }
+  const el = h('div.panel.ask', { id: `ask-${card.id}`, role: 'alertdialog', 'aria-label': card.title }, h('h2', {}, card.title),
+    card.danger && h('p.danger', {}, `Careful: this ${card.danger}.`), detail,
+    h('div.buttons', {}, h('button.btn.warn', { onclick: () => answer('once') }, 'Approve'), card.always && h('button.btn', { onclick: () => answer('always') }, 'Always allow'), h('button.btn', { onclick: () => answer('deny') }, 'Decline')))
+  $('#approvals').append(el)
+}
+
+// ---- side panels --------------------------------------------------------------------------------------------
+const drop = (what: string, id: string, name: string) => h('button.x', { 'aria-label': `Delete ${name}`, title: 'Delete', onclick: async (e: Event) => { e.stopPropagation(); if (confirm(`Delete “${name}”?`)) set(what, await go('remove', { what, id })) } }, '✕')
+function set(what: string, items: any) { if (items) { (S as any)[what] = items; draw(what) } }
+function draw(what: string) {
+  if (what === 'tasks') {
+    const order: any = { doing: 0, todo: 1, done: 2 }, list = [...S.tasks].sort((a, b) => order[a.status] - order[b.status] || (a.due || '9').localeCompare(b.due || '9'))
+    const left = list.filter((t) => t.status !== 'done').length
+    $('#tasks i').textContent = left ? `${left} open` : ''
+    $('#tasks ul').replaceChildren(...(list.length ? list.map((t) => h(`li.${t.status}`, {}, h('button.tick', { 'aria-label': `Mark “${t.title}” ${t.status === 'done' ? 'to do' : 'done'}`, onclick: async () => set('tasks', await go('update', { what: 'tasks', id: t.id, fields: { status: t.status === 'done' ? 'todo' : 'done' } })) }),
+      h('span', {}, h('b', {}, t.title), t.due && t.status !== 'done' && h(`small${new Date(t.due.length === 10 ? t.due + 'T23:59' : t.due) < new Date() ? '.late' : ''}`, {}, when(t.due))), drop('tasks', t.id, t.title))) : [h('li', { style: 'display:block' }, h('span.empty', {}, 'Nothing to do.'))]))
+  }
+  if (what === 'reminders') {
+    $('#reminders').hidden = !S.reminders.length
+    $('#reminders ul').replaceChildren(...S.reminders.slice(0, 4).map((r) => h('li', { style: 'grid-template-columns:1fr auto' }, h('span', {}, h('b', {}, r.text), h('small', {}, when(r.at))), drop('reminders', r.id, r.text))))
+  }
+  drawTabs()
+  if (VIEWS.some((v) => v.id === S.view && v.from === what) && !S.open) drawView()
+}
+const VIEWS = [
+  { id: '', name: 'Core', from: '' }, { id: 'artifacts', name: 'Artifacts', from: 'artifacts' }, { id: 'ideas', name: 'Ideas', from: 'ideas' },
+  { id: 'chats', name: 'History', from: 'chats' }, { id: 'memory', name: 'Memory', from: 'memories' }, { id: 'settings', name: 'Settings', from: '' },
+]
+function drawTabs() {
+  $('#tabs').replaceChildren(h('button.narrow', { 'aria-pressed': String(body.classList.contains('status')), onclick: () => { body.classList.toggle('status'); drawTabs() } }, 'Status'), ...VIEWS.map((v) => h('button', { 'aria-current': String(v.id === S.view), onclick: () => show(v.id) }, v.name, (v.id === 'artifacts' || v.id === 'ideas') && (S as any)[v.id].length > 0 && h('sup', {}, String((S as any)[v.id].length)))))
+}
+function show(view: string, open = '') {
+  S.view = view
+  S.open = open
+  if (scene) scene.dim = !!view
+  if (view) caption.classList.remove('on')
+  drawTabs()
+  drawView()
+}
+
+function top(title: string, ...buttons: (HTMLElement | false)[]) {
+  return h('h2', {}, title, h('span', {}, ...buttons, h('button.btn', { onclick: () => (S.open ? show(S.view) : show('')) }, S.open ? 'Back' : 'Close')))
+}
+let drawing = 0
+async function drawView() {
+  const box = $('#view'), me = ++drawing
+  box.hidden = !S.view
+  if (!S.view) return box.replaceChildren()
+  if (S.view === 'artifacts' && S.open) {
+    const art = await go('artifact', { id: S.open })
+    if (me !== drawing) return
+    if (!art) return show('artifacts')
+    const ext: any = { document: 'md', app: 'html', chart: 'json', diagram: 'mmd', image: 'svg', code: ({ python: 'py', javascript: 'js', typescript: 'ts', rust: 'rs', bash: 'sh' } as any)[art.language] ?? (art.language || 'txt') }
+    const holder = h('div.art'), source = h('button.btn', { onclick: () => { const raw = source.textContent === 'Source'; source.textContent = raw ? 'View' : 'Source'; raw ? (holder.className = 'art', holder.replaceChildren(h('pre', {}, art.content))) : showArtifact(holder, art, ask) } }, 'Source')
+    const ask = (problem: string) => { if (S.mood === 'idle') send(`The artifact “${art.title}” (${art.id}) has this problem: ${problem}. Fix it with edit_artifact.`) }
+    box.replaceChildren(top(art.title, h('small.tag', {}, `${art.kind} v${art.version}`), art.kind !== 'code' && source,
+      h('button.btn', { onclick: () => navigator.clipboard.writeText(art.content).then(() => notice('Copied.', '', 2000)) }, 'Copy'),
+      h('button.btn', { onclick: async () => { const f = await window.aurora.save(`${art.title.replace(/[^\w -]+/g, '').trim() || 'artifact'}.${ext[art.kind]}`, art.content); if (f) notice(`Saved to ${f}`) } }, 'Save')), holder)
+    showArtifact(holder, art, ask)
+  } else if (S.view === 'artifacts') {
+    box.replaceChildren(top('Artifacts'), h('div.scroll.cards', {}, ...(S.artifacts.length ? S.artifacts.map((a) => h('div.card', { tabIndex: 0, role: 'button', onclick: () => show('artifacts', a.id), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && show('artifacts', a.id) }, h('b', {}, a.title), h('p', {}, `${a.kind[0].toUpperCase()}${a.kind.slice(1)}, version ${a.version}`), h('small', {}, when(a.updated)), drop('artifacts', a.id, a.title)))
+      : [h('p.empty', {}, 'Nothing yet. Ask for a document, chart, diagram or small app and it appears here.')])))
+  } else if (S.view === 'ideas' && S.open) {
+    const i = S.ideas.find((x) => x.id === S.open)
+    if (!i) return show('ideas')
+    const notes = h('div.md')
+    markdown(notes, i.notes || '*No notes yet.*')
+    box.replaceChildren(top(i.title, h('button.btn.main', { onclick: () => { show(''); send(i.kind === 'theory' ? `Let's test my theory “${i.title}” (idea ${i.id}) further. Read it, find new evidence or run a simulation, then update it.` : `Let's move my project “${i.title}” (idea ${i.id}) forward. Read it, then add the next step as a task and tell me how to start.`) } }, i.kind === 'theory' ? 'Test it further' : 'Take the next step')),
+      h('div.scroll', {}, h('p', {}, h(`span.tag.${i.kind}`, {}, i.kind), ' ', h(`span.tag.${i.status}`, {}, i.status), i.confidence != null && `  ${i.confidence}% likely`), h('p', {}, i.summary), notes))
+  } else if (S.view === 'ideas') {
+    box.replaceChildren(top('Theories and projects'), h('div.scroll.cards', {}, ...(S.ideas.length ? [...S.ideas].reverse().map((i) => h('div.card', { tabIndex: 0, role: 'button', onclick: () => show('ideas', i.id), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && show('ideas', i.id) }, h('b', {}, i.title), h(`span.tag.${i.kind}`, {}, i.kind), ' ', h(`span.tag.${i.status}`, {}, i.status), h('p', {}, i.summary),
+      i.confidence != null && h('div.meter', { title: `${i.confidence}% likely` }, h('i', { style: `width:${i.confidence}%` })), drop('ideas', i.id, i.title))) : [h('p.empty', {}, 'Choose Theory or Project above the message box, then describe your idea.')])))
+  } else if (S.view === 'chats') {
+    box.replaceChildren(top('History'), h('div.scroll', {}, ...(S.chats.length ? S.chats.map((c) => h('div.rowitem', {}, h('button', { onclick: async () => { const v = await go('open_chat', { id: c.id }); if (v) { showChat(v); show('') } } }, c.title), h('small.tag', {}, c.id === S.chat ? 'open' : when(c.updated)), drop('chats', c.id, c.title))) : [h('p.empty', {}, 'No saved chats.')])))
+  } else if (S.view === 'memory') {
+    box.replaceChildren(top('What Aurora remembers about you'), h('div.scroll', {}, ...(S.memories.length ? S.memories.map((m) => h('div.rowitem', {}, h('span', {}, m), drop('memories', m, m))) : [h('p.empty', {}, 'Nothing yet. Say “remember that…” and approve it.')])))
+  } else {
+    const s = S.settings
+    const save = async (c: any) => { const r = await go('set', { changes: c }); if (r) S.settings = r; if ('place' in c) weather(); drawView() }
+    const toggle = (k: string) => h('button.switch', { role: 'switch', 'aria-checked': String(s[k]), 'aria-label': k, onclick: () => save({ [k]: !s[k] }) })
+    const row = (name: string, note: string, el: HTMLElement) => h('div.setting', {}, h('div', {}, name, h('small', {}, note)), el)
+    const pick = (k: string, from: Record<string, string>) => { const el = h('select', { 'aria-label': k, onchange: (e: any) => save({ [k]: e.target.value }) }, ...Object.entries(from).map(([v, t]) => h('option', { value: v }, t))) as HTMLSelectElement; el.value = s[k]; return el }
+    const text = (k: string, hint: string) => h('input', { value: s[k], placeholder: hint, 'aria-label': k, onchange: (e: any) => save({ [k]: e.target.value.trim() }) })
+    box.replaceChildren(top('Settings'), h('div.scroll', {},
+      row('Speak replies', S.canSpeak ? 'Read out on this computer' : 'The voice files are missing', toggle('voice')), row('Voice', 'Used from the next sentence', pick('voice_name', S.voices)),
+      row('Speaking speed', `${s.voice_speed}×`, h('input', { type: 'range', min: '0.7', max: '1.5', step: '0.01', value: String(s.voice_speed), 'aria-label': 'Speaking speed', onchange: (e: any) => save({ voice_speed: +e.target.value }) })),
+      row('Think before answering', 'Slower, better at hard questions. Reloads the model.', toggle('thinking')),
+      row('Project folder', 'Where files can be read freely, and changed when you approve', text('workspace', '')), row('Your town', 'For the weather panel', text('place', 'Not set')),
+      row('Graphics', 'Takes effect the next time you open Aurora', pick('quality', { high: 'High', light: 'Light' })),
+      row('Model', S.model, h('button.btn', { style: 'justify-self:start', onclick: () => go('reload') }, 'Reload'))))
+  }
+}
+async function weather() {
+  const w = await call('weather').catch(() => null)
+  $('#weather').hidden = !w
+  if (!w) return
+  $('#weather i').textContent = w.place.split(',')[0]
+  $('#weather div').replaceChildren(h('div.wx', {}, h('b', {}, `${Math.round(w.now.temp)}°`), h('span', {}, `${w.now.sky}, feels like ${Math.round(w.now.feels)}°. ${Math.round(w.days[0].low)}° to ${Math.round(w.days[0].high)}°, ${w.days[0].rain ?? 0}% rain`)))
+}
+let playing = ''
+function media(p: any) {
+  const key = JSON.stringify(p)
+  if (key === playing) return
+  playing = key
+  $('#media').hidden = !p?.title
+  if (!p?.title) return
+  $('#media b').textContent = p.title
+  $('#media span').textContent = p.artist || p.player
+  $('#media .buttons').replaceChildren(...[['previous', 'Back'], ['toggle', p.status === 'Playing' ? 'Pause' : 'Play'], ['next', 'Next']].map(([a, t]) => h('button.btn', { onclick: async () => media(await go('media', { action: a })) }, t)))
+}
+
+// ---- what the core tells us -------------------------------------------------------------------------------------
+const on: Record<string, (d: any) => void> = {
+  state(d) {
+    S.mood = d.state
+    S.note = d.note
+    if (d.state !== 'booting') body.classList.add('up')
+    if (d.state === 'offline') { notice(`Aurora is offline. ${d.note}\nUse Reload in Settings to start again.`, 'warn', 0); live = null }
+    mood()
+  },
+  telemetry(d) { telemetry(d); media(d.playing) },
+  sent(d) { live = null; $('.intro')?.remove(); if (!d.again) log.append(h('div.msg.user', {}, d.text)); else log.lastElementChild?.classList.contains('user') || log.lastElementChild?.remove(); log.scrollTop = log.scrollHeight },
+  thought(d) {
+    const l = reply()
+    if (!l.thought) { l.thought = h('details.step.thought', {}, h('summary', {}, 'Thinking'), h('pre')); l.box.append(l.thought) }
+    keepEnd(() => $('pre', l.thought!).append(d.text))
+  },
+  text(d) {
+    const l = reply()
+    if (!l.text) { l.text = h('div.md'); l.raw = ''; l.box.append(l.text) }
+    l.raw += d.text
+    drawText()
+    if (!S.settings.voice) say(l.raw.replace(/[*_`#]/g, '').split(/(?<=[.!?])\s+/).slice(-2).join(' ').slice(-170), 5000)
+  },
+  writing(d) {
+    thinkingOfText = true
+    $('#doing').textContent = `${DOING[d.name] ?? d.name}, ${d.size.toLocaleString()} characters`
+    if (d.name === 'create_artifact' || d.name === 'write_file') say(d.tail.replace(/\\n|\\t|\\"/g, ' ').replace(/\s+/g, ' ').slice(-110), 1500)
+  },
+  tool(d) {
+    thinkingOfText = false
+    drawText(true)
+    const l = reply()
+    let args = d.args
+    try { args = JSON.stringify(JSON.parse(d.args), null, 1).replace(/\\n/g, '\n') } catch {}
+    const el = step(DOING[d.name] ?? d.name, args, '.run')
+    l.steps.set(d.id, el)
+    l.text = null
+    keepEnd(() => l.box.append(el))
+  },
+  tool_done(d) {
+    const el = live?.steps.get(d.id)
+    if (!el) return
+    el.classList.remove('run')
+    el.classList.toggle('bad', !d.ok)
+    $('summary', el).textContent = d.summary
+    $('pre', el).textContent = d.output
+  },
+  turn_done(d) {
+    thinkingOfText = false
+    drawText(true)
+    if (d.error) keepEnd(() => reply().box.append(h('p.fail', {}, `That failed: ${d.error}`)))
+    else if (live && d.tps) keepEnd(() => live!.box.append(h('div.stats', {}, `${d.seconds} s, ${d.tokens} tokens at ${d.tps}/s`)))
+    live = null
+  },
+  audio(d) { sound.play(d.pcm, d.rate, d.text) },
+  hush() { sound.hush(); mood() },
+  approval, approval_done(d) { document.getElementById(`ask-${d.id}`)?.remove() },
+  changed(d) {
+    set(d.what, d.items)
+    if (d.what === 'chats') S.chat = d.id
+    if (d.what === 'artifacts' && d.id) { live?.box.append(h('div.step', {}, h('button', { onclick: () => show('artifacts', d.id) }, `Open “${d.items.find((x: any) => x.id === d.id)?.title ?? 'artifact'}”`))); show('artifacts', d.id) }
+  },
+  reminder(d) { notice(`${d.late ? 'Missed: ' : ''}${d.text}`, 'ring', 0) },
+  notice(d) { notice(d.text, d.level) },
+  talk() { talk() },
+}
+window.aurora.on((e, d) => on[e]?.(d))
+
+// ---- input ----------------------------------------------------------------------------------------------------------
+const halt = () => { sound.hush(); go('stop') }
+$('#composer').addEventListener('submit', (e) => { e.preventDefault(); if (body.classList.contains('busy') && !input.value.trim()) halt(); else send() })
+input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send() } })
+input.addEventListener('input', grow)
+$('#mic').addEventListener('click', () => talk())
+$('#fresh').addEventListener('click', async () => { const v = await go('new_chat'); if (v) showChat(v); input.focus() })
+$('#again').addEventListener('click', () => go('regenerate'))
+$('#tasks form').addEventListener('submit', async (e) => { e.preventDefault(); const i = $<HTMLInputElement>('#tasks input'); if (i.value.trim()) { set('tasks', await go('add_task', { title: i.value.trim() })); i.value = '' } })
+addEventListener('keydown', (e) => {
+  if (e.key === 'F2' && !e.repeat) talk(true)
+  if (e.key === 'Escape') { if (body.classList.contains('busy')) halt(); else if (sound.listening) sound.finish().then(mood); else if (S.view) S.open ? show(S.view) : show('') }
+  if (e.ctrlKey && /^[1-6]$/.test(e.key)) { e.preventDefault(); show(VIEWS[+e.key - 1].id) }
+  if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test((e.target as Element).tagName)) { e.preventDefault(); input.focus() }
+})
+addEventListener('keyup', async (e) => { if (e.key === 'F2') { while (micBusy) await new Promise((r) => setTimeout(r, 30)); talk(false) } })
+document.addEventListener('click', (e) => { const a = (e.target as Element).closest?.('a'); if (a) { e.preventDefault(); if (/^https?:/.test(a.href)) window.aurora.open(a.href) } })
+
+function clock() { const d = new Date(); $('#time').textContent = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); $('#date').textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) }
+clock()
+setInterval(clock, 1000)
+setInterval(weather, 20 * 60_000)
+
+// ---- start --------------------------------------------------------------------------------------------------------------
+async function start() {
+  const d = await call('hello')
+  Object.assign(S, { settings: d.settings, voices: d.voices, canSpeak: d.can_speak, workspace: d.workspace, model: d.model, tasks: d.tasks, reminders: d.reminders, ideas: d.ideas, artifacts: d.artifacts, chats: d.chats, memories: d.memories })
+  scene = new Scene($('#scene') as HTMLCanvasElement, $('#stage'), S.settings.quality === 'high')
+  scene.onFrame.push((dt) => {
+    const { wave, level } = sound.read()
+    scene!.level = level
+    drawDials(dt)
+    if (sound.listening) drawWave($('#wave') as HTMLCanvasElement, wave)
+  })
+  $('#model').textContent = `${d.model.replace(/-Q\d.*$/, '')}, on this computer`
+  drawModes()
+  showChat(d.chat)
+  for (const w of ['tasks', 'reminders']) draw(w)
+  d.waiting.forEach(approval)
+  on.state({ state: d.state, note: d.note })
+  weather()
+  window.jarvis = { S, scene, show, sound, on }
+}
+start().catch((e) => notice(`Aurora could not start: ${e.message}`, 'warn', 0))

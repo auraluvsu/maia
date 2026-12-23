@@ -1,0 +1,213 @@
+"""The core with Aurora's fake llama server standing in for the model."""
+
+import asyncio
+import dataclasses
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from aurora.config import Config
+from aurora.engine import ToolCall, ToolDone
+from jarvis_core.core import Core
+from jarvis_core.voice import Sentences, speakable
+
+
+class Model:
+    """Stands in for the engine: plays back a scripted reply."""
+
+    ready, exit_reason, last_timings, on_exit = True, None, None, None
+    system_prompt, history = "", ""
+
+    def __init__(self):
+        self.script, self.messages, self.asked, self.interrupted = [], [], [], 0
+
+    async def start(self): ...
+    async def stop(self): ...
+    async def interrupt(self): self.interrupted += 1
+    async def clear(self): self.messages, self.history = [], ""
+    async def oneshot(self, *a): return "The user said hello."
+
+    def ask(self, text):
+        self.asked.append(text)
+        self.messages.append({"role": "user", "content": text})
+        return self.play()
+
+    regenerate = lambda self: self.play()
+
+    async def play(self):
+        for piece in self.script:
+            if isinstance(piece, ToolCall):
+                yield piece
+                r = await self.tool_runner(piece)
+                yield ToolDone(piece, r.summary, r.output, r.ok)
+            elif isinstance(piece, float):
+                await asyncio.sleep(piece)
+            else:
+                yield piece
+
+
+@pytest.fixture
+async def core(tmp_path):
+    cfg = Config(model_path=str(tmp_path / "m.gguf"), chats_path=str(tmp_path / "chats"), memory_path=str(tmp_path / "m.md"),
+                 about_path=str(tmp_path / "a.md"), permissions_path=str(tmp_path / "p.json"))
+    seen = []
+    c = Core(lambda e, d: seen.append((e, d)), data_dir=tmp_path / "data", settings_path=tmp_path / "s.json", config=cfg)
+    (tmp_path / "work").mkdir()
+    c.ws.root = tmp_path / "work"
+    runner, c.engine = c.engine.tool_runner, Model()
+    c.engine.tool_runner = runner
+    c.settings["voice"] = False
+    c.seen = seen
+    yield c
+    await c.stop()
+
+
+def events(core, name):
+    return [d for e, d in core.seen if e == name]
+
+
+async def until(test, seconds=3):
+    async with asyncio.timeout(seconds):
+        while not test():
+            await asyncio.sleep(0.005)
+
+
+async def test_a_reply_streams_and_is_saved(core):
+    core.engine.script = ["[Start thinking]\n", "hmm", "\n[End thinking]\n\n", "Hel", "lo."]
+    await core.do_send("hi")
+    await core.turn
+    assert "".join(d["text"] for d in events(core, "text")) == "Hello."
+    assert events(core, "thought")[0]["text"] == "hmm"
+    assert core.turns == [("user", "hi"), ("assistant", "Hello.")]
+    assert core.chats.all()[0].messages == core.turns
+    assert core.state == "idle"
+
+
+async def test_a_change_waits_for_approval(core):
+    core.engine.script = [ToolCall("1", "write_file", '{"path": "a.txt", "content": "x"}'), "Done."]
+    for answer, exists in (("deny", False), ("once", True)):
+        core.seen.clear()
+        await core.do_send("write it")
+        await until(lambda: events(core, "approval"))
+        assert not (core.ws.root / "a.txt").exists()
+        card = events(core, "approval")[0]
+        assert "+x" in card["detail"]
+        assert await core.do_answer(card["id"], answer)
+        await core.turn
+        assert (core.ws.root / "a.txt").exists() is exists
+
+
+async def test_risky_commands_never_get_always(core):
+    core.engine.script = [ToolCall("1", "run_command", '{"command": "rm -rf stuff"}')]
+    await core.do_send("clean")
+    await until(lambda: events(core, "approval"))
+    card = events(core, "approval")[0]
+    assert card["danger"] and not card["always"]
+    await core.do_answer(card["id"], "deny")
+    await core.turn
+    assert not events(core, "tool_done")[0]["ok"]
+
+
+async def test_stop_declines_what_is_waiting(core):
+    core.engine.script = [ToolCall("1", "write_file", '{"path": "a.txt", "content": "x"}'), "never"]
+    await core.do_send("write")
+    await until(lambda: events(core, "approval"))
+    await core.do_stop()
+    assert not (core.ws.root / "a.txt").exists() and core.waiting == {} and core.state == "idle"
+
+
+async def test_a_new_message_replaces_the_running_reply(core):
+    core.engine.script = ["one ", 5.0, "two"]
+    await core.do_send("first")
+    await until(lambda: events(core, "text"))
+    core.engine.script = ["fine"]
+    await core.do_send("second")
+    await core.turn
+    assert core.turns == [("user", "first"), ("assistant", "one "), ("user", "second"), ("assistant", "fine")]
+
+
+async def test_new_chat_and_reopening(core):
+    core.engine.script = ["Hello."]
+    await core.do_send("remember the milk")
+    await core.turn
+    old = core.chat.id
+    await core.do_new_chat()
+    assert core.turns == [] and core.chat is None
+    view = await core.do_open_chat(old)
+    assert [m["text"] for m in view["messages"]] == ["remember the milk", "Hello."]
+    assert "remember the milk" in core.engine.history
+    with pytest.raises(ValueError):
+        await core.do_open_chat("../../etc/passwd")
+
+
+async def test_links_you_give_are_trusted_but_not_the_models(core):
+    core.engine.script = ["ok https://made.up/by-model"]
+    await core.do_send("see https://example.com/a")
+    await core.turn
+    assert "https://example.com/a" in core.can.seen and "https://made.up/by-model" not in core.can.seen
+
+
+async def test_a_claim_without_a_tool_is_sent_back(core):
+    replies = [["I've added a task to water the plants."], [ToolCall("1", "add_task", '{"title": "Water"}'), "Now it is there."]]
+    ask = core.engine.ask
+
+    def scripted(text):
+        core.engine.script = replies.pop(0)
+        return ask(text)
+    core.engine.ask = scripted
+    await core.do_send("add a task to water the plants")
+    await core.turn
+    assert [t["title"] for t in core.can.tasks.all()] == ["Water"] and not events(core, "notice")
+    replies[:] = [["Done, I opened it."], ["Sure."]]
+    await core.do_send("open it")
+    await core.turn
+    assert "nothing was changed" in events(core, "notice")[0]["text"]
+    assert core.turns[-1] == ("assistant", "Done, I opened it.")
+
+
+@pytest.mark.parametrize("text,claim", [
+    ("I've added it.", True), ("I'll set the volume.", True), ("Done.", True), ("I'm capturing that.", True),
+    ("I think you should add a test.", False), ("I would open with e4.", False), ("Tea was created in China.", False)])
+def test_what_counts_as_a_claim(text, claim):
+    from jarvis_core.core import CLAIM
+    assert bool(CLAIM.search(text)) is claim
+
+
+async def test_reminders_ring_once(core):
+    core.can.reminders.add(text="tea", at=(datetime.now() - timedelta(seconds=1)).isoformat(), fired=False)
+    import jarvis_core.core as module
+    told = []
+
+    async def notify(*a): told.append(a)
+    old, module.desktop.notify = module.desktop.notify, notify
+    try:
+        core.job(core._ring())
+        await until(lambda: told)
+        await asyncio.sleep(1.2)
+    finally:
+        module.desktop.notify = old
+    assert len(events(core, "reminder")) == 1 == len(told)
+
+
+async def test_settings(core, tmp_path):
+    assert (await core.do_set({"voice_speed": 9}))["voice_speed"] == 1.6
+    for bad in ({"nope": 1}, {"voice": "yes"}, {"workspace": "/no/such"}):
+        with pytest.raises(ValueError):
+            await core.do_set(bad)
+
+
+async def test_only_listed_requests(core):
+    with pytest.raises(ValueError):
+        await core.handle("stop_", {})
+    with pytest.raises(ValueError):
+        await core.do_update("ideas", "x", {"id": "y"})
+
+
+def test_speech_text():
+    s, out = Sentences(), []
+    for ch in "Hello there, sir. It is 3.5 degrees.\n```py\nx. y\n```\n- A **bold** item":
+        out += s.feed(ch)
+    assert out + s.feed("", final=True) == ["Hello there, sir.", "It is 3.5 degrees.", "A bold item"]
+    assert speakable("| a | b |\n[docs](http://x)") == "docs"
