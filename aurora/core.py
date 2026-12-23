@@ -16,18 +16,18 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from aurora import history
-from aurora.abilities import Abilities, desktop, system_prompt as abilities_prompt
-from aurora.abilities import web
-from aurora.abilities.store import DATA_DIR, write_json
-from aurora.chats import Chat, ChatStore
-from aurora.config import load_config
-from aurora.engine import EngineError, LlamaServer, ToolCall, ToolDone
-from aurora.memory import (SUMMARY_PROMPT, AboutSource, ChatSummarySource, FactsSource,
+from . import history
+from .abilities import Abilities, desktop, system_prompt as abilities_prompt
+from .abilities import web
+from .abilities.store import DATA_DIR, write_json
+from .chats import Chat, ChatStore
+from .config import load_config
+from .engine import EngineError, LlamaServer, ToolCall, ToolDone
+from .memory import (SUMMARY_PROMPT, AboutSource, ChatSummarySource, FactsSource,
                            MemoryStore, compose_system_prompt, parse_summary)
-from aurora.permissions import Permissions
-from aurora.thinking import parse_reply
-from aurora.tools import Workspace
+from .permissions import Permissions
+from .thinking import parse_reply
+from .tools import Workspace
 
 from .voice import VOICES, Sentences, Voice, joined, take
 
@@ -406,7 +406,7 @@ class Core:
                 raw = await self.engine.oneshot(SUMMARY_PROMPT.format(chat=text), "Summary:")
                 self.chats.set_summary(chat.id, parse_summary(raw), len(chat.messages))
             except (EngineError, OSError):
-                pass  # the terminal app tries again too
+                pass  # tried again at the next start
 
     # ---- requests from the window -----------------------------------------------------------------------
     def _list(self, what: str) -> list:

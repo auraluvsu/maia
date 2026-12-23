@@ -10,7 +10,7 @@ let hits = 0
 const spy = createServer((q, r) => { hits++; r.end('x') }).listen(0, '127.0.0.1')
 await new Promise((r) => spy.once('listening', r))
 const url = `http://127.0.0.1:${spy.address().port}/`
-const data = (process.env.JARVIS_DATA = mkdtempSync(path.join(tmpdir(), 'jarvis-off-')))
+const data = (process.env.AURORA_DATA = mkdtempSync(path.join(tmpdir(), 'jarvis-off-')))
 mkdirSync(`${data}/artifacts`, { recursive: true })
 const evil = `<!doctype html><body><p id=p>app</p><canvas id=c></canvas><script>
 const out={};const t=(n,f)=>{try{out[n]=f()}catch(e){out[n]='blocked'}};
@@ -32,7 +32,7 @@ const arts = {
 }
 for (const [id, [kind, content]] of Object.entries(arts)) writeFileSync(`${data}/artifacts/${id}.json`, JSON.stringify({ id, title: `${kind} ${id}`, kind, language: '', content, version: 1, created: '2026-01-01T00:00:00', updated: '2026-01-01T00:00:00', history: [] }))
 writeFileSync(`${data}/ideas.json`, JSON.stringify([{ id: 'i1', title: 'Naps work', kind: 'theory', summary: 'S', notes: 'N', confidence: 60, status: 'open', created: '2026-01-01T00:00:00', updated: '2026-01-01T00:00:00' }]))
-const t = await launch({ JARVIS_NO_MODEL: '1' }), { page, app } = t
+const t = await launch({ AURORA_NO_MODEL: '1' }), { page, app } = t
 const open = async (id) => { await page.evaluate((id) => jarvis.show('artifacts', id), id); await page.waitForTimeout(700) }
 try {
   await t.mood('offline')

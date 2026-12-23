@@ -12,8 +12,7 @@ import os
 import sys
 from pathlib import Path
 
-from aurora.config import load_config
-
+from .config import load_config
 from .core import Core
 
 
@@ -29,12 +28,12 @@ async def main() -> None:
             pass
 
     options = {}
-    if away := os.environ.get("JARVIS_DATA"):  # for tests: keep everything in another folder
+    if away := os.environ.get("AURORA_DATA"):  # for tests: keep everything in another folder
         away = Path(away)
         config = dataclasses.replace(
             load_config(), chats_path=str(away / "chats"), memory_path=str(away / "memories.md"),
             about_path=str(away / "about.md"), permissions_path=str(away / "permissions.json"))
-        if os.environ.get("JARVIS_NO_MODEL"):
+        if os.environ.get("AURORA_NO_MODEL"):
             config.cli_bin = "no-model"
         options = {"data_dir": away, "settings_path": away / "jarvis.json", "config": config}
     core = Core(lambda event, data: write({"event": event, "data": data}), **options)

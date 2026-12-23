@@ -26,13 +26,13 @@ DEFAULT_PATH = Path.home() / ".local" / "share" / "aurora" / "memories.md"
 # Free-form Markdown the user writes about themselves (see AboutSource).
 ABOUT_PATH = DEFAULT_PATH.with_name("about-me.md")
 MAX_FACT_CHARS = 200
-# How many facts /learn may suggest (the `learn_max` setting): 5 unless set, never over 10.
+# How many facts may be suggested: 5 unless set, never over 10.
 DEFAULT_SUGGESTIONS = 5
 MAX_SUGGESTIONS = 10
 
 
 def learn_limit(value: object) -> int:
-    """``learn_max`` as a usable count: a whole number from 1 to MAX_SUGGESTIONS.
+    """``value`` as a usable count: a whole number from 1 to MAX_SUGGESTIONS.
 
     Out-of-range numbers are clamped; anything that isn't a whole number gives the default.
     """

@@ -24,6 +24,6 @@
   "scripts": {
     "build": "vite build",
     "check": "tsc -p .",
-    "start": "./jarvis"
+    "start": "electron ."
   }
 }

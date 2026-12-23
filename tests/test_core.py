@@ -10,8 +10,8 @@ import pytest
 
 from aurora.config import Config
 from aurora.engine import ToolCall, ToolDone
-from jarvis_core.core import Core
-from jarvis_core.voice import Sentences, joined, speakable, take
+from aurora.core import Core
+from aurora.voice import Sentences, joined, speakable, take
 
 
 class Model:
@@ -171,13 +171,13 @@ async def test_a_claim_without_a_tool_is_sent_back(core):
     ("I've added it.", True), ("I'll set the volume.", True), ("Done.", True), ("I'm capturing that.", True),
     ("I think you should add a test.", False), ("I would open with e4.", False), ("Tea was created in China.", False)])
 def test_what_counts_as_a_claim(text, claim):
-    from jarvis_core.core import CLAIM
+    from aurora.core import CLAIM
     assert bool(CLAIM.search(text)) is claim
 
 
 async def test_reminders_ring_once(core):
     core.can.reminders.add(text="tea", at=(datetime.now() - timedelta(seconds=1)).isoformat(), fired=False)
-    import jarvis_core.core as module
+    import aurora.core as module
     told = []
 
     async def notify(*a): told.append(a)

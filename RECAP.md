@@ -1,5 +1,8 @@
 # Aurora: session recap
 
+> **Historical.** This describes the terminal app, which the window replaced in December 2026.
+> See the README for how Aurora works now.
+
 Status as of 2026-11-15. Branch `master`, slash commands, suggestions and memory done, 108 tests passing.
 See `README.md` for architecture, config and the full roadmap.
 

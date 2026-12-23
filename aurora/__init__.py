@@ -1,1 +1,1 @@
-"""Aurora: a TUI for a local llama-server."""
+"""Aurora: a local AI with a voice, tools and a window of its own."""

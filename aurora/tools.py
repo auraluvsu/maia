@@ -583,7 +583,7 @@ Review = Callable[[Path, str, bool], Awaitable[bool]]
 
 @dataclass
 class Change:
-    """A file the model changed in this chat, for /changes."""
+    """A file the model changed in this chat."""
 
     path: str  # relative to the project folder
     added: int = 0

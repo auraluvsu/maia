@@ -33,7 +33,7 @@ class Config:
     max_tokens: int | None = None
     # "auto" follows the model's template; "on"/"off" force thinking on or off.
     reasoning: str = "off"
-    # Names for models, for /model: `small = "~/m/small.gguf"`, or a table with flags for
+    # Names for models: `small = "~/m/small.gguf"`, or a table with flags for
     # that model only: [models.qwen] path = "...", args = ["--cpu-moe"]. See README.
     models: dict[str, str | dict] = field(default_factory=dict)
     # Folders to look for .gguf models in, besides the Hugging Face and llama.cpp caches.
@@ -43,34 +43,18 @@ class Config:
     context_size: int = 32768
     # Keep that working memory in system RAM instead of VRAM (-nkvo): slower, smaller.
     low_vram: bool = False
-    # What the model's tools may do: "off"; "read" (read files and run read-only commands
-    # in the folder Aurora was started in); or "all" (also any other command, each one
-    # only after you approve it). See README.
-    tools: str = "read"
     # Seconds a command may run before it is stopped.
     tool_timeout: float = 30.0
     # Folders outside that one the tools may read, added when you answer "always".
     permissions_path: str = field(default_factory=lambda: str(_permissions.DEFAULT_PATH))
     # Extra flags passed straight to `llama server`, e.g. ["-ngl", "99"]
     cli_args: list[str] = field(default_factory=list)
-    # Accessibility: no grey text, clear focus borders, the state in words in the
-    # status line. See README.
-    high_contrast: bool = False
-    # Ring the terminal bell when a reply finishes or fails (not when you stop it).
-    bell_on_reply: bool = False
-    # A quiet line under each reply: speed, approximate tokens, time.
-    show_stats: bool = True
-    # The collapsible "Thinking…" block above a reply. When false the model still thinks
-    # (see `reasoning`), shown as one quiet line instead.
-    show_thinking: bool = True
     # Long-term memory: facts about you, added to the system prompt at start-up.
     memory: bool = True
     memory_path: str = field(default_factory=lambda: str(_memory.DEFAULT_PATH))
-    # Free-form Markdown about you, given to the model as written (edit it with /about).
+    # Free-form Markdown about you, given to the model as written.
     about_path: str = field(default_factory=lambda: str(_memory.ABOUT_PATH))
     memory_budget_chars: int = 1200  # most the facts may add to the system prompt
-    # How many facts /learn may suggest at once: 1 to 10.
-    learn_max: int = _memory.DEFAULT_SUGGESTIONS
     # Summarize finished chats (in the background) and give recent summaries to the
     # model in later chats, within their own share of the system prompt.
     chat_summaries: bool = True
@@ -78,8 +62,7 @@ class Config:
     # Save every conversation (as JSON, one file per chat) so it can be resumed later.
     save_chats: bool = True
     chats_path: str = field(default_factory=lambda: str(_chats.DEFAULT_DIR))
-    # After a reload, give the model the chat so far (newest messages, up to this size).
-    restore_history: bool = True
+    # Most of the chat so far to give the model after a reload (the newest part).
     history_budget_chars: int = 6000
 
 
@@ -95,7 +78,7 @@ def load_config(path: Path = CONFIG_PATH) -> Config:
     return cfg
 
 
-# ---- writing settings back (the /settings screen's Save) ----------------------
+# ---- writing settings back -----------------------------------------------
 def toml_value(value: object) -> str:
     """A scalar as TOML. JSON's string escapes are valid in a TOML basic string."""
     if isinstance(value, bool):
@@ -175,13 +158,13 @@ def update_config_file(path: Path, changes: dict[str, object | None]) -> None:
         raise
 
 
-# ---- settings changed from inside the app (/temp, /reasoning, /model) --------
+# ---- settings given as text ----------------------------------------------
 REASONING_MODES = ("auto", "on", "off")
 TEMPERATURE_RANGE = (0.0, 2.0)
 
 
 def parse_temperature(text: str) -> float:
-    """``/temp`` input: a number in range."""
+    """A number in range."""
     text = text.strip().lower()
     try:
         value = float(text)
@@ -201,13 +184,13 @@ def parse_reasoning(text: str) -> str:
 
 
 def model_catalog(cfg: Config) -> list[_models.Model]:
-    """Every model /model can switch to: named ones first, then those found on disk."""
+    """Every model there is: named ones first, then those found on disk."""
     dirs = _models.default_dirs() + [Path(os.path.expanduser(d)) for d in cfg.model_dirs]
     return _models.catalog(cfg.models, dirs)
 
 
 def resolve_model(text: str, known: list[_models.Model]) -> _models.Model:
-    """``/model`` input: a model's name (any case) or a path to an existing .gguf file.
+    """A model's name (any case) or a path to an existing .gguf file.
 
     A path keeps ``~`` as given, so it reads well; raises ValueError otherwise.
     """
@@ -216,7 +199,7 @@ def resolve_model(text: str, known: list[_models.Model]) -> _models.Model:
         return found
     full = os.path.expanduser(text)
     if not os.path.isfile(full):
-        raise ValueError(f"no model called {text!r} (/model lists them)")
+        raise ValueError(f"no model called {text!r}")
     if not full.endswith(".gguf"):
         raise ValueError(f"not a .gguf file: {text}")
     return _models.Model(model_label(text, {}), text)

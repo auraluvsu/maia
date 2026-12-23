@@ -1,6 +1,6 @@
 """Turning the on-screen chat back into text the model can be given again.
 
-After a reload or ``/resume`` the model is given the conversation back as a transcript,
+After a reload, or on opening a saved chat, the model is given the conversation back as a transcript,
 built here, placed after its system prompt as background. Pure text handling, no UI and
 no process control.
 """

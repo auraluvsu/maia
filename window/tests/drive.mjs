@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 export const ROOT = path.join(import.meta.dirname, '..')
 export async function launch(env = {}, args = []) {
-  const data = process.env.JARVIS_DATA || mkdtempSync(path.join(tmpdir(), 'jarvis-test-'))
-  const app = await _electron.launch({ executablePath: path.join(ROOT, 'node_modules/electron/dist/electron'), args: [ROOT, `--user-data-dir=${data}/profile`, ...args], env: { ...process.env, JARVIS_DATA: data, ...env } })
-  app.process().stderr.on('data', (d) => process.env.JARVIS_DEBUG && process.stderr.write(d))
+  const data = process.env.AURORA_DATA || mkdtempSync(path.join(tmpdir(), 'jarvis-test-'))
+  const app = await _electron.launch({ executablePath: path.join(ROOT, 'node_modules/electron/dist/electron'), args: [ROOT, `--user-data-dir=${data}/profile`, ...args], env: { ...process.env, AURORA_DATA: data, ...env } })
+  app.process().stderr.on('data', (d) => process.env.AURORA_DEBUG && process.stderr.write(d))
   const page = await app.firstWindow()
   page.setDefaultTimeout(9000)
   const errors = []

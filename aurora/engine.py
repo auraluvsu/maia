@@ -76,6 +76,11 @@ def server_program(cfg: Config) -> list[str]:
     return [os.path.join(head, name.replace("llama-cli", "llama-server"))]
 
 
+# The context at 8 bits instead of 16: 544 MB instead of 1 GB for Qwen3.5 9B at 32k. Measured on
+# that model, the answers change no more than they do with another batch size. Needs flash attention.
+CACHE_ARGS = ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"]
+
+
 def build_command(cfg: Config, socket_path: str) -> list[str]:
     """The server's command line. Per-message settings (temperature, length) go with
     each request instead. ``cli_args`` come next, then the loaded model's own ``args``
@@ -85,6 +90,7 @@ def build_command(cfg: Config, socket_path: str) -> list[str]:
     cmd += ["-np", str(SLOTS), "-kvu"]  # the slots share one context pool
     if cfg.context_size:
         cmd += ["-c", str(cfg.context_size)]
+    cmd += CACHE_ARGS
     if cfg.low_vram:
         cmd.append("-nkvo")  # the context lives in system RAM instead of VRAM
     if cfg.reasoning:

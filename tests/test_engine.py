@@ -24,7 +24,7 @@ from aurora.engine import (
     sse_data,
 )
 from aurora.history import build as build_history
-from test_slash import Env
+from fake_env import Env
 
 
 async def collect(eng, text):
@@ -35,7 +35,7 @@ async def collect(eng, text):
 async def env(tmp_path):
     env = Env(tmp_path)
     yield env
-    await env.app.engine.stop()
+    await env.engine.stop()
 
 
 # ---- the command line --------------------------------------------------------
@@ -49,6 +49,7 @@ def test_build_command_starts_a_private_server():
     assert cmd[cmd.index("-c") + 1] == "32768"
     assert cmd[cmd.index("-np") + 1] == "2" and "-kvu" in cmd
     assert "-nkvo" not in cmd
+    assert " ".join(cmd).count("-fa on -ctk q8_0 -ctv q8_0") == 1
 
 
 def test_build_command_options():
@@ -58,6 +59,7 @@ def test_build_command_options():
     assert "-c" not in cmd  # 0: the model's own maximum
     assert "-nkvo" in cmd
     assert cmd[cmd.index("-rea") + 1] == "off"
+    assert cmd.index("-ctk") < cmd.index("-ngl")
     assert cmd[-2:] == ["-ngl", "20"]  # last, so they can override anything
 
 
@@ -94,7 +96,7 @@ def test_parse_timings():
 
 # ---- chat --------------------------------------------------------------------
 async def test_streams_a_reply_with_timings(env):
-    eng = env.app.engine
+    eng = env.engine
     await eng.start()
     assert eng.ready
     assert await collect(eng, "hello") == "first:hello"
@@ -108,7 +110,7 @@ async def test_streams_a_reply_with_timings(env):
 
 
 async def test_each_request_carries_the_whole_conversation(env):
-    eng = env.app.engine
+    eng = env.engine
     eng.system_prompt = "SYS"
     await eng.start()
     await collect(eng, "one")
@@ -121,7 +123,7 @@ async def test_each_request_carries_the_whole_conversation(env):
 
 
 async def test_settings_go_with_each_request(env):
-    eng = env.app.engine
+    eng = env.engine
     eng.cfg.temperature = 0.3
     eng.cfg.max_tokens = 50
     await eng.start()
@@ -131,7 +133,7 @@ async def test_settings_go_with_each_request(env):
 
 
 async def test_the_system_prompt_is_read_at_start(env):
-    eng = env.app.engine
+    eng = env.engine
     eng.system_prompt = "You are Aurora."
     await eng.start()
     (n, prime), = env.requests()
@@ -141,12 +143,12 @@ async def test_the_system_prompt_is_read_at_start(env):
 
 
 async def test_no_system_prompt_means_nothing_to_read(env):
-    await env.app.engine.start()
+    await env.engine.start()
     assert env.requests() == []
 
 
 async def test_regenerate_replaces_the_last_reply(env):
-    eng = env.app.engine
+    eng = env.engine
     await eng.start()
     await collect(eng, "hello")
     assert "".join([p async for p in eng.regenerate()]) == "again:hello"
@@ -155,7 +157,7 @@ async def test_regenerate_replaces_the_last_reply(env):
 
 
 async def test_stopping_a_reply_stops_the_server_and_keeps_what_came(env):
-    eng = env.app.engine
+    eng = env.engine
     await eng.start()
     agen = eng.ask("slow one")
     pieces = []
@@ -171,7 +173,7 @@ async def test_stopping_a_reply_stops_the_server_and_keeps_what_came(env):
 
 
 async def test_a_failed_turn_does_not_leave_two_user_messages(env):
-    eng = env.app.engine
+    eng = env.engine
     await eng.start()
     eng.messages.append({"role": "user", "content": "lost"})  # its reply never came
     await collect(eng, "again")
@@ -179,7 +181,7 @@ async def test_a_failed_turn_does_not_leave_two_user_messages(env):
 
 
 async def test_thinking_streams_between_markers(env):
-    eng = env.app.engine
+    eng = env.engine
     await eng.start()
     env._file(".gate").write_text("go")
     out = await collect(eng, "think:x")
@@ -188,7 +190,7 @@ async def test_thinking_streams_between_markers(env):
 
 
 async def test_clear_forgets_the_conversation_and_history(env):
-    eng = env.app.engine
+    eng = env.engine
     await eng.start()
     await eng.load_text("old talk")
     await collect(eng, "hi")
@@ -200,7 +202,7 @@ async def test_clear_forgets_the_conversation_and_history(env):
 
 
 async def test_a_conversation_too_long_for_the_context_drops_its_oldest_part(env):
-    eng = env.app.engine
+    eng = env.engine
     eng.cfg.context_size = 60  # characters, for the fake
     await eng.start()
     await eng.load_text("x" * 20)
@@ -214,7 +216,7 @@ async def test_a_conversation_too_long_for_the_context_drops_its_oldest_part(env
 
 
 async def test_a_message_too_long_on_its_own_is_an_error(env):
-    eng = env.app.engine
+    eng = env.engine
     eng.cfg.context_size = 10
     await eng.start()
     with pytest.raises(EngineError, match="refused the request"):
@@ -223,7 +225,7 @@ async def test_a_message_too_long_on_its_own_is_an_error(env):
 
 # ---- giving history back -----------------------------------------------------
 async def test_restart_gives_history_back(env):
-    eng = env.app.engine
+    eng = env.engine
     await eng.start()
     restored = build_history([("user", "hi"), ("assistant", "yo")])
     assert await eng.restart("NEW SYS", history=restored.text)
@@ -236,7 +238,7 @@ async def test_restart_gives_history_back(env):
 
 
 async def test_restart_without_history_gives_none(env):
-    eng = env.app.engine
+    eng = env.engine
     await eng.start()
     assert await eng.restart("S") is True
     assert env.received() == [] and env.loaded() == []
@@ -244,7 +246,7 @@ async def test_restart_without_history_gives_none(env):
 
 # ---- side jobs ---------------------------------------------------------------
 async def test_oneshot_is_a_separate_quiet_request(env):
-    eng = env.app.engine
+    eng = env.engine
     await eng.start()
     await collect(eng, "I use Fedora")
     env.set_learn("- Uses Fedora")
@@ -261,12 +263,12 @@ async def test_oneshot_is_a_separate_quiet_request(env):
 
 async def test_oneshot_before_the_model_is_ready(env):
     with pytest.raises(EngineError, match="still loading"):
-        await env.app.engine.oneshot("x")
+        await env.engine.oneshot("x")
 
 
 # ---- the socket --------------------------------------------------------------
 async def test_the_socket_is_private_and_removed_on_stop(env):
-    eng = env.app.engine
+    eng = env.engine
     await eng.start()
     folder = os.path.dirname(eng.socket_path)
     assert stat.S_IMODE(os.stat(folder).st_mode) == 0o700
@@ -277,15 +279,15 @@ async def test_the_socket_is_private_and_removed_on_stop(env):
 
 # ---- failures ----------------------------------------------------------------
 async def test_missing_binary_is_reported(env):
-    env.app.engine.cfg.cli_bin = "definitely-not-a-binary"
+    env.engine.cfg.cli_bin = "definitely-not-a-binary"
     with pytest.raises(EngineError, match="not found in PATH"):
-        await env.app.engine.start()
+        await env.engine.start()
 
 
 async def test_missing_model_is_reported(env):
-    env.app.engine.cfg.model_path = "/nowhere/m.gguf"
+    env.engine.cfg.model_path = "/nowhere/m.gguf"
     with pytest.raises(EngineError, match="model not found"):
-        await env.app.engine.start()
+        await env.engine.start()
 
 
 def test_describe_exit():
@@ -298,7 +300,7 @@ def test_describe_exit():
 
 
 async def test_crash_mid_reply_is_reported_and_recoverable(env):
-    eng = env.app.engine
+    eng = env.engine
     seen = []
     eng.on_exit = seen.append
     await eng.start()
@@ -316,7 +318,7 @@ async def test_crash_mid_reply_is_reported_and_recoverable(env):
 
 
 async def test_crash_while_idle_is_noticed(env):
-    eng = env.app.engine
+    eng = env.engine
     seen = []
     eng.on_exit = seen.append
     await eng.start()
@@ -381,74 +383,12 @@ async def test_failed_load_reports_the_servers_errors(tmp_path):
 
 async def test_chatty_log_does_not_block_the_server(env):
     """The log is a pipe; it must be drained or the server would stall on a full one."""
-    eng = env.app.engine
+    eng = env.engine
     await eng.start()
     assert await asyncio.wait_for(collect(eng, "chatty"), timeout=10) == "first:chatty"
 
 
 # ---- in the app --------------------------------------------------------------
-async def wait_for(predicate, pilot, timeout=5.0):
-    waited = 0.0
-    while not predicate():
-        assert waited < timeout, "timed out waiting for UI state"
-        await pilot.pause(0.05)
-        waited += 0.05
-
-
-async def test_ui_shows_collapsible_thinking_then_answer(env):
-    from textual.widgets import Collapsible, Markdown
-
-    app = env.app
-    async with app.run_test(size=(100, 30)) as pilot:
-        await wait_for(lambda: app.engine.ready, pilot)
-        await pilot.click("#prompt")
-        await pilot.press(*"think:go", "enter")
-
-        # The model is parked mid-thought: the block must exist and be open.
-        await wait_for(
-            lambda: app.query(Collapsible)
-            and "hmm" in app.query(Collapsible).first().query_one(Markdown)._markdown,
-            pilot,
-        )
-        box = app.query(Collapsible).first()
-        assert box.collapsed is False
-        assert box.title == "Thinking…"
-
-        env._file(".gate").write_text("go")  # let the model finish thinking and answer
-        await wait_for(lambda: app._gen.is_finished, pilot)
-        await pilot.pause(0.2)
-        assert box.collapsed is True and box.title.startswith("Thought for")
-        texts = [m._markdown for m in app.query(Markdown)]
-        assert any("Done: go" in t for t in texts)
-        assert not any("[Start" in t or "[End" in t for t in texts)
-
-
-async def test_hidden_thinking_is_one_quiet_line_and_switches_at_once(env):
-    from textual.widgets import Collapsible, Static
-
-    app = env.app
-    app.cfg.show_thinking = False
-    async with app.run_test(size=(100, 30)) as pilot:
-        await wait_for(lambda: app.engine.ready, pilot)
-        await pilot.click("#prompt")
-        await pilot.press(*"think:go", "enter")
-        await wait_for(lambda: app.query(".thinking-line"), pilot)
-        line = app.query_one(".thinking-line", Static)
-        box = app.query_one(Collapsible)
-        assert line.display and not box.display  # the dropdown is hidden
-        assert str(line.render()).startswith("Thinking…")
-
-        env._file(".gate").write_text("go")
-        await wait_for(lambda: app._gen.is_finished, pilot)
-        await pilot.pause(0.2)
-        assert str(line.render()).startswith("Thought for")
-        await pilot.click("#prompt")
-        await pilot.press(*"/thinking show", "enter")
-        await pilot.pause(0.2)
-        assert box.display and not line.display and app.cfg.show_thinking
-        assert len(env.starts()) == 1  # no reload
-
-
 # ---- tools -------------------------------------------------------------------
 from aurora.engine import MAX_TOOL_ROUNDS, ToolCall, ToolDone  # noqa: E402
 
@@ -473,7 +413,7 @@ def with_tools(eng, answer="hello from the tool"):
 
 
 async def test_a_tool_call_is_run_and_the_model_continues(env):
-    eng = env.app.engine
+    eng = env.engine
     calls = with_tools(eng)
     await eng.start()
     events = [p async for p in eng.ask('tool run_command {"command": "ls -la"}')]
@@ -497,7 +437,7 @@ async def test_a_tool_call_is_run_and_the_model_continues(env):
 
 
 async def test_without_a_runner_no_tools_are_offered(env):
-    eng = env.app.engine
+    eng = env.engine
     eng.tools = SPECS  # but nothing to run them
     eng.tool_runner = None
     await eng.start()
@@ -506,7 +446,7 @@ async def test_without_a_runner_no_tools_are_offered(env):
 
 
 async def test_tool_rounds_are_limited_and_the_last_must_answer(env):
-    eng = env.app.engine
+    eng = env.engine
     calls = with_tools(eng)
     await eng.start()
     out = "".join([p async for p in eng.ask("loop") if isinstance(p, str)])
@@ -516,7 +456,7 @@ async def test_tool_rounds_are_limited_and_the_last_must_answer(env):
 
 
 async def test_stopping_during_a_tool_leaves_a_valid_conversation(env):
-    eng = env.app.engine
+    eng = env.engine
     started = asyncio.Event()
 
     async def runner(call):
@@ -542,7 +482,7 @@ async def test_stopping_during_a_tool_leaves_a_valid_conversation(env):
 
 
 async def test_regenerate_drops_the_tool_calls_too(env):
-    eng = env.app.engine
+    eng = env.engine
     with_tools(eng)
     await eng.start()
     [p async for p in eng.ask('tool run_command {"command": "ls"}')]
@@ -551,7 +491,7 @@ async def test_regenerate_drops_the_tool_calls_too(env):
 
 
 async def test_trimming_drops_whole_exchanges_with_their_tools(env):
-    eng = env.app.engine
+    eng = env.engine
     with_tools(eng, answer="x" * 30)
     eng.cfg.context_size = 200
     await eng.start()

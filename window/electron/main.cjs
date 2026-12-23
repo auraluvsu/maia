@@ -7,6 +7,7 @@ const { readFile, writeFile } = require('node:fs/promises')
 const path = require('node:path')
 
 const ROOT = path.join(__dirname, '..')
+const REPO = path.join(ROOT, '..')
 const DIST = path.join(ROOT, 'dist')
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml' }
 const PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob:; worker-src 'self' blob:; frame-src artifact:; base-uri 'none'; form-action 'none'"
@@ -27,13 +28,13 @@ protocol.registerSchemesAsPrivileged([
 const tell = (event, data) => { if (win && !win.isDestroyed()) win.webContents.send('event', event, data) }
 
 function startCore() {
-  const proc = spawn(path.join(ROOT, '.venv/bin/python'), ['-W', 'ignore', '-m', 'jarvis_core'], {
-    cwd: ROOT, env: { ...process.env, PYTHONPATH: path.join(ROOT, 'core'), PYTHONUNBUFFERED: '1' },
+  const proc = spawn(path.join(REPO, '.venv/bin/python'), ['-W', 'ignore', '-m', 'aurora.bridge'], {
+    cwd: REPO, env: { ...process.env, PYTHONUNBUFFERED: '1' },
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   core = proc
   let log = ''
-  proc.stderr.on('data', (d) => { log = (log + d).slice(-4000); if (process.env.JARVIS_DEBUG) process.stderr.write(d) })
+  proc.stderr.on('data', (d) => { log = (log + d).slice(-4000); if (process.env.AURORA_DEBUG) process.stderr.write(d) })
   proc.stdin.on('error', () => {})
   createInterface({ input: proc.stdout }).on('line', (line) => {
     let m
@@ -103,7 +104,7 @@ function createWindow() {
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return
     if (input.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault() }
-    if (input.key === 'F12' && process.env.JARVIS_DEBUG) win.webContents.toggleDevTools()
+    if (input.key === 'F12' && process.env.AURORA_DEBUG) win.webContents.toggleDevTools()
   })
   win.on('closed', () => { win = null })
   win.loadURL('app://aurora/')
