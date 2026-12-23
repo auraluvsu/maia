@@ -18,7 +18,7 @@ export class Sound {
 
   /** `parts` are the sentences in the clip, for the caption; `pause` is the silence after it. */
   play(pcm: string, rate: number, parts: string[], pause = 0.25) {
-    const bytes = Uint8Array.from(atob(pcm), (c) => c.charCodeAt(0))
+    const bytes = Uint8Array.fromBase64(pcm) // decoding it in JavaScript held up drawing for 50 ms
     const samples = new Int16Array(bytes.buffer)
     if (!samples.length) return
     const buffer = this.ctx.createBuffer(1, samples.length, rate)

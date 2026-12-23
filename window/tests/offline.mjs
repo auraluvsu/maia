@@ -66,6 +66,10 @@ try {
   check('nothing reached the network', hits === 0, `${hits} requests`)
   for (const v of ['artifacts', 'ideas', 'chats', 'memory', 'settings']) { await page.evaluate((v) => jarvis.show(v), v); check(`view ${v}`, (await page.locator('#view h2').count()) === 1) }
   await page.screenshot({ path: `${data}/settings.png` })
+  for (const [v, calm] of [['calm', true], ['screen', false]]) {
+    await page.selectOption('[aria-label=frames]', v)
+    check(`frame rate: ${v}`, await page.waitForFunction((c) => jarvis.scene.calm === c && jarvis.S.settings.frames === (c ? 'calm' : 'screen'), calm).then(() => true, () => false))
+  }
   await page.evaluate(() => window.aurora.call('set', { changes: { voice_speed: 1 } }))
   check('settings are saved', (await page.evaluate(() => window.aurora.call('hello'))).result.settings.voice_speed === 1)
   check('bad settings are refused', !!(await page.evaluate(() => window.aurora.call('set', { changes: { voice_name: '../x' } }))).error)

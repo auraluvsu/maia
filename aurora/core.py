@@ -33,7 +33,8 @@ from .voice import VOICES, Sentences, Voice, joined, take
 
 SETTINGS = Path.home() / ".config" / "aurora" / "jarvis.json"
 DEFAULTS = {"voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "thinking": False,
-            "workspace": str(Path.home() / "projects"), "place": "", "quality": "high"}
+            "workspace": str(Path.home() / "projects"), "place": "", "quality": "high",
+            "frames": "screen"}
 PERSONA = (
     "You are Aurora, the user's personal AI, running entirely on their own computer and "
     "shown as a holographic interface in the spirit of J.A.R.V.I.S. You are calm, precise, "

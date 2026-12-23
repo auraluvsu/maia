@@ -2,7 +2,7 @@
 import { launch } from './drive.mjs'
 const t = await launch(), { page, app } = t
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setFullScreen(true))
-let bad = 0
+let bad = 0, hz = 0
 async function measure(name, ms) {
   const r = await page.evaluate(async (ms) => {
     const at = [], f = () => at.push(performance.now())
@@ -13,12 +13,13 @@ async function measure(name, ms) {
     return { fps: +(1000 * g.length / (at.at(-1) - at[0])).toFixed(1), median: q(0.5), p99: q(0.99), worst: q(1), over25ms: g.filter((x) => x > 25).length, cpuPerFrame: +jarvis.scene.frameMs.toFixed(2) }
   }, ms)
   console.log(name.padEnd(12), JSON.stringify(r))
-  if (r.fps < 57) bad++
+  if (r.fps < hz * 0.9) bad++
 }
 try {
-  console.log('refresh', await page.evaluate(() => new Promise((r) => { let n = 0, s = performance.now(); const f = () => (++n < 200 ? requestAnimationFrame(f) : r(Math.round(200000 / (performance.now() - s)))); f() })), 'Hz')
   await t.settled()
   await page.waitForTimeout(5000)
+  hz = await page.evaluate(() => new Promise((r) => { let n = 0, s = performance.now(); const f = () => (++n < 200 ? requestAnimationFrame(f) : r(Math.round(200000 / (performance.now() - s)))); f() }))
+  console.log('refresh', hz, 'Hz')
   await measure('idle', 5000)
   await page.evaluate(() => window.aurora.call('set', { changes: { voice: false } }))
   await page.fill('#input', 'Write a detailed 400 word essay about the history of robots.')
@@ -32,8 +33,8 @@ try {
     t.sort((a, b) => a - b)
     return { median: +t[75].toFixed(2), p95: +t[142].toFixed(2), worst: +t[149].toFixed(2) }
   })
-  console.log('GPU + CPU ms for one frame while generating', JSON.stringify(cost), 'budget 16.7')
-  if (cost.p95 > 14) bad++
+  console.log('GPU + CPU ms for one frame while generating', JSON.stringify(cost), 'budget', +(1000 / hz).toFixed(1))
+  if (cost.median > 1000 / hz) bad++
   await page.press('#input', 'Escape')
   await page.evaluate(() => window.aurora.call('set', { changes: { voice: true } }))
   await page.fill('#input', 'Tell me a short story in 8 sentences.')

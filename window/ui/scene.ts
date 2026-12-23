@@ -97,6 +97,7 @@ export class Scene {
   mood: Mood = 'booting'
   level = 0 // loudness of whoever is talking, 0 to 1
   dim = false // something is open in front of the core
+  calm = false // draw fewer frames than the screen can show
   fps = 0
   frameMs = 0
   private renderer: THREE.WebGLRenderer
@@ -202,8 +203,8 @@ export class Scene {
     this.camera.setViewOffset(innerWidth, innerHeight, this.offset.x, this.offset.y, innerWidth, innerHeight)
   }
 
-  /** Runs at the screen's refresh rate, or an even fraction of it that is still 60 or more:
-   *  a 280 Hz screen gets 70 frames, so the model keeps the GPU to itself. */
+  /** Runs at the screen's refresh rate. With `calm` it is the lowest even fraction of that
+   *  which is still about 60 or more: 70 on a 280 Hz screen. */
   private loop() {
     let last = 0, then = 0, count = 0, frames = 0, since = 0, busy = 0
     let gap = 1000 / 60
@@ -216,7 +217,7 @@ export class Scene {
         gaps.push(d)
         if (gaps.length > 40) { gap = [...gaps].sort((a, b) => a - b)[20]; gaps.length = 0 }
       }
-      if (++count % Math.max(1, Math.floor(1000 / gap / 59)) !== 0) return
+      if (this.calm && ++count % Math.max(1, Math.floor(1000 / gap / 59)) !== 0) return
       const dt = Math.min(0.1, (now - then) / 1000)
       then = now
       const t = performance.now()

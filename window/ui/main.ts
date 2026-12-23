@@ -244,7 +244,7 @@ async function drawView() {
     box.replaceChildren(top('What Aurora remembers about you'), h('div.scroll', {}, ...(S.memories.length ? S.memories.map((m) => h('div.rowitem', {}, h('span', {}, m), drop('memories', m, m))) : [h('p.empty', {}, 'Nothing yet. Say “remember that…” and approve it.')])))
   } else {
     const s = S.settings
-    const save = async (c: any) => { const r = await go('set', { changes: c }); if (r) S.settings = r; if ('place' in c) weather(); drawView() }
+    const save = async (c: any) => { const r = await go('set', { changes: c }); if (r) S.settings = r; if ('place' in c) weather(); scene!.calm = S.settings.frames === 'calm'; drawView() }
     const toggle = (k: string) => h('button.switch', { role: 'switch', 'aria-checked': String(s[k]), 'aria-label': k, onclick: () => save({ [k]: !s[k] }) })
     const row = (name: string, note: string, el: HTMLElement) => h('div.setting', {}, h('div', {}, name, h('small', {}, note)), el)
     const pick = (k: string, from: Record<string, string>) => { const el = h('select', { 'aria-label': k, onchange: (e: any) => save({ [k]: e.target.value }) }, ...Object.entries(from).map(([v, t]) => h('option', { value: v }, t))) as HTMLSelectElement; el.value = s[k]; return el }
@@ -254,6 +254,7 @@ async function drawView() {
       row('Speaking speed', `${s.voice_speed}×`, h('input', { type: 'range', min: '0.7', max: '1.5', step: '0.01', value: String(s.voice_speed), 'aria-label': 'Speaking speed', onchange: (e: any) => save({ voice_speed: +e.target.value }) })),
       row('Think before answering', 'Slower, better at hard questions. Reloads the model.', toggle('thinking')),
       row('Project folder', 'Where files can be read freely, and changed when you approve', text('workspace', '')), row('Your town', 'For the weather panel', text('place', 'Not set')),
+      row('Frame rate', 'Matching the screen is smoothest; saving power makes replies about 10% faster', pick('frames', { screen: 'Match the screen', calm: 'Save power' })),
       row('Graphics', 'Takes effect the next time you open Aurora', pick('quality', { high: 'High', light: 'Light' })),
       row('Model', S.model, h('button.btn', { style: 'justify-self:start', onclick: () => go('reload') }, 'Reload'))))
   }
@@ -373,6 +374,7 @@ async function start() {
   const d = await call('hello')
   Object.assign(S, { settings: d.settings, voices: d.voices, canSpeak: d.can_speak, workspace: d.workspace, model: d.model, tasks: d.tasks, reminders: d.reminders, ideas: d.ideas, artifacts: d.artifacts, chats: d.chats, memories: d.memories })
   scene = new Scene($('#scene') as HTMLCanvasElement, $('#stage'), S.settings.quality === 'high')
+  scene.calm = S.settings.frames === 'calm'
   scene.onFrame.push((dt) => {
     const { wave, level } = sound.read()
     scene!.level = level

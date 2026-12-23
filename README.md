@@ -65,6 +65,10 @@ An approved command runs as you, with everything you could do, so read it first.
 folder is in Settings. Commands that delete, use `sudo`, push and the like always ask, even after
 "always".
 
+The window draws at your screen's refresh rate. That takes some of the graphics card from the
+model: at 280 Hz, replies came about 10% slower than at 70 frames a second. Settings, Frame rate,
+Save power goes back to 60 to 120.
+
 ## Add an ability
 
 Add a function to `aurora/abilities/__init__.py`. That is all; the model sees it next start.
