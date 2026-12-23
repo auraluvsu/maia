@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><title>Aurora</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body data-mood="booting">
+<canvas id="scene" aria-hidden="true"></canvas>
+<div id="app">
+  <header>
+    <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18"/><circle cx="20" cy="20" r="13" class="dash"/><path d="M20 10 29 26H11Z"/></svg><div><b>AURORA</b><span id="model">Local intelligence</span></div></div>
+    <nav id="tabs" aria-label="Views"></nav>
+    <div class="clock"><b id="time"></b><span id="date"></span></div>
+  </header>
+  <aside id="left">
+    <section class="panel" id="system"><h2>System <i id="uptime"></i></h2>
+      <div class="dials"><canvas id="dial-cpu"></canvas><canvas id="dial-gpu"></canvas></div>
+      <dl id="bars"></dl><canvas id="net"></canvas><div class="netlabel"><span id="down"></span><span id="up"></span></div></section>
+    <section class="panel" id="media" hidden><h2>Now playing</h2><div class="track"><b></b><span></span></div><div class="buttons"></div></section>
+    <section class="panel" id="weather" hidden><h2>Weather <i></i></h2><div></div></section>
+    <section class="panel grow" id="tasks"><h2>Tasks <i></i></h2><ul></ul><form><input aria-label="New task" placeholder="Add a task" maxlength="200"></form></section>
+    <section class="panel" id="reminders" hidden><h2>Reminders <i></i></h2><ul></ul></section>
+  </aside>
+  <main>
+    <div id="stage"></div>
+    <div id="view" class="panel" hidden></div>
+    <div id="caption" aria-hidden="true"></div>
+    <div id="approvals" aria-live="assertive"></div>
+    <div id="activity"><span id="mood"></span><span id="doing"></span></div>
+    <form id="composer" class="panel">
+      <div class="modes" role="radiogroup" aria-label="Kind of message"></div>
+      <div class="row">
+        <button type="button" id="mic" title="Talk: click, or hold F2" aria-label="Talk"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button>
+        <div class="field"><textarea id="input" rows="1" aria-label="Message" autofocus></textarea><canvas id="wave" aria-hidden="true"></canvas></div>
+        <button id="go" aria-label="Send"><svg viewBox="0 0 24 24"><path class="send" d="M4 12h14M12 6l6 6-6 6"/><rect class="stop" x="7" y="7" width="10" height="10"/></svg></button>
+      </div>
+    </form>
+  </main>
+  <aside id="right" class="panel">
+    <h2>Conversation <span><button id="again" title="Answer again">Retry</button><button id="fresh" title="Start a new chat">New chat</button></span></h2>
+    <div id="log" role="log" aria-live="polite" tabindex="0"></div>
+  </aside>
+</div>
+<div id="notices" aria-live="polite"></div>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,579 @@
+"""The app without its window: the model, the tools, the chat, the voice.
+
+``Core.handle(method, params)`` answers a request from the window; ``emit(event, data)``
+tells it what happens meanwhile.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import dataclasses
+import json
+import re
+import uuid
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+
+from aurora import history
+from aurora.abilities import Abilities, desktop, system_prompt as abilities_prompt
+from aurora.abilities import web
+from aurora.abilities.store import DATA_DIR, write_json
+from aurora.chats import Chat, ChatStore
+from aurora.config import load_config
+from aurora.engine import EngineError, LlamaServer, ToolCall, ToolDone
+from aurora.memory import (SUMMARY_PROMPT, AboutSource, ChatSummarySource, FactsSource,
+                           MemoryStore, compose_system_prompt, parse_summary)
+from aurora.permissions import Permissions
+from aurora.thinking import parse_reply
+from aurora.tools import Workspace
+
+from .voice import VOICES, Sentences, Voice, joined, take
+
+SETTINGS = Path.home() / ".config" / "aurora" / "jarvis.json"
+DEFAULTS = {"voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "thinking": False,
+            "workspace": str(Path.home() / "projects"), "place": "", "quality": "high"}
+PERSONA = (
+    "You are Aurora, the user's personal AI, running entirely on their own computer and "
+    "shown as a holographic interface in the spirit of J.A.R.V.I.S. You are calm, precise, "
+    "quietly witty and candid. Your replies are usually read aloud: answer in one to four "
+    "short sentences of natural speech unless detail is asked for, and use Markdown only "
+    "when it helps. Offer a view of your own, and push back when something looks wrong."
+)
+
+# Small models sometimes say they did something without doing it. In tests that happened in
+# 8 of 36 requests at the usual temperature and in none of 36 at this one.
+TEMPERATURE = 0.3
+_VERBS = (r"(?:add|sav|set|creat|ma[dk]|buil|open|paus|play|skipp|updat|chang|cancel|schedul|remember|captur|"
+          r"adjust|turn|mut|launch|delet|writ|wrote|mark|start|stor)\w*")
+CLAIM = re.compile(rf"\bI(?:['’]ve| have|['’]ll| will|['’]m| am)?\s+(?:now |just |also )?{_VERBS}\b|^\W*done\b", re.I)
+NUDGE = ("(Automatic check: that reply says you did something, but no tool was called, so nothing happened. "
+         "If the user asked for an action, call the right tool now. Otherwise just say so briefly.)")
+
+
+class Core:
+    def __init__(self, emit: Callable[[str, object], None], *, data_dir: Path = DATA_DIR,
+                 settings_path: Path = SETTINGS, config=None) -> None:
+        self.emit = emit
+        self.settings_path = settings_path
+        self.settings = dict(DEFAULTS)
+        try:
+            saved = json.loads(settings_path.read_text())
+            self.settings.update({k: v for k, v in saved.items()
+                                  if k in DEFAULTS and type(v) is type(DEFAULTS[k])})
+        except (OSError, ValueError, AttributeError):
+            pass
+        self.cfg = dataclasses.replace(config or load_config())
+        if self.cfg.temperature is None:
+            self.cfg.temperature = TEMPERATURE
+        self.cfg.reasoning = "on" if self.settings["thinking"] else "off"
+        # The picture part of the model, on the CPU: VRAM is for the chat and the window.
+        eyes = sorted(Path(self.cfg.model_path).expanduser().parent.glob("mmproj*.gguf"))
+        if eyes:
+            self.cfg.cli_args = [*self.cfg.cli_args, "--mmproj", str(eyes[0]), "--no-mmproj-offload"]
+        # llama.cpp keeps 1 GB of VRAM free by default, which here pushes a few layers to the
+        # CPU (49 tokens a second instead of 69). Half that is enough for the window.
+        if not {"-ngl", "--gpu-layers", "--n-gpu-layers", "-fitt", "--fit-target", "-fit", "--fit"} & set(self.cfg.cli_args):
+            self.cfg.cli_args = [*self.cfg.cli_args, "-fitt", "512"]
+        self.engine = LlamaServer(self.cfg)
+        self.engine.on_exit = lambda why: self._state("offline", why)
+        self.engine.on_tool_writing = self._tool_writing
+        self.chats = ChatStore(self.cfg.chats_path)
+        self.memory = MemoryStore(self.cfg.memory_path)
+        root = Path(self.settings["workspace"]).expanduser()
+        self.ws = Workspace(root if root.is_dir() else Path.home(), Permissions(self.cfg.permissions_path),
+                            ask=self._ask_folder, approve=self._ask_command, review=self._ask_change)
+        self.ws.run_any = True
+        self.ws.timeout = self.cfg.tool_timeout
+        self.can = Abilities(self.ws, data_dir=data_dir, memory=self.memory, confirm=self._ask_confirm,
+                             look=self._look if eyes else None,
+                             changed=lambda what, item: self.emit("changed", {
+                                 "what": what, "id": item.get("id", ""), "items": self._list(what)}))
+        self.engine.tools = self.can.specs()
+        self.engine.tool_runner = lambda call: self.can.call(call.name, call.arguments)
+        self.voice = Voice()
+        self.state, self.state_note = "booting", ""
+        self.chat: Chat | None = None
+        self.turns: list[tuple[str, str]] = []
+        self.tool_log: dict[int, list[dict]] = {}
+        self.waiting: dict[str, tuple[dict, asyncio.Future]] = {}
+        self.turn: asyncio.Task | None = None
+        self.speech: asyncio.Queue = asyncio.Queue()
+        self.speech_id = 0  # sentences queued under an older id are dropped
+        self._jobs: set[asyncio.Task] = set()
+        self._wrote, self._day = 0.0, None
+        self._chat_lock = asyncio.Lock()
+
+    # ---- lifecycle ----------------------------------------------------------------------
+    def job(self, coro) -> asyncio.Task:
+        task = asyncio.create_task(coro)
+        self._jobs.add(task)
+        task.add_done_callback(self._jobs.discard)
+        return task
+
+    async def start(self) -> None:
+        for loop in (self._telemetry(), self._ring(), self._talk()):
+            self.job(loop)
+        await self._load()
+        if self.settings["voice"] and self.voice.can_speak:
+            self.job(self._warm())
+
+    async def _warm(self) -> None:
+        try:  # the first sentence then comes without a wait
+            await self.voice.speak("Ready.", self.settings["voice_name"], 1.0)
+            await self.voice.hear(b"")
+            self.emit("voice_ready", {})
+        except Exception as e:
+            self.emit("notice", {"level": "warn", "text": f"Voice is unavailable: {e}"})
+
+    async def _load(self, restart: bool = False) -> None:
+        self._state("booting", "Loading the model")
+        try:
+            text = history.build(self.turns, self.cfg.history_budget_chars).text if self.turns else ""
+            if restart:
+                await self.engine.restart(self._system(), text)
+            else:
+                self.engine.system_prompt = self._system()
+                await self.engine.start()
+            self._state("idle")
+        except EngineError as e:
+            await self.engine.stop()
+            self._state("offline", f"{e}\n{e.details}".strip())
+
+    async def stop(self) -> None:
+        await self.halt()
+        for task in list(self._jobs):
+            task.cancel()
+        await asyncio.gather(*self._jobs, return_exceptions=True)
+        await self.engine.stop()
+
+    def _state(self, state: str, note: str = "") -> None:
+        self.state, self.state_note = state, note
+        self.emit("state", {"state": state, "note": note})
+
+    def _system(self) -> str:
+        sources = []
+        if self.cfg.memory:
+            sources = [AboutSource(self.cfg.about_path), FactsSource(self.memory, lambda: "")]
+            if self.cfg.chat_summaries:
+                sources.append(ChatSummarySource(self.chats.all, lambda: self.chat.id if self.chat else None,
+                                                 self.cfg.summary_budget_chars))
+        base = compose_system_prompt(f"{PERSONA}\n\n{self.cfg.system_prompt}".strip(), sources,
+                                     self.cfg.memory_budget_chars)
+        place = f"\nThe user's usual place for weather is {self.settings['place']}." if self.settings["place"] else ""
+        now = datetime.now()
+        self._day = now.date()
+        return (f"{base}\n\n{abilities_prompt(self.ws.root)}{place}\n"
+                f"Today is {now:%A %d %B %Y}. For the time of day, call get_time.")
+
+    # ---- background -------------------------------------------------------------------------
+    async def _telemetry(self) -> None:
+        playing, n = None, 0
+        while True:
+            try:
+                data = await desktop.telemetry()
+                if n % 2 == 0:
+                    playing = await desktop.now_playing()
+                data["playing"] = playing
+                self.emit("telemetry", data)
+            except Exception as e:
+                self.emit("log", f"telemetry: {e}")
+            n += 1
+            await asyncio.sleep(1.5)
+
+    async def _ring(self) -> None:
+        while True:
+            try:
+                now = datetime.now()
+                for r in self.can.reminders.all():
+                    if not r.get("fired") and datetime.fromisoformat(r["at"]) <= now:
+                        late = (now - datetime.fromisoformat(r["at"])).total_seconds() > 60
+                        self.can.reminders.update(r["id"], fired=True)
+                        self.emit("reminder", {**r, "late": late})
+                        self.emit("changed", {"what": "reminders", "id": r["id"], "items": self._list("reminders")})
+                        self._say(f"{'You missed a reminder' if late else 'A reminder'}: {r['text']}.")
+                        self._said()
+                        await desktop.notify("Missed reminder" if late else "Reminder", r["text"])
+            except Exception as e:
+                self.emit("log", f"reminders: {e}")
+            await asyncio.sleep(1)
+
+    async def _talk(self) -> None:
+        loop = asyncio.get_running_loop()
+        waiting: list[str] = []
+        id_, until, complete = self.speech_id, 0.0, False  # until: when the speech sent so far ends
+
+        def add(item: tuple[int, str | None]) -> None:
+            nonlocal id_, until, complete
+            if item[0] != self.speech_id:
+                return
+            if item[0] != id_:
+                waiting.clear()
+                id_, until = item[0], 0.0
+            complete = item[1] is None
+            if item[1]:
+                waiting.append(item[1])
+
+        while True:
+            if not waiting or id_ != self.speech_id:
+                waiting.clear()
+                add(await self.speech.get())
+            while not self.speech.empty():
+                add(self.speech.get_nowait())
+            if not waiting:
+                continue
+            ahead = until - loop.time()
+            if not complete and ahead < 1.5 and sum(map(len, waiting)) < 40:
+                # A short opener would be over before the next sentence is made: give it company.
+                try:
+                    add(await asyncio.wait_for(self.speech.get(), 0.6))
+                    continue
+                except asyncio.TimeoutError:
+                    pass
+            parts, waiting[:] = take(waiting, ahead)
+            made_for = id_
+            try:
+                pcm, rate = await self.voice.speak(joined(parts), self.settings["voice_name"], self.settings["voice_speed"])
+                if made_for == self.speech_id:
+                    pause = 0.05 if parts[-1].endswith((",", ";", "\u2013", "\u2014")) else 0.25
+                    until = max(loop.time(), until) + len(pcm) * 3 / 8 / rate + pause  # base64 of 16-bit
+                    self.emit("audio", {"pcm": pcm, "rate": rate, "parts": parts, "pause": pause})
+            except Exception as e:
+                self.emit("log", f"speech: {e}")
+
+    def _say(self, text: str) -> None:
+        if self.settings["voice"] and self.voice.can_speak:
+            self.speech.put_nowait((self.speech_id, text))
+
+    def _said(self) -> None:
+        """Nothing more follows for now, so don't wait for it."""
+        self.speech.put_nowait((self.speech_id, None))
+
+    def _hush(self) -> None:
+        self.speech_id += 1
+        self.emit("hush", {})
+
+    # ---- approvals --------------------------------------------------------------------------------
+    async def _ask(self, kind: str, title: str, detail: str, **more) -> dict:
+        id_ = uuid.uuid4().hex[:8]
+        card = {"id": id_, "kind": kind, "title": title, "detail": detail, "always": False, **more}
+        future = asyncio.get_running_loop().create_future()
+        self.waiting[id_] = (card, future)
+        self.emit("approval", card)
+        try:
+            return await future
+        finally:
+            self.waiting.pop(id_, None)
+            self.emit("approval_done", {"id": id_})
+
+    async def _ask_folder(self, folder: Path, purpose: str) -> str:
+        r = await self._ask("folder", f"Read outside the project folder: {purpose}", str(folder), always=True)
+        return r["answer"]
+
+    async def _ask_command(self, command: str, danger: str | None) -> tuple[str, str]:
+        r = await self._ask("command", "Run this command", command, danger=danger, always=not danger, editable=True)
+        return r["answer"], r.get("text") or command
+
+    async def _ask_change(self, path: Path, diff: str, new: bool) -> bool:
+        r = await self._ask("change", f"{'Create' if new else 'Change'} {path}", diff)
+        return r["answer"] == "once"
+
+    async def _ask_confirm(self, kind: str, title: str, detail: str) -> bool:
+        return (await self._ask(kind, title, detail))["answer"] == "once"
+
+    async def _look(self, picture: bytes, question: str) -> str:
+        url = "data:image/jpeg;base64," + base64.b64encode(picture).decode()
+        data = await self.engine._post({
+            "messages": [{"role": "user", "content": [
+                {"type": "image_url", "image_url": {"url": url}},
+                {"type": "text", "text": f"This is the user's screen. {question}\nAnswer from what is "
+                                         "visible. Quote important text exactly."}]}],
+            "max_tokens": 500, "temperature": 0.2, "chat_template_kwargs": {"enable_thinking": False}})
+        return data["choices"][0]["message"].get("content") or "(nothing recognised)"
+
+    # ---- the conversation ------------------------------------------------------------------------------
+    def _tool_writing(self, name: str, arguments: str) -> None:
+        now = asyncio.get_running_loop().time()
+        if now - self._wrote > 0.08:
+            self._wrote = now
+            if self.state != "working":
+                self._state("working", name)
+            self.emit("writing", {"name": name, "size": len(arguments), "tail": arguments[-400:]})
+
+    async def halt(self) -> None:
+        """Stop everything: the reply, its tools, questions waiting for you, speech."""
+        self._hush()
+        for _, future in list(self.waiting.values()):
+            if not future.done():
+                future.set_result({"answer": "deny"})
+        turn, self.turn = self.turn, None
+        if turn and not turn.done():
+            await self.engine.interrupt()
+            turn.cancel()
+            await asyncio.gather(turn, return_exceptions=True)
+
+    async def _checked(self, stream):
+        """The reply; when it claims an action but used no tool, make the model do it."""
+        raw, used = "", False
+        try:
+            async for piece in stream:
+                used = used or not isinstance(piece, str)
+                raw += piece if isinstance(piece, str) else ""
+                yield piece
+            if used or not CLAIM.search(parse_reply(raw).answer[:400]):
+                return
+            stream = self.engine.ask(NUDGE)
+            async for piece in stream:
+                used = used or not isinstance(piece, str)
+                if used:  # until it calls a tool there is nothing worth showing
+                    yield piece
+            if not used:
+                self.emit("notice", {"level": "warn", "text": "Aurora used no tool for that reply, so nothing was changed."})
+        finally:
+            await stream.aclose()
+
+    async def _run_turn(self, stream, about: str) -> None:
+        raw, shown, thought = "", "", ""
+        log: list[dict] = []
+        cut = Sentences()
+        ok, error = False, ""
+        self._state("thinking")
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        try:
+            async for piece in stream:
+                if isinstance(piece, ToolCall):
+                    for s in cut.feed("", final=True):
+                        self._say(s)
+                    self._said()
+                    self.emit("tool", {"id": piece.id, "name": piece.name, "args": piece.arguments[:4000]})
+                    self._state("working", piece.name)
+                elif isinstance(piece, ToolDone):
+                    entry = {"summary": piece.summary, "output": piece.output, "ok": piece.ok}
+                    log.append(entry)
+                    self.emit("tool_done", {"id": piece.call.id, "name": piece.call.name, **entry,
+                                            "output": piece.output[:6000]})
+                    self._state("thinking")
+                else:
+                    raw += piece
+                    p = parse_reply(raw)
+                    if p.thinking and p.thinking != thought:
+                        self.emit("thought", {"text": p.thinking[len(thought):]})
+                        thought = p.thinking
+                    if len(p.answer) > len(shown):
+                        new, shown = p.answer[len(shown):], p.answer
+                        if self.state != "speaking":
+                            self._state("speaking")
+                        self.emit("text", {"text": new})
+                        for s in cut.feed(new):
+                            self._say(s)
+            for s in cut.feed("", final=True):
+                self._say(s)
+            self._said()
+            ok = True
+        except EngineError as e:
+            error = f"{e}. {e.details}".strip()
+        finally:
+            await stream.aclose()
+            self._save(shown, log, about)
+            t = self.engine.last_timings
+            self.emit("turn_done", {
+                "ok": ok, "error": error, "seconds": round(loop.time() - began, 1),
+                "tps": round(t.generation_tps, 1) if t else None, "tokens": t.tokens if t else None})
+            if self.engine.ready:
+                self._state("idle")
+
+    def _save(self, answer: str, log: list[dict], first: str) -> None:
+        self.turns.append(("assistant", answer))
+        if log:
+            self.tool_log[len(self.turns) - 1] = log
+        if not self.cfg.save_chats:
+            return
+        try:
+            if self.chat is None:
+                self.chat = self.chats.new(first, Path(self.cfg.model_path).stem)
+            self.chats.save(self.chat, self.turns, tools=self.tool_log)
+            self.emit("changed", {"what": "chats", "id": self.chat.id, "items": self._list("chats")})
+        except OSError as e:
+            self.emit("notice", {"level": "warn", "text": f"This chat could not be saved: {e}"})
+
+    async def _summarize(self, chat: Chat) -> None:
+        """Keep a line about a finished chat for later ones."""
+        if self.cfg.memory and self.cfg.chat_summaries and chat.needs_summary:
+            try:
+                text = history.format_turns(chat.messages)[-8000:]
+                raw = await self.engine.oneshot(SUMMARY_PROMPT.format(chat=text), "Summary:")
+                self.chats.set_summary(chat.id, parse_summary(raw), len(chat.messages))
+            except (EngineError, OSError):
+                pass  # the terminal app tries again too
+
+    # ---- requests from the window -----------------------------------------------------------------------
+    def _list(self, what: str) -> list:
+        if what == "chats":
+            return [{"id": c.id, "title": c.title, "updated": c.updated} for c in self.chats.all()[:60]]
+        if what == "memories":
+            return self.memory.all()
+        if what == "artifacts":
+            return self.can.artifacts.all()
+        if what == "reminders":
+            return sorted((r for r in self.can.reminders.all() if not r.get("fired")), key=lambda r: r["at"])
+        return getattr(self.can, what).all()
+
+    async def handle(self, method: str, p: dict) -> object:
+        fn = getattr(self, f"do_{method}", None)
+        if fn is None:
+            raise ValueError(f"no such request: {method}")
+        return await fn(**p)
+
+    async def do_hello(self) -> dict:
+        return {"state": self.state, "note": self.state_note, "settings": self.settings, "voices": VOICES,
+                "can_speak": self.voice.can_speak, "model": Path(self.cfg.model_path).stem,
+                "workspace": str(self.ws.root), "tools": len(self.engine.tools or []),
+                "waiting": [card for card, _ in self.waiting.values()],
+                "chat": self._chat_view(),
+                **{k: self._list(k) for k in ("tasks", "reminders", "ideas", "artifacts", "chats", "memories")}}
+
+    def _chat_view(self) -> dict:
+        return {"id": self.chat.id if self.chat else None,
+                "messages": [{"role": r, "text": t, "tools": self.tool_log.get(i, [])}
+                             for i, (r, t) in enumerate(self.turns)]}
+
+    async def do_send(self, text: str) -> bool:
+        text = str(text).strip()
+        if not text:
+            return False
+        async with self._chat_lock:
+            await self.halt()
+            if not self.engine.ready:
+                raise ValueError("The model is not running yet.")
+            if self._day != datetime.now().date():  # it turned midnight since
+                self.engine.system_prompt = self._system()
+            self.can.seen.add_text(text)
+            self.turns.append(("user", text))
+            stream = self._checked(self.engine.ask(text))
+            self.emit("sent", {"text": text, "again": False})
+            self.turn = self.job(self._run_turn(stream, text))
+        return True
+
+    async def do_regenerate(self) -> bool:
+        async with self._chat_lock:
+            await self.halt()
+            if len(self.turns) < 2 or not self.engine.messages or not self.engine.ready:
+                return False
+            self.tool_log.pop(len(self.turns) - 1, None)
+            self.turns.pop()
+            self.emit("sent", {"text": "", "again": True})
+            self.turn = self.job(self._run_turn(self._checked(self.engine.regenerate()), self.turns[-1][1]))
+        return True
+
+    async def do_stop(self) -> None:
+        await self.halt()
+
+    async def do_hush(self) -> None:
+        self._hush()
+
+    async def do_answer(self, id: str, answer: str, text: str = "") -> bool:
+        card, future = self.waiting.get(id, (None, None))
+        if future is None or future.done() or answer not in ("once", "always", "deny"):
+            return False
+        if answer == "always" and not card["always"]:
+            answer = "once"
+        future.set_result({"answer": answer, "text": text})
+        return True
+
+    async def do_new_chat(self) -> dict:
+        async with self._chat_lock:
+            await self.halt()
+            old, self.chat, self.turns, self.tool_log = self.chat, None, [], {}
+            self.can.seen = web.Seen()
+            self.ws.changes.clear()
+            await self.engine.clear()
+            self.engine.system_prompt = self._system()
+            if old:
+                self.job(self._summarize(old))
+        return self._chat_view()
+
+    async def do_open_chat(self, id: str) -> dict:
+        async with self._chat_lock:
+            chat = self.chats.load(id)
+            await self.halt()
+            self.chat, self.turns, self.tool_log = chat, list(chat.messages), dict(chat.tools)
+            self.can.seen = web.Seen()
+            for role, text in self.turns:
+                if role == "user":
+                    self.can.seen.add_text(text)
+            await self.engine.clear()
+            self.engine.system_prompt = self._system()
+            self.engine.history = history.build(self.turns, self.cfg.history_budget_chars).text
+        return self._chat_view()
+
+    async def do_remove(self, what: str, id: str) -> list:
+        if what == "chats":
+            if self.chat and self.chat.id == id:
+                raise ValueError("That chat is open. Start a new one first.")
+            self.chats.delete(id)
+        elif what == "memories":
+            facts = self.memory.all()
+            if id in facts:
+                self.memory.forget(facts.index(id) + 1)
+        elif what in ("tasks", "reminders", "ideas", "artifacts"):
+            getattr(self.can, what).remove(id)
+        else:
+            raise ValueError(f"unknown list: {what}")
+        return self._list(what)
+
+    async def do_add_task(self, title: str) -> list:
+        await self.can.call("add_task", json.dumps({"title": title}))
+        return self._list("tasks")
+
+    async def do_update(self, what: str, id: str, fields: dict) -> list:
+        allowed = {"tasks": {"title", "status", "due", "notes"}, "ideas": {"title", "summary", "notes", "status"}}
+        if what not in allowed or not set(fields) <= allowed[what]:
+            raise ValueError("that can't be changed")
+        getattr(self.can, what).update(id, **fields)
+        return self._list(what)
+
+    async def do_artifact(self, id: str) -> dict:
+        return self.can.artifacts.load(id)
+
+    async def do_transcribe(self, pcm: str) -> str:
+        return await self.voice.hear(base64.b64decode(pcm))
+
+    async def do_media(self, action: str) -> object:
+        return await desktop.media(action)
+
+    async def do_weather(self) -> dict | None:
+        return await web.weather(self.settings["place"]) if self.settings["place"] else None
+
+    async def do_reload(self) -> None:
+        async with self._chat_lock:
+            await self.halt()
+            await self._load(restart=True)
+
+    async def do_set(self, changes: dict) -> dict:
+        for k, v in list(changes.items()):
+            if isinstance(DEFAULTS.get(k), float) and type(v) is int:
+                changes[k] = v = float(v)
+            if k not in DEFAULTS or type(v) is not type(DEFAULTS[k]):
+                raise ValueError(f"bad setting: {k}")
+        if "voice_name" in changes and changes["voice_name"] not in VOICES:
+            raise ValueError("no such voice")
+        if "voice_speed" in changes:
+            changes["voice_speed"] = max(0.6, min(1.6, changes["voice_speed"]))
+        if "workspace" in changes:
+            root = Path(changes["workspace"]).expanduser()
+            if not root.is_dir():
+                raise ValueError(f"{root} is not a folder")
+            self.ws.root = root.resolve()
+        before = dict(self.settings)
+        self.settings.update(changes)
+        write_json(self.settings_path, self.settings)
+        if not self.settings["voice"]:
+            self._hush()
+        if self.settings["thinking"] != before["thinking"]:
+            self.cfg.reasoning = "on" if self.settings["thinking"] else "off"
+            self.job(self.do_reload())
+        elif self.engine.ready and {"workspace", "place"} & set(changes):
+            self.engine.system_prompt = self._system()
+        return self.settings

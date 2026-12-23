@@ -1,0 +1,29 @@
+{
+  "name": "jarvis",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A holographic desktop for Aurora, a local AI",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource/chakra-petch": "^5.3.1",
+    "chart.js": "^4.6.3",
+    "dompurify": "^3.5.2",
+    "marked": "^18.4.4",
+    "mermaid": "^13.0.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "electron": "^45.8.2",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  },
+  "scripts": {
+    "build": "vite build",
+    "check": "tsc -p .",
+    "start": "./jarvis"
+  }
+}
