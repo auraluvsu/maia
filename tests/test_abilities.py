@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -160,8 +161,8 @@ needs_sandbox = pytest.mark.skipif(not sandbox.available(), reason="no bwrap")
 
 @needs_sandbox
 async def test_sandbox_runs_python():
-    assert (await sandbox.run_python("print(6*7)")).output == "42"
-    assert not (await sandbox.run_python("1/0")).ok
+    assert (await sandbox.run("print(6*7)")).output == "42"
+    assert not (await sandbox.run("1/0")).ok
 
 
 @needs_sandbox
@@ -177,4 +178,86 @@ try:
     Path('/usr/x').write_text('x'); print('wrote')
 except OSError: print('read-only')
 """
-    assert (await sandbox.run_python(code)).output.split() == ["False", "False", "True", "offline", "read-only"]
+    assert (await sandbox.run(code)).output.split() == ["False", "False", "True", "offline", "read-only"]
+
+
+HELLO = {
+    "c": '#include <stdio.h>\nint main(){printf("%d\\n", 6*7);}',
+    "c++": '#include <print>\n#include <vector>\nint main(){std::vector v{6,7}; std::println("{}", v[0]*v[1]);}',
+    "rust": 'fn main(){ let v = vec![6, 7]; println!("{}", v.iter().product::<i32>()); }',
+    "go": 'package main\nimport "fmt"\nfunc main(){ fmt.Println(6*7) }',
+    "javascript": "console.log(6*7)",
+}
+
+
+@needs_sandbox
+@pytest.mark.parametrize("language", HELLO)
+async def test_sandbox_languages(language):
+    if language not in sandbox.languages():
+        pytest.skip("not installed")
+    r = await sandbox.run(HELLO[language], language)
+    assert r.ok and r.output == "42", r.output
+    bad = await sandbox.run("this is not a program", language)
+    assert not bad.ok and "main." in bad.output
+
+
+CLOSED = {
+    "c++": """
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+int main(){ std::cout << std::filesystem::exists("/home") << std::filesystem::exists("/etc/passwd")
+  << bool(std::ofstream("/usr/x"));
+  sockaddr_in a{}; a.sin_family=AF_INET; a.sin_port=htons(53); inet_pton(AF_INET,"1.1.1.1",&a.sin_addr);
+  std::cout << (connect(socket(AF_INET,SOCK_STREAM,0),(sockaddr*)&a,sizeof a)==0) << std::endl; }""",
+    "rust": """
+use std::path::Path;
+fn main(){ println!("{}{}{}{}", Path::new("/home").exists() as u8, Path::new("/etc/passwd").exists() as u8,
+  (std::fs::write("/toolchain/x","x").is_ok() || std::fs::write("/usr/x","x").is_ok()) as u8,
+  std::net::TcpStream::connect("1.1.1.1:53").is_ok() as u8); }""",
+}
+
+
+@needs_sandbox
+@pytest.mark.parametrize("language", CLOSED)
+async def test_sandbox_is_closed_for_compiled_code(language):
+    if language not in sandbox.languages():
+        pytest.skip("not installed")
+    r = await sandbox.run(CLOSED[language], language)
+    assert r.output == "0000", r.output
+
+
+@needs_sandbox
+async def test_sandbox_cannot_read_files_while_compiling():
+    if "c++" not in sandbox.languages():
+        pytest.skip("not installed")
+    r = await sandbox.run(f'#include "{Path(__file__).resolve()}"\nint main(){{}}', "c++")
+    assert not r.ok and "No such file" in r.output
+
+
+@needs_sandbox
+@pytest.mark.parametrize("language, code", [
+    ("c++", "#include <vector>\n#include <cstring>\nint main(){for(;;){auto p=new char[1<<26]; memset(p,1,1<<26);}}"),
+    ("go", "package main\nvar k [][]byte\nfunc main(){ for { b:=make([]byte,1<<26); for i:=range b {b[i]=1}; k=append(k,b) } }"),
+    ("javascript", "const k=[]; for(;;) k.push(new Uint8Array(1<<26).fill(1))"),
+])
+async def test_sandbox_limits_memory(language, code):
+    if language not in sandbox.languages():
+        pytest.skip("not installed")
+    r = await sandbox.run(code, language)
+    assert not r.ok and "timed out" not in r.summary, r.output
+
+
+@needs_sandbox
+async def test_sandbox_stops_endless_programs(monkeypatch):
+    if "c" not in sandbox.languages():
+        pytest.skip("not installed")
+    monkeypatch.setattr(sandbox, "TIMEOUT", 1)
+    r = await sandbox.run("int main(){for(volatile int i=0;;i++);}", "c")
+    assert not r.ok and "stopped after 1 s" in r.output
+
+
+async def test_unknown_language_is_refused():
+    assert not (await sandbox.run("x", "cobol")).ok

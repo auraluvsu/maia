@@ -77,7 +77,7 @@ class Abilities:
         if self.memory is None:
             hidden.add("remember")
         if not sandbox.available():
-            hidden.add("run_python")
+            hidden.add("run_code")
         return [*(_tools.specs("all") or []), *(s for n, (s, _) in REGISTRY.items() if n not in hidden)]
 
     async def call(self, name: str, arguments: str) -> Result:
@@ -111,10 +111,10 @@ class Abilities:
 def system_prompt(root: Path) -> str:
     return (
         _tools.system_prompt(root, "all") + "\n"
-        "You also have tools for the web, sandboxed Python, the desktop, tasks, reminders, "
+        "You also have tools for the web, sandboxed code, the desktop, tasks, reminders, "
         "an idea board and artifacts. Act instead of describing what you could do, and "
         "never say you did something without calling its tool. Search the web for anything "
-        "recent or that you are unsure of, and name your sources. Use run_python for "
+        "recent or that you are unsure of, and name your sources. Use run_code for "
         "arithmetic, data and simulations.\n"
         "Make an artifact, not a long reply, when the user wants something to keep, look at "
         "or use: a document, plan, chart, diagram, picture, or a small app or game. Change "
@@ -156,10 +156,14 @@ async def get_weather(a: Abilities, place: str) -> Result:
 
 
 # ---- code ----------------------------------------------------------------------------------
-@ability("Run Python 3 in a sandbox and return what it prints. Standard library and numpy; no "
-         "files, no internet; 20 seconds. For maths, data and simulations.", ("code",), code=S)
-async def run_python(a: Abilities, code: str) -> Result:
-    return await sandbox.run_python(str(code))
+@ability("Run a program in a sandbox and return what it prints. No files, no internet, no "
+         "packages beyond the standard library (Python also has numpy); 20 seconds. For maths, "
+         "data, simulations and trying code out. Use Python unless the user wants another "
+         "language or speed matters.", ("code",),
+         code=d(S, "the whole program, with its main function if the language needs one"),
+         language=d(one_of(*(sandbox.languages() or ["python"])), "default python"))
+async def run_code(a: Abilities, code: str, language: str = "python") -> Result:
+    return await sandbox.run(str(code), str(language).lower())
 
 
 # ---- desktop --------------------------------------------------------------------------------
