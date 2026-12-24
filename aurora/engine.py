@@ -124,7 +124,16 @@ class Timings:
     tokens: int | None = None  # tokens in the reply
 
 
-MAX_TOOL_ROUNDS = 10  # tool calls in a row before the model must answer
+# What she says when a turn is ended for her. "Yes" then goes on where it stopped: the work so
+# far is in the conversation. (Asking the model for a last answer without its tools made it write
+# out the tool call it wanted, as text.)
+OUT_OF_STEPS = "I've used all {} steps I get for one message, and I'm not finished. Shall I carry on?"
+IN_CIRCLES = "I keep getting the same result from the same step, so I've stopped. How would you like me to go on?"
+REPEATS_WARN, REPEATS_STOP = 3, 5  # the same call with the same result, in a row
+REPEATED = "\n\n(You have now done exactly this {} times in a row, with the same result. Do something else, or answer.)"
+# In place of an old tool result, when one long job fills the context.
+REMOVED = "(This result was removed to save space. Use the tool again if you still need it.)"
+KEEP_RESULTS = 3  # the newest ones stay
 
 
 @dataclass(frozen=True)
@@ -135,9 +144,18 @@ class ToolCall:
     name: str
     arguments: str
 
+    @property
+    def whole(self) -> bool:
+        """Whether the arguments are a JSON object, not something cut off halfway."""
+        try:
+            return isinstance(json.loads(self.arguments or "{}"), dict)
+        except ValueError:
+            return False
+
     def as_message(self) -> dict:
+        # The server refuses the whole conversation, for good, if one call in it is not JSON.
         return {"id": self.id, "type": "function",
-                "function": {"name": self.name, "arguments": self.arguments}}
+                "function": {"name": self.name, "arguments": self.arguments if self.whole else "{}"}}
 
 
 @dataclass(frozen=True)
@@ -167,6 +185,7 @@ class _TurnState:
     round_text: str = ""  # the text of the current round
     thinking: str = "no"  # "no", "open" (shown so far) or "closed" (the answer began)
     calls: list = field(default_factory=list)
+    cut: bool = False  # the round ended for lack of room, not because the model was done
     tokens: int = 0
 
     def text_piece(self, reasoning: str | None, content: str | None) -> str:
@@ -487,9 +506,9 @@ class LlamaServer:
 
         Yields text, and ToolCall / ToolDone around each tool the model uses: the
         engine runs it through ``tool_runner``, gives the model the result and lets it
-        continue, for up to MAX_TOOL_ROUNDS rounds (the last one without tools, so it
-        has to answer). Thinking is yielded between THINK_START and THINK_END before
-        the answer; thinking that comes after the answer has started is not shown. If
+        continue, for up to ``cfg.max_tool_steps`` rounds; then it says so and asks whether
+        to go on, as it does when the model keeps repeating one call. Thinking is yielded
+        between THINK_START and THINK_END before the answer; thinking that comes after the answer has started is not shown. If
         the reply is stopped (interrupt()), what had arrived is kept as the reply.
         """
         if not self.ready:
@@ -500,10 +519,18 @@ class LlamaServer:
         loop = asyncio.get_running_loop()
         state = _TurnState(sent=loop.time())
         try:
-            for round_ in range(MAX_TOOL_ROUNDS + 1):
-                tools = self.tools if (self.tools and self.tool_runner and round_ < MAX_TOOL_ROUNDS) else None
+            tools = self.tools if self.tools and self.tool_runner else None
+            steps, same, before = 0, 0, None
+            while True:
                 async for piece in self._round(state, tools):
                     yield piece
+                if state.cut and self.cfg.max_tokens is None and any(not c.whole for c in state.calls):
+                    # The context filled up while it wrote a call: make room and let it try again.
+                    if not self._trim():
+                        raise EngineError("this job no longer fits in the model's context",
+                                          "Start a new chat, or raise context_size.")
+                    state.calls = []
+                    continue
                 if not state.calls:
                     break
                 self.messages.append({
@@ -515,10 +542,19 @@ class LlamaServer:
                 for call in calls:
                     yield call
                     result = await self.tool_runner(call)
+                    now = (call.name, call.arguments, result.output)
+                    same, before = (same + 1 if now == before else 1), now
+                    note = REPEATED.format(same) if same >= REPEATS_WARN else ""
                     self.messages.append(
-                        {"role": "tool", "tool_call_id": call.id, "content": result.output}
+                        {"role": "tool", "tool_call_id": call.id, "content": result.output + note}
                     )
                     yield ToolDone(call, result.summary, result.output, result.ok)
+                steps += 1
+                most = max(1, self.cfg.max_tool_steps)
+                if same >= REPEATS_STOP or steps >= most:
+                    state.round_text = ""
+                    yield state.text_piece(None, IN_CIRCLES if same >= REPEATS_STOP else OUT_OF_STEPS.format(most))
+                    break
         finally:
             self._finish_turn(state.answer)
         if state.thinking == "open":
@@ -532,7 +568,7 @@ class LlamaServer:
         """One request: stream its text, and collect any tool calls into ``state``."""
         client = self._need_client()
         loop = asyncio.get_running_loop()
-        state.round_text = ""
+        state.round_text, state.cut = "", False
         while True:
             body = self._request(self._with_system(self.messages), stream=True)
             if tools:
@@ -566,6 +602,7 @@ class LlamaServer:
                 choices = data.get("choices") or []
                 if choices and choices[0].get("finish_reason"):
                     done = True
+                    state.cut = choices[0]["finish_reason"] == "length"
                 delta = (choices[0].get("delta") or {}) if choices else {}
                 for tc in delta.get("tool_calls") or []:
                     slot = partial.setdefault(tc.get("index", 0), {"id": "", "name": "", "arguments": ""})
@@ -600,15 +637,21 @@ class LlamaServer:
 
     def _trim(self) -> bool:
         """Make room when the conversation no longer fits the context: drop the history
-        given back after a reload, else the oldest exchange (with its tool calls).
-        False when nothing is left to drop (the newest message alone is too long)."""
+        given back after a reload, else the oldest exchange (with its tool calls), else the
+        older tool results of this one. False when nothing is left to drop."""
         if self.history:
             self.history = ""
         else:
             users = [i for i, m in enumerate(self.messages) if m["role"] == "user"]
-            if len(users) < 2:
-                return False
-            del self.messages[: users[1]]
+            if len(users) >= 2:
+                del self.messages[: users[1]]
+            else:
+                results = [m for m in self.messages if m["role"] == "tool"]
+                old = [m for m in results[:-KEEP_RESULTS] if len(m["content"]) > len(REMOVED)]
+                if not old:
+                    return False
+                for m in old:
+                    m["content"] = REMOVED
         self.trimmed += 1
         return True
 

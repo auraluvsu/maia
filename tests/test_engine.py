@@ -28,7 +28,7 @@ from fake_env import Env
 
 
 async def collect(eng, text):
-    return "".join([p async for p in eng.ask(text)])
+    return "".join([p async for p in eng.ask(text) if isinstance(p, str)])
 
 
 @pytest.fixture
@@ -390,7 +390,7 @@ async def test_chatty_log_does_not_block_the_server(env):
 
 # ---- in the app --------------------------------------------------------------
 # ---- tools -------------------------------------------------------------------
-from aurora.engine import MAX_TOOL_ROUNDS, ToolCall, ToolDone  # noqa: E402
+from aurora.engine import IN_CIRCLES, OUT_OF_STEPS, REMOVED, REPEATS_STOP, ToolCall, ToolDone  # noqa: E402
 
 SPECS = [{"type": "function", "function": {"name": "run_command", "parameters": {}}}]
 
@@ -445,14 +445,78 @@ async def test_without_a_runner_no_tools_are_offered(env):
     assert "tools" not in env.requests()[-1][1]
 
 
-async def test_tool_rounds_are_limited_and_the_last_must_answer(env):
+def counting_tools(eng, size=0):
+    """Tools whose result is different every time."""
+    calls = []
+
+    async def runner(call):
+        calls.append(call)
+        text = f"result {len(calls)} " + "x" * size
+        return Outcome(text)
+
+    eng.tools, eng.tool_runner = SPECS, runner
+    return calls
+
+
+async def test_out_of_steps_she_asks_and_can_go_on(env):
+    eng = env.engine
+    calls = counting_tools(eng)
+    eng.cfg.max_tool_steps = 12
+    await eng.start()
+    out = "".join([p async for p in eng.ask("loop") if isinstance(p, str)])
+    assert len(calls) == 12 and out.endswith(OUT_OF_STEPS.format(12))
+    assert all("tools" in body for _, body in env.requests() if body.get("stream"))  # never asked without them
+    assert eng.messages[-1] == {"role": "assistant", "content": OUT_OF_STEPS.format(12)}
+    await collect(eng, "yes")
+    sent = env.requests()[-1][1]["messages"]
+    assert sent[-1]["content"] == "yes" and sum(m["role"] == "tool" for m in sent) == 12  # the work is still there
+
+
+async def test_going_in_circles_is_stopped(env):
+    eng = env.engine
+    calls = with_tools(eng)  # the same result every time
+    await eng.start()
+    out = "".join([p async for p in eng.ask("loop") if isinstance(p, str)])
+    assert len(calls) == REPEATS_STOP and out.endswith(IN_CIRCLES)
+    results = [m["content"] for m in eng.messages if m["role"] == "tool"]
+    assert results[1] == "hello from the tool" and "3 times in a row" in results[2]
+
+
+async def test_one_long_job_makes_room_in_the_context(env):
+    eng = env.engine
+    calls = counting_tools(eng, size=300)
+    eng.cfg.max_tool_steps, eng.cfg.context_size = 15, 2600  # characters, for the fake; room for 8 results
+    await eng.start()
+    out = "".join([p async for p in eng.ask("loop") if isinstance(p, str)])
+    assert len(calls) == 15 and out.endswith(OUT_OF_STEPS.format(15)) and eng.trimmed
+    assert eng.messages[0] == {"role": "user", "content": "loop"}  # what was asked stays
+    results = [m["content"] for m in eng.messages if m["role"] == "tool"]
+    assert results[0] == REMOVED and results[-1].startswith("result 15 ")
+
+
+async def test_a_call_cut_off_by_a_full_context_is_tried_again(env):
     eng = env.engine
     calls = with_tools(eng)
     await eng.start()
-    out = "".join([p async for p in eng.ask("loop") if isinstance(p, str)])
-    assert len(calls) == MAX_TOOL_ROUNDS
-    assert "tools" not in env.requests()[-1][1]  # the last round had none
-    assert out.endswith("saw:hello from the tool")
+    await eng.load_text("OLD")
+    assert (await collect(eng, "cutoff")).endswith("saw:hello from the tool")
+    assert [c.arguments for c in calls] == ['{"command": "ls"}'] and eng.trimmed == 1
+    eng.system_prompt = "OLD"  # nothing left to drop
+    eng.messages.clear()
+    with pytest.raises(EngineError, match="no longer fits"):
+        await collect(eng, "cutoff")
+    assert calls[1:] == []
+
+
+async def test_half_a_call_does_not_spoil_the_chat(env):
+    eng = env.engine
+    calls = with_tools(eng)
+    eng.cfg.max_tokens = 5  # your own limit cut it off: more room would not help
+    await eng.start()
+    await eng.load_text("OLD")
+    await collect(eng, "cutoff")
+    assert not calls[0].whole  # the tool reports it to the model
+    assert eng.messages[1]["tool_calls"][0]["function"]["arguments"] == "{}"
 
 
 async def test_stopping_during_a_tool_leaves_a_valid_conversation(env):
