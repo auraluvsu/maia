@@ -458,6 +458,16 @@ class LlamaServer:
         except (KeyError, IndexError, TypeError):
             raise EngineError("llama server gave no answer") from None
 
+    async def read_ahead(self) -> None:
+        """Have the server read the instructions and tools now, so the first reply doesn't wait for it."""
+        body = self._request(self._with_system([{"role": "user", "content": "Hi."}]), max_tokens=1)
+        if self.tools:
+            body["tools"] = self.tools
+        try:
+            await self._post(body)
+        except EngineError:
+            pass  # only a head start
+
     # ---- chat ---------------------------------------------------------
     def ask(self, text: str) -> AsyncIterator[str | ToolCall | ToolDone]:
         """Send one user message and stream the reply."""

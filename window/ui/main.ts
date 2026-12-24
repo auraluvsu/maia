@@ -15,7 +15,7 @@ async function call(method: string, params: any = {}) {
 const go = (method: string, params: any = {}) => call(method, params).catch((e) => { notice(e.message, 'warn'); return undefined })
 
 const S = {
-  mood: 'booting' as Mood, note: '', settings: {} as any, voices: {} as Record<string, string>, view: '', open: '', chat: null as string | null, workspace: '', model: '', canSpeak: false,
+  mood: 'booting' as Mood, shown: 'booting' as Mood, note: '', settings: {} as any, voices: {} as Record<string, string>, models: {} as Record<string, string>, view: '', open: '', chat: null as string | null, workspace: '', model: '', canSpeak: false,
   tasks: [] as any[], reminders: [] as any[], ideas: [] as any[], artifacts: [] as any[], chats: [] as any[], memories: [] as string[],
 }
 const body = document.body
@@ -39,19 +39,21 @@ const DOING: Record<string, string> = {
   get_time: 'Checking the time', run_command: 'Running a command', write_file: 'Writing a file', edit_file: 'Editing a file',
 }
 let thinkingOfText = false
+let ears = 'off' // 'wake': waiting for her name, 'live': in a conversation
 function mood() {
   // What you hear and say comes before what the model is doing.
   let m = S.mood
-  if (m !== 'offline' && m !== 'booting') m = sound.listening ? 'listening' : m === 'working' || m === 'thinking' ? m : sound.speaking ? 'speaking' : m
-  body.dataset.mood = m
+  if (m !== 'offline' && m !== 'booting') m = sound.listening || (ears === 'live' && m === 'idle' && !sound.speaking) ? 'listening' : m === 'working' || m === 'thinking' ? m : sound.speaking ? 'speaking' : m
+  body.dataset.mood = S.shown = m
   body.classList.toggle('busy', ['thinking', 'working', 'speaking'].includes(S.mood) || sound.speaking)
   if (scene) scene.mood = m
   $('#mood').textContent = WORDS[m]
   if (m === 'working') { if (!thinkingOfText) $('#doing').textContent = DOING[S.note] ?? S.note }
   else if (m === 'offline') $('#doing').textContent = S.note.split('\n')[0]
   else if (m === 'booting') $('#doing').textContent = S.note
+  else if (m === 'listening' && !sound.listening) $('#doing').textContent = 'Just talk. Say “goodbye” when you are done'
   else if (m === 'listening') $('#doing').textContent = 'Click the mic again, or let go of F2, when you are done'
-  else if (!thinkingOfText) $('#doing').textContent = ''
+  else if (!thinkingOfText) $('#doing').textContent = ears === 'wake' && m === 'idle' ? 'Say “Aurora” to talk' : ''
   input.placeholder = m === 'offline' ? 'Aurora is offline' : m === 'booting' ? 'One moment' : MODES[mode].hint
 }
 
@@ -156,6 +158,20 @@ async function talk(on = !sound.listening) {
 }
 
 
+// ---- the open microphone: her name, and conversation ------------------------------------------------
+async function hear() {
+  if (ears === 'off') return sound.close()
+  try { await sound.open((pcm, playing) => { window.aurora.call('mic', { pcm, playing }) }) }
+  catch { notice('No microphone is available, so Aurora can\'t hear her name.', 'warn') }
+  if ((ears as string) === 'off') sound.close() // it changed meanwhile
+}
+sound.onLost = () => { if (ears !== 'off') setTimeout(hear, 1500) }
+async function converse(on = ears !== 'live') {
+  if (on && (S.mood === 'offline' || S.mood === 'booting')) return
+  if (on && sound.listening) await sound.finish()
+  await go('live', { on })
+}
+
 // ---- approvals ------------------------------------------------------------------------------------------
 function approval(card: any) {
   const answer = (a: string) => go('answer', { id: card.id, answer: a, text: (el.querySelector('textarea') as HTMLTextAreaElement)?.value ?? '' })
@@ -250,13 +266,14 @@ async function drawView() {
     const pick = (k: string, from: Record<string, string>) => { const el = h('select', { 'aria-label': k, onchange: (e: any) => save({ [k]: e.target.value }) }, ...Object.entries(from).map(([v, t]) => h('option', { value: v }, t))) as HTMLSelectElement; el.value = s[k]; return el }
     const text = (k: string, hint: string) => h('input', { value: s[k], placeholder: hint, 'aria-label': k, onchange: (e: any) => save({ [k]: e.target.value.trim() }) })
     box.replaceChildren(top('Settings'), h('div.scroll', {},
-      row('Speak replies', S.canSpeak ? 'Read out on this computer' : 'The voice files are missing', toggle('voice')), row('Voice', 'Used from the next sentence', pick('voice_name', S.voices)),
-      row('Speaking speed', `${s.voice_speed}×`, h('input', { type: 'range', min: '0.7', max: '1.5', step: '0.01', value: String(s.voice_speed), 'aria-label': 'Speaking speed', onchange: (e: any) => save({ voice_speed: +e.target.value }) })),
+      row('Speak replies', S.canSpeak ? 'Read out on this computer' : 'The voice files are missing', toggle('voice')), row('Voice', 'Changing to or from a natural voice reloads the model', pick('voice_name', S.voices)),
+      row('Speaking speed', s.voice_name.startsWith('qwen_') ? 'Natural voices set their own pace' : `${s.voice_speed}×`, h('input', { type: 'range', min: '0.7', max: '1.5', step: '0.01', value: String(s.voice_speed), 'aria-label': 'Speaking speed', onchange: (e: any) => save({ voice_speed: +e.target.value }) })),
+      row('Answer to “Aurora”', 'Keeps the microphone open. What it hears stays on this computer, and is dropped unless you say her name first.', toggle('wake')),
       row('Think before answering', 'Slower, better at hard questions. Reloads the model.', toggle('thinking')),
       row('Project folder', 'Where files can be read freely, and changed when you approve', text('workspace', '')), row('Your town', 'For the weather panel', text('place', 'Not set')),
       row('Frame rate', 'Matching the screen is smoothest; saving power makes replies about 10% faster', pick('frames', { screen: 'Match the screen', calm: 'Save power' })),
       row('Graphics', 'Takes effect the next time you open Aurora', pick('quality', { high: 'High', light: 'Light' })),
-      row('Model', S.model, h('button.btn', { style: 'justify-self:start', onclick: () => go('reload') }, 'Reload'))))
+      row('Model', 'Changing it reloads, and she keeps the thread of the chat', pick('model', S.models)), row('Reload', S.model, h('button.btn', { style: 'justify-self:start', onclick: () => go('reload') }, 'Reload'))))
   }
 }
 async function weather() {
@@ -279,6 +296,10 @@ function media(p: any) {
 }
 
 // ---- what the core tells us -------------------------------------------------------------------------------------
+function showModel(name: string) {
+  S.model = name
+  $('#model').textContent = `${name.replace(/(-UD)?-I?Q\d.*$/, '')}, on this computer`
+}
 const on: Record<string, (d: any) => void> = {
   state(d) {
     S.mood = d.state
@@ -289,6 +310,7 @@ const on: Record<string, (d: any) => void> = {
   },
   telemetry(d) { telemetry(d); media(d.playing) },
   sent(d) { live = null; $('.intro')?.remove(); if (!d.again) log.append(h('div.msg.user', {}, d.text)); else log.lastElementChild?.classList.contains('user') || log.lastElementChild?.remove(); log.scrollTop = log.scrollHeight },
+  taken_back() { live = null; while (log.lastElementChild) { const mine = log.lastElementChild.classList.contains('user'); log.lastElementChild.remove(); if (mine) break } },
   thought(d) {
     const l = reply()
     if (!l.thought) { l.thought = h('details.step.thought', {}, h('summary', {}, 'Thinking'), h('pre')); l.box.append(l.thought) }
@@ -332,7 +354,8 @@ const on: Record<string, (d: any) => void> = {
     else if (live && d.tps) keepEnd(() => live!.box.append(h('div.stats', {}, `${d.seconds} s, ${d.tokens} tokens at ${d.tps}/s`)))
     live = null
   },
-  audio(d) { sound.play(d.pcm, d.rate, d.parts, d.pause) },
+  model(d) { showModel(d.name); if (S.view === 'settings') drawView() },
+  audio(d) { sound.play(d.pcm, d.rate, d.parts, d.pause, d.seconds) },
   hush() { sound.hush(); mood() },
   approval, approval_done(d) { document.getElementById(`ask-${d.id}`)?.remove() },
   changed(d) {
@@ -343,6 +366,17 @@ const on: Record<string, (d: any) => void> = {
   reminder(d) { notice(`${d.late ? 'Missed: ' : ''}${d.text}`, 'ring', 0) },
   notice(d) { notice(d.text, d.level) },
   talk() { talk() },
+  listen(d) {
+    if (d.mode === 'live') sound.chime(true)
+    else if (ears === 'live') sound.chime(false)
+    ears = d.mode
+    body.classList.toggle('live', ears === 'live')
+    $('#live').setAttribute('aria-pressed', String(ears === 'live'))
+    hear()
+    mood()
+  },
+  duck(d) { sound.duck(d.on) },
+  hearing(d) { say(d.text, 4000) },
 }
 window.aurora.on((e, d) => on[e]?.(d))
 
@@ -352,12 +386,14 @@ $('#composer').addEventListener('submit', (e) => { e.preventDefault(); if (body.
 input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send() } })
 input.addEventListener('input', grow)
 $('#mic').addEventListener('click', () => talk())
+$('#live').addEventListener('click', () => converse())
 $('#fresh').addEventListener('click', async () => { const v = await go('new_chat'); if (v) showChat(v); input.focus() })
 $('#again').addEventListener('click', () => go('regenerate'))
 $('#tasks form').addEventListener('submit', async (e) => { e.preventDefault(); const i = $<HTMLInputElement>('#tasks input'); if (i.value.trim()) { set('tasks', await go('add_task', { title: i.value.trim() })); i.value = '' } })
 addEventListener('keydown', (e) => {
   if (e.key === 'F2' && !e.repeat) talk(true)
-  if (e.key === 'Escape') { if (body.classList.contains('busy')) halt(); else if (sound.listening) sound.finish().then(mood); else if (S.view) S.open ? show(S.view) : show('') }
+  if (e.key === 'F4' && !e.repeat) converse()
+  if (e.key === 'Escape') { if (body.classList.contains('busy')) halt(); else if (sound.listening) sound.finish().then(mood); else if (ears === 'live') converse(false); else if (S.view) S.open ? show(S.view) : show('') }
   if (e.ctrlKey && /^[1-6]$/.test(e.key)) { e.preventDefault(); show(VIEWS[+e.key - 1].id) }
   if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test((e.target as Element).tagName)) { e.preventDefault(); input.focus() }
 })
@@ -372,21 +408,22 @@ setInterval(weather, 20 * 60_000)
 // ---- start --------------------------------------------------------------------------------------------------------------
 async function start() {
   const d = await call('hello')
-  Object.assign(S, { settings: d.settings, voices: d.voices, canSpeak: d.can_speak, workspace: d.workspace, model: d.model, tasks: d.tasks, reminders: d.reminders, ideas: d.ideas, artifacts: d.artifacts, chats: d.chats, memories: d.memories })
+  Object.assign(S, { settings: d.settings, voices: d.voices, models: d.models, canSpeak: d.can_speak, workspace: d.workspace, model: d.model, tasks: d.tasks, reminders: d.reminders, ideas: d.ideas, artifacts: d.artifacts, chats: d.chats, memories: d.memories })
   scene = new Scene($('#scene') as HTMLCanvasElement, $('#stage'), S.settings.quality === 'high')
   scene.calm = S.settings.frames === 'calm'
   scene.onFrame.push((dt) => {
-    const { wave, level } = sound.read()
+    const { wave, level } = sound.read(ears === 'live')
     scene!.level = level
     drawDials(dt)
-    if (sound.listening) drawWave($('#wave') as HTMLCanvasElement, wave)
+    if (S.shown === 'listening') drawWave($('#wave') as HTMLCanvasElement, wave)
   })
-  $('#model').textContent = `${d.model.replace(/-Q\d.*$/, '')}, on this computer`
+  showModel(d.model)
   drawModes()
   showChat(d.chat)
   for (const w of ['tasks', 'reminders']) draw(w)
   d.waiting.forEach(approval)
   on.state({ state: d.state, note: d.note })
+  if (d.listen !== ears) on.listen({ mode: d.listen })
   weather()
   window.jarvis = { S, scene, show, sound, on }
 }

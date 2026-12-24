@@ -11,7 +11,7 @@ import pytest
 from aurora.config import Config
 from aurora.engine import ToolCall, ToolDone
 from aurora.core import Core
-from aurora.voice import Sentences, joined, speakable, take
+from aurora.voice import Sentences, Voice, joined, speakable, take
 
 
 class Model:
@@ -26,6 +26,7 @@ class Model:
     async def start(self): ...
     async def stop(self): ...
     async def interrupt(self): self.interrupted += 1
+    async def read_ahead(self): ...
     async def clear(self): self.messages, self.history = [], ""
     async def oneshot(self, *a): return "The user said hello."
 
@@ -228,7 +229,7 @@ def test_speech_is_grouped_without_running_dry():
 async def test_speech_order_and_stop(core):
     said = []
 
-    class Fake:
+    class Fake(Voice):
         can_speak = True
 
         async def speak(self, text, voice, speed):
@@ -251,9 +252,70 @@ async def test_speech_order_and_stop(core):
         core._hush()
         core._say("After the stop.")
         core._said()
-        await until(lambda: len(events(core, "audio")) == 2)
+        await until(lambda: len([a for a in events(core, "audio") if a["pcm"]]) == 2)
         assert said[2:] == ["After the stop."]
         core._say("Alone.")  # nothing follows and nobody says so: spoken after a short wait
         await until(lambda: said[-1] == "Alone.")
     finally:
         task.cancel()
+
+
+class Talker(Voice):
+    can_speak = True
+
+    async def speak(self, text, voice, speed): return "A" * 3200, 24000
+    async def hear(self, pcm): return ""
+
+
+async def test_going_on_after_a_pause_is_one_message(core):
+    core.voice = Talker()
+    core.engine.script = [0.3, "A long enough answer to say out loud."]
+    core.listener.mode = "live"
+    talk = asyncio.create_task(core._talk())
+    try:
+        await core._heard("Tell me a story.")
+        await core._heard("in ten sentences.")
+        assert core.engine.asked[-1] == "Tell me a story in ten sentences."
+        assert [t for r, t in core.turns if r == "user"] == ["Tell me a story in ten sentences."]
+        assert [m["content"] for m in core.engine.messages if m["role"] == "user"] == ["Tell me a story in ten sentences."]
+        await until(lambda: events(core, "audio"))
+        await core._heard("Another one.")  # she has spoken: a new message
+        assert core.engine.asked[-1] == "Another one."
+    finally:
+        talk.cancel()
+
+
+async def test_she_waits_while_you_talk(core):
+    core.voice = Talker()
+    core.listener.mode, core.listener._sound = "live", [0]
+    talk = asyncio.create_task(core._talk())
+    try:
+        core._say("Something to say.")
+        core._said()
+        await asyncio.sleep(0.2)
+        assert not events(core, "audio")
+        core.listener._sound = []
+        await until(lambda: events(core, "audio"))
+    finally:
+        talk.cancel()
+
+
+async def test_where_the_voice_runs(core, tmp_path):
+    big = tmp_path / "m.gguf"
+    for gb, on_gpu, batches in ((3, True, False), (6, False, False), (20, True, True)):
+        with open(big, "wb") as f:
+            f.truncate(gb << 30)  # takes no space on the disk
+        core._vram = 8 << 30
+        core._pick_model()
+        assert (core.voice.on_gpu, "-ub" in core.cfg.cli_args) == (on_gpu, batches), gb
+
+
+async def test_a_voice_cannot_approve(core):
+    core.listener.mode = "live"
+    asked = asyncio.create_task(core._ask("command", "Run this?", "rm x"))
+    await until(lambda: core.waiting)
+    await core._heard("Yes, approve it.")
+    await core._interrupted(False)  # talking over her doesn't answer it either
+    assert core.waiting and not core.engine.asked
+    await core._heard("No, don't.")
+    assert (await asked)["answer"] == "deny"

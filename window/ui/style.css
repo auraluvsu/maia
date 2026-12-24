@@ -76,10 +76,10 @@ body[data-mood=working] #mood{color:var(--amber)}body[data-mood=offline] #mood{c
 #input:focus-visible{outline:0}#composer:focus-within::after{width:calc(100% - var(--cut))}#composer::after{transition:width .4s}
 textarea{display:block;width:100%;resize:none;background:none;border:0;outline:0;padding:8px 4px;max-height:180px;font-size:16.5px;line-height:1.45}
 #wave{position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none}
-body[data-mood=listening] #wave{opacity:1}body[data-mood=listening] textarea{opacity:0}
-#mic,#go{flex:none;width:42px;height:42px;padding:9px;background:#0b3550;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)}
-#mic:hover,#go:hover{background:#13608d}#mic svg,#go svg{display:block;fill:none;stroke:var(--hot);stroke-width:1.8;stroke-linecap:round}
-body[data-mood=listening] #mic{background:var(--green)}body[data-mood=listening] #mic svg{stroke:#02150e}
+body[data-mood=listening] #wave{opacity:1}body.live[data-mood=listening] #wave{opacity:.35}body[data-mood=listening]:not(.live) textarea{opacity:0}
+#mic,#live,#go{flex:none;width:42px;height:42px;padding:9px;background:#0b3550;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)}
+#mic:hover,#live:hover,#go:hover{background:#13608d}#mic svg,#live svg,#go svg{display:block;fill:none;stroke:var(--hot);stroke-width:1.8;stroke-linecap:round}
+body[data-mood=listening]:not(.live) #mic,body.live #live{background:var(--green)}body[data-mood=listening]:not(.live) #mic svg,body.live #live svg{stroke:#02150e}
 #go{background:var(--cyan)}#go:hover{background:var(--hot)}#go svg{stroke:#02121d;stroke-width:2.2}#go .stop{display:none;fill:#1c0f00;stroke:none}
 body.busy #go{background:var(--amber)}body.busy #go .stop{display:block}body.busy #go .send{display:none}
 #right{padding-right:6px}#right h2{padding-right:10px;margin-bottom:0}#right h2 button{padding:3px 9px;font-size:13px;color:var(--soft)}#right h2 button:hover{color:var(--ink);background:#0b3550}
