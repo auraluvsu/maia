@@ -14,12 +14,13 @@ async function microphone() {
 export class Sound {
   onLine: (text: string) => void = () => {}
   onQuiet: () => void = () => {}
-  private ctx = new AudioContext({ latencyHint: 'playback' }) // steady matters more than instant
+  private ctx = new AudioContext({ latencyHint: 'playback', sampleRate: 24000 }) // steady matters more than instant; at the voices' own rate, pieces join without a click
   private out = this.ctx.createAnalyser()
   private volume = this.ctx.createGain()
   private ear: { stream: MediaStream; ctx: AudioContext; analyser: AnalyserNode } | null = null
   private opening = false
-  private queue: { source: AudioBufferSourceNode; timers: number[] }[] = []
+  private queue: AudioBufferSourceNode[] = []
+  private captions: number[] = []
   private until = 0
   private mic: { stream: MediaStream; ctx: AudioContext; node: AudioWorkletNode; analyser: AnalyserNode; chunks: Float32Array[] } | null = null
   private bins = new Uint8Array(1024)
@@ -74,11 +75,12 @@ export class Sound {
   }
   onLost: () => void = () => {}
 
-  /** `parts` are the sentences in the clip, for the caption; `pause` is the silence after it. */
-  play(pcm: string, rate: number, parts: string[], pause = 0.25) {
+  /** `parts` are the sentences that begin here, for the captions, and `seconds` how long they all take
+   *  when more pieces follow; `pause` is the silence after it (on its own when there is no audio). */
+  play(pcm: string, rate: number, parts: string[], pause = 0.25, seconds = 0) {
     const bytes = Uint8Array.fromBase64(pcm) // decoding it in JavaScript held up drawing for 50 ms
     const samples = new Int16Array(bytes.buffer)
-    if (!samples.length) return
+    if (!samples.length) { this.until += pause; return }
     const buffer = this.ctx.createBuffer(1, samples.length, rate)
     const ch = buffer.getChannelData(0)
     for (let i = 0; i < samples.length; i++) ch[i] = samples[i] / 32768
@@ -91,22 +93,23 @@ export class Sound {
     this.until = at + buffer.duration + pause
     const total = parts.reduce((n, p) => n + p.length, 0) || 1
     let before = 0
-    const timers = parts.map((p) => {
-      const when = at - this.ctx.currentTime + buffer.duration * before / total
+    if (parts.length) this.captions = this.captions.concat(parts.map((p) => {
+      const when = at - this.ctx.currentTime + (seconds || buffer.duration) * before / total
       before += p.length
       return window.setTimeout(() => this.onLine(p), when * 1000)
-    })
-    const item = { source, timers }
-    this.queue.push(item)
+    }))
+    this.queue.push(source)
     source.onended = () => {
-      this.queue = this.queue.filter((q) => q !== item)
+      this.queue = this.queue.filter((q) => q !== source)
       if (!this.queue.length) this.onQuiet()
     }
   }
 
   hush() {
     const had = this.queue.length > 0
-    for (const q of this.queue) { q.timers.forEach(clearTimeout); q.source.onended = null; q.source.stop() }
+    this.captions.forEach(clearTimeout)
+    this.captions = []
+    for (const q of this.queue) { q.onended = null; q.stop() }
     this.queue = []
     this.until = 0
     this.duck(false)

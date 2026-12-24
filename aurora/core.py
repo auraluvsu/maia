@@ -11,13 +11,15 @@ import base64
 import dataclasses
 import json
 import re
+import subprocess
 import uuid
 from collections import deque
 from collections.abc import Callable
+from contextlib import aclosing
 from datetime import datetime
 from pathlib import Path
 
-from . import history
+from . import history, models
 from .abilities import Abilities, desktop, system_prompt as abilities_prompt
 from .abilities import web
 from .abilities.store import DATA_DIR, write_json
@@ -31,18 +33,18 @@ from .thinking import parse_reply
 from .tools import Workspace
 
 from .listen import Ears, Listener
-from .voice import VOICES, Sentences, Voice, joined, take
+from .voice import Sentences, Voice, joined, take
 
 SETTINGS = Path.home() / ".config" / "aurora" / "jarvis.json"
 DEFAULTS = {"voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "thinking": False,
             "workspace": str(Path.home() / "projects"), "place": "", "quality": "high",
-            "frames": "screen", "wake": True}
+            "frames": "screen", "wake": True, "model": ""}  # model: a name, or "" for the config's
 PERSONA = (
     "You are Aurora, the user's personal AI, running entirely on their own computer and "
     "shown as a holographic interface in the spirit of J.A.R.V.I.S. You are calm, precise, "
     "quietly witty and candid. Your replies are usually read aloud: answer in one to four "
-    "short sentences of natural speech unless detail is asked for, and use Markdown only "
-    "when it helps. Offer a view of your own, and push back when something looks wrong."
+    "short sentences of natural speech unless detail is asked for, with contractions and "
+    "sentences of varied length, the way people talk. Use Markdown only when it helps. Offer a view of your own, and push back when something looks wrong."
 )
 
 # Small models sometimes say they did something without doing it. In tests that happened in
@@ -53,6 +55,16 @@ _VERBS = (r"(?:add|sav|set|creat|ma[dk]|buil|open|paus|play|skipp|updat|chang|ca
 CLAIM = re.compile(rf"\bI(?:['’]ve| have|['’]ll| will|['’]m| am)?\s+(?:now |just |also )?{_VERBS}\b|^\W*done\b", re.I)
 NUDGE = ("(Automatic check: that reply says you did something, but no tool was called, so nothing happened. "
          "If the user asked for an action, call the right tool now. Otherwise just say so briefly.)")
+
+
+def vram() -> int:
+    """The graphics card's memory in bytes, or 0 if that can't be told."""
+    try:
+        said = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+                              capture_output=True, text=True, timeout=5).stdout
+        return int(said.split()[0]) << 20
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return 0
 
 
 class Core:
@@ -71,14 +83,10 @@ class Core:
         if self.cfg.temperature is None:
             self.cfg.temperature = TEMPERATURE
         self.cfg.reasoning = "on" if self.settings["thinking"] else "off"
-        # The picture part of the model, on the CPU: VRAM is for the chat and the window.
-        eyes = sorted(Path(self.cfg.model_path).expanduser().parent.glob("mmproj*.gguf"))
-        if eyes:
-            self.cfg.cli_args = [*self.cfg.cli_args, "--mmproj", str(eyes[0]), "--no-mmproj-offload"]
-        # llama.cpp keeps 1 GB of VRAM free by default, which here pushes a few layers to the
-        # CPU (49 tokens a second instead of 69). Half that is enough for the window.
-        if not {"-ngl", "--gpu-layers", "--n-gpu-layers", "-fitt", "--fit-target", "-fit", "--fit"} & set(self.cfg.cli_args):
-            self.cfg.cli_args = [*self.cfg.cli_args, "-fitt", "512"]
+        self._vram = vram()
+        self.voice = Voice()
+        self._own_model, self._own_args = self.cfg.model_path, list(self.cfg.cli_args)  # as configured
+        eyes = self._pick_model()
         self.engine = LlamaServer(self.cfg)
         self.engine.on_exit = lambda why: self._state("offline", why)
         self.engine.on_tool_writing = self._tool_writing
@@ -95,7 +103,6 @@ class Core:
                                  "what": what, "id": item.get("id", ""), "items": self._list(what)}))
         self.engine.tools = self.can.specs()
         self.engine.tool_runner = lambda call: self.can.call(call.name, call.arguments)
-        self.voice = Voice()
         self._more_until = 0.0  # what you say before then, and before she speaks, continues your message
         self.spoken: deque = deque(maxlen=6)  # her latest words, to recognise them in the microphone
         self.ears = Ears(self.voice)
@@ -116,6 +123,39 @@ class Core:
         self._wrote, self._day = 0.0, None
         self._chat_lock = asyncio.Lock()
 
+    def _models(self) -> dict[str, models.Model]:
+        dirs = [*models.default_dirs(), *(Path(d).expanduser() for d in self.cfg.model_dirs)]
+        return {m.name: m for m in models.catalog(self.cfg.models, dirs)}
+
+    def _pick_model(self) -> bool:
+        """Point the engine at the chosen model. Returns whether it can see pictures."""
+        chosen = self._models().get(self.settings["model"]) if self.settings["model"] else None
+        self.cfg.model_path = chosen.path if chosen else self._own_model
+        args = list(self._own_args)
+        # The picture part of the model, on the CPU: VRAM is for the chat, the voice and the window.
+        eyes = sorted(Path(self.cfg.model_path).expanduser().parent.glob("mmproj*.gguf"))
+        if eyes:
+            args += ["--mmproj", str(eyes[0]), "--no-mmproj-offload"]
+        # llama.cpp keeps 1 GB of VRAM free by default, which here pushes a few layers to the
+        # CPU (49 tokens a second instead of 69). Half that is enough for the window.
+        own = {*args, *models.args_for(self.cfg.model_path, self.cfg.models)}
+        if not {"-ngl", "--gpu-layers", "--n-gpu-layers", "-fitt", "--fit-target", "-fit", "--fit"} & own:
+            args += ["-fitt", "512"]
+        try:
+            size = Path(self.cfg.model_path).expanduser().stat().st_size
+        except OSError:
+            size = 0
+        too_big = 0 < self._vram < size
+        if too_big and not {"-ub", "--ubatch-size"} & own:
+            args += ["-ub", "2048"]  # partly on the CPU, it reads more than twice as fast in big batches
+        # A Qwen voice, the context and the window need about 4 GB. When they fit beside the model, or
+        # the model doesn't fit anyway, the voice goes on the card. Otherwise it would push part of the
+        # model off it: Qwen3.5 9B went from 64 tokens a second to 16. The CPU still makes speech 1.6
+        # times as fast as it is spoken.
+        self.voice.on_gpu = too_big or size + (4 << 30) <= self._vram
+        self.cfg.cli_args = args
+        return bool(eyes)
+
     # ---- lifecycle ----------------------------------------------------------------------
     def job(self, coro) -> asyncio.Task:
         task = asyncio.create_task(coro)
@@ -134,7 +174,9 @@ class Core:
 
     async def _warm(self) -> None:
         try:  # the first sentence then comes without a wait
-            await self.voice.speak("Ready.", self.settings["voice_name"], 1.0)
+            if not self.voice.qwen.running:
+                async for _ in self.voice.stream("Ready.", self.settings["voice_name"], 1.0):
+                    pass
             await self.voice.hear(b"")
             self.emit("voice_ready", {})
         except Exception as e:
@@ -189,14 +231,21 @@ class Core:
             return text.rstrip(" .,…") + " "
 
     async def _load(self, restart: bool = False) -> None:
-        self._state("booting", "Loading the model")
         try:
+            if not self.voice.ready_for(self.settings["voice_name"]):
+                # The voice goes first: llama.cpp then fits the model into the VRAM that is left.
+                self._state("booting", "Loading the voice")
+                await self.engine.stop()
+                await self.voice.use(self.settings["voice_name"])
+                self._voice_trouble()
+            self._state("booting", "Loading the model")
             text = history.build(self.turns, self.cfg.history_budget_chars).text if self.turns else ""
             if restart:
                 await self.engine.restart(self._system(), text)
             else:
                 self.engine.system_prompt = self._system()
                 await self.engine.start()
+            self.emit("model", {"name": Path(self.cfg.model_path).stem})
             self._state("idle")
             self.job(self.engine.read_ahead())
         except EngineError as e:
@@ -209,6 +258,12 @@ class Core:
             task.cancel()
         await asyncio.gather(*self._jobs, return_exceptions=True)
         await self.engine.stop()
+        await self.voice.stop()
+
+    def _voice_trouble(self) -> None:
+        if self.voice.trouble:
+            self.emit("notice", {"level": "warn", "text": self.voice.trouble})
+            self.voice.trouble = ""
 
     def _state(self, state: str, note: str = "") -> None:
         self.state, self.state_note = state, note
@@ -286,26 +341,39 @@ class Core:
             if not waiting:
                 continue
             ahead = until - loop.time()
+            streams = self.voice.qwen.running  # speaks at once, however much there is to say
             if not complete and ahead < 1.5 and sum(map(len, waiting)) < 40:
                 # A short opener would be over before the next sentence is made: give it company.
                 try:
-                    add(await asyncio.wait_for(self.speech.get(), 0.6))
+                    add(await asyncio.wait_for(self.speech.get(), 0.25 if streams else 0.6))
                     continue
                 except asyncio.TimeoutError:
                     pass
-            parts, waiting[:] = take(waiting, ahead)
+            parts, waiting[:] = take(waiting, 99 if streams else ahead)
             made_for = id_
             try:
-                pcm, rate = await self.voice.speak(joined(parts), self.settings["voice_name"], self.settings["voice_speed"])
-                # Don't start talking while you are.
-                while made_for == self.speech_id and until < loop.time() and self.listener.mode == "live" and self.listener.talking:
-                    await asyncio.sleep(0.03)
-                if made_for == self.speech_id:
-                    self._more_until = 0.0
+                text, begun = joined(parts), False
+                async with aclosing(self.voice.stream(text, self.settings["voice_name"], self.settings["voice_speed"])) as pieces:
+                    async for pcm, rate in pieces:
+                        # Don't start talking while you are.
+                        while (not begun and made_for == self.speech_id and until < loop.time()
+                               and self.listener.mode == "live" and self.listener.talking):
+                            await asyncio.sleep(0.03)
+                        if made_for != self.speech_id:
+                            break
+                        until = max(loop.time(), until) + len(pcm) * 3 / 8 / rate  # base64 of 16-bit
+                        if not begun:
+                            self._more_until = 0.0
+                            self.spoken.append(" ".join(parts))
+                        # The captions need the length of it all, which a stream only knows at the end.
+                        self.emit("audio", {"pcm": pcm, "rate": rate, "parts": [] if begun else parts, "pause": 0,
+                                            **({"seconds": len(text) / 16} if streams and not begun else {})})
+                        begun = True
+                self._voice_trouble()
+                if begun and made_for == self.speech_id:
                     pause = 0.05 if parts[-1].endswith((",", ";", "\u2013", "\u2014")) else 0.25
-                    until = max(loop.time(), until) + len(pcm) * 3 / 8 / rate + pause  # base64 of 16-bit
-                    self.spoken.append(" ".join(parts))
-                    self.emit("audio", {"pcm": pcm, "rate": rate, "parts": parts, "pause": pause})
+                    until += pause
+                    self.emit("audio", {"pcm": "", "rate": 0, "parts": [], "pause": pause})
             except Exception as e:
                 self.emit("log", f"speech: {e}")
 
@@ -497,7 +565,9 @@ class Core:
         return await fn(**p)
 
     async def do_hello(self) -> dict:
-        return {"state": self.state, "listen": self.listener.mode, "note": self.state_note, "settings": self.settings, "voices": VOICES,
+        return {"state": self.state, "listen": self.listener.mode, "note": self.state_note, "settings": self.settings, "voices": self.voice.choices(),
+                "models": {"": f"As configured ({Path(self._own_model).stem})",
+                           **{n: f"{n}, {models.size_label(m.path)}" for n, m in self._models().items()}},
                 "can_speak": self.voice.can_speak, "model": Path(self.cfg.model_path).stem,
                 "workspace": str(self.ws.root), "tools": len(self.engine.tools or []),
                 "waiting": [card for card, _ in self.waiting.values()],
@@ -638,8 +708,10 @@ class Core:
                 changes[k] = v = float(v)
             if k not in DEFAULTS or type(v) is not type(DEFAULTS[k]):
                 raise ValueError(f"bad setting: {k}")
-        if "voice_name" in changes and changes["voice_name"] not in VOICES:
+        if "voice_name" in changes and changes["voice_name"] not in self.voice.choices():
             raise ValueError("no such voice")
+        if changes.get("model") and changes["model"] not in self._models():
+            raise ValueError("no such model")
         if "voice_speed" in changes:
             changes["voice_speed"] = max(0.6, min(1.6, changes["voice_speed"]))
         if "workspace" in changes:
@@ -658,8 +730,12 @@ class Core:
                 self.job(self._listen())
             elif self.listener.mode == "wake":
                 self.listener.set("off")
-        if self.settings["thinking"] != before["thinking"]:
-            self.cfg.reasoning = "on" if self.settings["thinking"] else "off"
+        self.cfg.reasoning = "on" if self.settings["thinking"] else "off"
+        if self.settings["model"] != before["model"]:
+            self.can.look = self._look if self._pick_model() else None
+            self.engine.tools = self.can.specs()
+        if (any(self.settings[k] != before[k] for k in ("thinking", "model"))
+                or not self.voice.ready_for(self.settings["voice_name"]) and self.settings["voice_name"] != before["voice_name"]):
             self.job(self.do_reload())
         elif self.engine.ready and {"workspace", "place"} & set(changes):
             self.engine.system_prompt = self._system()

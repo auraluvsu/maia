@@ -1,6 +1,6 @@
-"""Speaking and listening, all on this machine and on the CPU (the GPU holds the model).
+"""Speaking and listening, all on this machine.
 
-Speech: Kokoro. Listening: Parakeet, or Whisper if that isn't installed. Both load on first use and work in threads.
+Speech: Kokoro on the CPU, or Qwen3-TTS (qwen.py). Listening: Parakeet, or Whisper if that isn't installed. Both load on first use and work in threads.
 """
 
 from __future__ import annotations
@@ -9,7 +9,11 @@ import asyncio
 import base64
 import re
 import threading
+from collections.abc import AsyncIterator
+from contextlib import aclosing
 from pathlib import Path
+
+from . import qwen
 
 FOLDER = Path.home() / ".local" / "share" / "aurora" / "voice"
 PARAKEET = FOLDER / "parakeet"
@@ -106,6 +110,9 @@ class Voice:
     def __init__(self) -> None:
         self._tts = self._stt = None
         self._tts_lock, self._stt_lock = threading.Lock(), threading.Lock()
+        self.qwen = qwen.Qwen()
+        self.on_gpu = True  # where a Qwen voice should run
+        self.trouble = ""  # why Kokoro is speaking instead of the chosen voice
 
     @property
     def can_speak(self) -> bool:
@@ -132,6 +139,46 @@ class Voice:
 
     async def speak(self, text: str, voice: str, speed: float) -> tuple[str, int]:
         return await asyncio.to_thread(self._speak, text, voice, speed)
+
+    def choices(self) -> dict[str, str]:
+        return {**qwen.available(), **VOICES}
+
+    def ready_for(self, voice: str) -> bool:
+        """Whether this voice can be used without loading or unloading anything."""
+        kind = qwen.kind_of(voice)
+        return kind == (self.qwen.kind if self.qwen.running else "") and (not kind or self.qwen.on_gpu == self.on_gpu)
+
+    async def use(self, voice: str) -> None:
+        """Load what this voice needs, and free what it doesn't."""
+        if self.ready_for(voice):
+            return
+        await self.qwen.stop()
+        if kind := qwen.kind_of(voice):
+            try:
+                await self.qwen.start(kind, self.on_gpu)
+            except (qwen.QwenError, OSError) as e:
+                self.trouble = f"The natural voice could not start, so Kokoro speaks: {e}"
+
+    async def stop(self) -> None:
+        await self.qwen.stop()
+
+    async def stream(self, text: str, voice: str, speed: float) -> AsyncIterator[tuple[str, int]]:
+        """Speech in one or more pieces to play without a gap (base64 of 16-bit audio, and its rate)."""
+        if qwen.kind_of(voice):
+            began = False
+            try:
+                if self.qwen.running:
+                    async with aclosing(self.qwen.stream(text, voice)) as pieces:
+                        async for pcm in pieces:
+                            began = True
+                            yield pcm, qwen.RATE
+                    return
+            except qwen.QwenError as e:
+                self.trouble = f"The natural voice stopped, so Kokoro speaks: {e}"
+                if began:
+                    return
+            voice, speed = ("af_heart" if voice == "qwen_heart" else "bf_emma"), 1.05
+        yield await self.speak(text, voice, speed)
 
     def _parakeet(self):
         import sherpa_onnx

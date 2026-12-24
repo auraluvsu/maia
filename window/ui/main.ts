@@ -15,7 +15,7 @@ async function call(method: string, params: any = {}) {
 const go = (method: string, params: any = {}) => call(method, params).catch((e) => { notice(e.message, 'warn'); return undefined })
 
 const S = {
-  mood: 'booting' as Mood, shown: 'booting' as Mood, note: '', settings: {} as any, voices: {} as Record<string, string>, view: '', open: '', chat: null as string | null, workspace: '', model: '', canSpeak: false,
+  mood: 'booting' as Mood, shown: 'booting' as Mood, note: '', settings: {} as any, voices: {} as Record<string, string>, models: {} as Record<string, string>, view: '', open: '', chat: null as string | null, workspace: '', model: '', canSpeak: false,
   tasks: [] as any[], reminders: [] as any[], ideas: [] as any[], artifacts: [] as any[], chats: [] as any[], memories: [] as string[],
 }
 const body = document.body
@@ -266,14 +266,14 @@ async function drawView() {
     const pick = (k: string, from: Record<string, string>) => { const el = h('select', { 'aria-label': k, onchange: (e: any) => save({ [k]: e.target.value }) }, ...Object.entries(from).map(([v, t]) => h('option', { value: v }, t))) as HTMLSelectElement; el.value = s[k]; return el }
     const text = (k: string, hint: string) => h('input', { value: s[k], placeholder: hint, 'aria-label': k, onchange: (e: any) => save({ [k]: e.target.value.trim() }) })
     box.replaceChildren(top('Settings'), h('div.scroll', {},
-      row('Speak replies', S.canSpeak ? 'Read out on this computer' : 'The voice files are missing', toggle('voice')), row('Voice', 'Used from the next sentence', pick('voice_name', S.voices)),
-      row('Speaking speed', `${s.voice_speed}×`, h('input', { type: 'range', min: '0.7', max: '1.5', step: '0.01', value: String(s.voice_speed), 'aria-label': 'Speaking speed', onchange: (e: any) => save({ voice_speed: +e.target.value }) })),
+      row('Speak replies', S.canSpeak ? 'Read out on this computer' : 'The voice files are missing', toggle('voice')), row('Voice', 'Changing to or from a natural voice reloads the model', pick('voice_name', S.voices)),
+      row('Speaking speed', s.voice_name.startsWith('qwen_') ? 'Natural voices set their own pace' : `${s.voice_speed}×`, h('input', { type: 'range', min: '0.7', max: '1.5', step: '0.01', value: String(s.voice_speed), 'aria-label': 'Speaking speed', onchange: (e: any) => save({ voice_speed: +e.target.value }) })),
       row('Answer to “Aurora”', 'Keeps the microphone open. What it hears stays on this computer, and is dropped unless you say her name first.', toggle('wake')),
       row('Think before answering', 'Slower, better at hard questions. Reloads the model.', toggle('thinking')),
       row('Project folder', 'Where files can be read freely, and changed when you approve', text('workspace', '')), row('Your town', 'For the weather panel', text('place', 'Not set')),
       row('Frame rate', 'Matching the screen is smoothest; saving power makes replies about 10% faster', pick('frames', { screen: 'Match the screen', calm: 'Save power' })),
       row('Graphics', 'Takes effect the next time you open Aurora', pick('quality', { high: 'High', light: 'Light' })),
-      row('Model', S.model, h('button.btn', { style: 'justify-self:start', onclick: () => go('reload') }, 'Reload'))))
+      row('Model', 'Changing it reloads, and she keeps the thread of the chat', pick('model', S.models)), row('Reload', S.model, h('button.btn', { style: 'justify-self:start', onclick: () => go('reload') }, 'Reload'))))
   }
 }
 async function weather() {
@@ -350,7 +350,8 @@ const on: Record<string, (d: any) => void> = {
     else if (live && d.tps) keepEnd(() => live!.box.append(h('div.stats', {}, `${d.seconds} s, ${d.tokens} tokens at ${d.tps}/s`)))
     live = null
   },
-  audio(d) { sound.play(d.pcm, d.rate, d.parts, d.pause) },
+  model(d) { S.model = d.name; if (S.view === 'settings') drawView() },
+  audio(d) { sound.play(d.pcm, d.rate, d.parts, d.pause, d.seconds) },
   hush() { sound.hush(); mood() },
   approval, approval_done(d) { document.getElementById(`ask-${d.id}`)?.remove() },
   changed(d) {
@@ -403,7 +404,7 @@ setInterval(weather, 20 * 60_000)
 // ---- start --------------------------------------------------------------------------------------------------------------
 async function start() {
   const d = await call('hello')
-  Object.assign(S, { settings: d.settings, voices: d.voices, canSpeak: d.can_speak, workspace: d.workspace, model: d.model, tasks: d.tasks, reminders: d.reminders, ideas: d.ideas, artifacts: d.artifacts, chats: d.chats, memories: d.memories })
+  Object.assign(S, { settings: d.settings, voices: d.voices, models: d.models, canSpeak: d.can_speak, workspace: d.workspace, model: d.model, tasks: d.tasks, reminders: d.reminders, ideas: d.ideas, artifacts: d.artifacts, chats: d.chats, memories: d.memories })
   scene = new Scene($('#scene') as HTMLCanvasElement, $('#stage'), S.settings.quality === 'high')
   scene.calm = S.settings.frames === 'calm'
   scene.onFrame.push((dt) => {

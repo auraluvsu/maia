@@ -11,7 +11,7 @@ import pytest
 from aurora.config import Config
 from aurora.engine import ToolCall, ToolDone
 from aurora.core import Core
-from aurora.voice import Sentences, joined, speakable, take
+from aurora.voice import Sentences, Voice, joined, speakable, take
 
 
 class Model:
@@ -229,7 +229,7 @@ def test_speech_is_grouped_without_running_dry():
 async def test_speech_order_and_stop(core):
     said = []
 
-    class Fake:
+    class Fake(Voice):
         can_speak = True
 
         async def speak(self, text, voice, speed):
@@ -252,7 +252,7 @@ async def test_speech_order_and_stop(core):
         core._hush()
         core._say("After the stop.")
         core._said()
-        await until(lambda: len(events(core, "audio")) == 2)
+        await until(lambda: len([a for a in events(core, "audio") if a["pcm"]]) == 2)
         assert said[2:] == ["After the stop."]
         core._say("Alone.")  # nothing follows and nobody says so: spoken after a short wait
         await until(lambda: said[-1] == "Alone.")
@@ -260,7 +260,7 @@ async def test_speech_order_and_stop(core):
         task.cancel()
 
 
-class Talker:
+class Talker(Voice):
     can_speak = True
 
     async def speak(self, text, voice, speed): return "A" * 3200, 24000
@@ -298,6 +298,16 @@ async def test_she_waits_while_you_talk(core):
         await until(lambda: events(core, "audio"))
     finally:
         talk.cancel()
+
+
+async def test_where_the_voice_runs(core, tmp_path):
+    big = tmp_path / "m.gguf"
+    for gb, on_gpu, batches in ((3, True, False), (6, False, False), (20, True, True)):
+        with open(big, "wb") as f:
+            f.truncate(gb << 30)  # takes no space on the disk
+        core._vram = 8 << 30
+        core._pick_model()
+        assert (core.voice.on_gpu, "-ub" in core.cfg.cli_args) == (on_gpu, batches), gb
 
 
 async def test_a_voice_cannot_approve(core):

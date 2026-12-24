@@ -61,6 +61,20 @@ uv tool install --editable .          # the `aurora` command, from any folder
   curl -Lo smart-turn.onnx https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx
   ```
 
+- **A more natural voice** (optional; an NVIDIA card): Qwen3-TTS 0.6B, which
+  starts speaking sooner than Kokoro. Then choose one of the "natural" voices in Settings:
+
+  ```sh
+  uv pip install --python .venv/bin/python -e '.[qwen-voice]'
+  mkdir -p ~/.local/share/aurora/voice/qwen && cd ~/.local/share/aurora/voice/qwen
+  from=https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF/resolve/main
+  curl -Lo tokenizer.gguf $from/qwen-tokenizer-12hz-Q8_0.gguf
+  curl -Lo base.gguf $from/qwen-talker-0.6b-base-Q8_0.gguf                # Emma and Heart
+  curl -Lo customvoice.gguf $from/qwen-talker-0.6b-customvoice-Q8_0.gguf  # the others
+  ```
+
+  It needs 2 to 3 GB of VRAM. When that would push part of the model off the card, it runs on the CPU instead.
+
 The window is built on first start, and again whenever its source changes.
 
 ## What it can do
@@ -103,7 +117,7 @@ The sandbox offers the languages whose compilers are installed. To add one, add 
 
 ## Settings
 
-Voice, speed, thinking, project folder, town and graphics are in the Settings view (saved in
+Voice, speed, model, thinking, project folder, town and graphics are in the Settings view (saved in
 `~/.config/aurora/jarvis.json`). The rest is an optional file, `~/.config/aurora/config.toml`, read
 at start:
 
@@ -142,7 +156,8 @@ args = ["-ngl", "99", "-ot", '\.ffn_.*_exps\.=CPU']   # single quotes keep the b
     window/               Electron and three.js: scene.ts (3D core), hud.ts (dials), audio.ts, main.ts
     aurora/bridge.py      started by the window; messages over stdin and stdout, no port
     aurora/core.py        the chat, approvals, reminders and speech
-    aurora/voice.py       Kokoro speaks, Parakeet or Whisper writes down what you say, on the CPU
+    aurora/voice.py       Kokoro speaks, Parakeet or Whisper writes down what you say
+    aurora/qwen.py        the natural voices, in a process of their own
     aurora/listen.py      the open microphone: her name, when you are done, when you interrupt
     aurora/abilities/     what Aurora can do: web, sandbox, desktop, artifacts, tasks
     aurora/tools.py       files and commands, with the read-only checks and approvals
