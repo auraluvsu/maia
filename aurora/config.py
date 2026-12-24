@@ -45,6 +45,8 @@ class Config:
     low_vram: bool = False
     # Seconds a command may run before it is stopped.
     tool_timeout: float = 30.0
+    # Most tool steps in a row for one message; then she stops and asks whether to go on.
+    max_tool_steps: int = 40
     # Folders outside that one the tools may read, added when you answer "always".
     permissions_path: str = field(default_factory=lambda: str(_permissions.DEFAULT_PATH))
     # Extra flags passed straight to `llama server`, e.g. ["-ngl", "99"]

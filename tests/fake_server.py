@@ -10,6 +10,7 @@ exactly what reached the model. What it answers depends on the last user message
 - ``chatty``: writes a lot to stderr first (it must be drained)
 - ``tool NAME {json}`` (when tools are offered): calls that tool, then answers
   ``saw:<the tool's result>``; ``loop`` calls run_command every time it may
+- ``cutoff``: calls run_command, but is cut off halfway while "OLD" is in the conversation
 - anything else: ``first:<message>``, or ``again:<message>`` for the same conversation a
   second time (a regenerated reply)
 
@@ -91,6 +92,9 @@ class Handler(BaseHTTPRequestHandler):
                 if last["role"] == "user" or text == "loop":
                     self._tool_call(text)
                     return
+            if text == "cutoff" and last["role"] == "user":
+                self._tool_call('tool run_command {"command": "ls"}', cut="OLD" in key)
+                return
             if last["role"] == "tool":
                 text = "saw:" + last["content"]
             self._stream(text, again)
@@ -101,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
         self.wfile.flush()
 
-    def _tool_call(self, text: str) -> None:
+    def _tool_call(self, text: str, cut: bool = False) -> None:
         """"tool NAME {json}" calls that tool; "loop" calls run_command every time."""
         name, args = ("run_command", '{"command": "ls"}') if text == "loop" else (
             text.split(" ", 2)[1:] + ["{}"])[:2]
@@ -109,10 +113,11 @@ class Handler(BaseHTTPRequestHandler):
         self._send(chunk({"reasoning_content": "use a tool"}))
         self._send(chunk({"tool_calls": [{"index": 0, "id": "call-1", "type": "function",
                                           "function": {"name": name, "arguments": ""}}]}))
+        args = args[:8] if cut else args
         for i in range(0, len(args), 5):  # the arguments arrive in pieces
             self._send(chunk({"tool_calls": [{"index": 0, "function": {"arguments": args[i:i + 5]}}]}))
         self._send(b"data: " + json.dumps({
-            "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "length" if cut else "tool_calls"}],
             "timings": {**TIMINGS, "predicted_n": 7},
         }).encode() + b"\n\n")
         self._send(b"data: [DONE]\n\n")

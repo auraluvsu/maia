@@ -134,6 +134,7 @@ at start:
 | `cli_args` | `[]` | Extra `llama server` flags, e.g. `["-ngl", "99"]` |
 | `models` | `{}` | Flags for one model only, below |
 | `tool_timeout` | `30` | Seconds a command may run |
+| `max_tool_steps` | `40` | Most tool steps for one message; then she stops and asks whether to carry on |
 | `memory`, `memory_budget_chars` | `true`, `1200` | Remembered facts, and the most they may add to the prompt |
 | `chat_summaries`, `summary_budget_chars` | `true`, `800` | Summaries of past chats, likewise |
 | `save_chats`, `history_budget_chars` | `true`, `6000` | Saved chats, and how much of one is given back |
