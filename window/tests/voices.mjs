@@ -19,6 +19,8 @@ try {
   if (big) {
     await change('model', big)
     check('the model changed', (await page.evaluate(() => jarvis.S.model)) === big)
+    const label = await page.textContent('#model')
+    check('the label names it', label.startsWith(big.replace(/(-UD)?-I?Q\d.*$/, '')), label)
     await t.ask('What did I just ask you to say? One short sentence.', 90000)
     const answer = await page.evaluate(() => log.lastElementChild.innerText)
     check('it knows the chat so far', /hello/i.test(answer), answer.slice(0, 120))

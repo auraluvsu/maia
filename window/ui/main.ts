@@ -296,6 +296,10 @@ function media(p: any) {
 }
 
 // ---- what the core tells us -------------------------------------------------------------------------------------
+function showModel(name: string) {
+  S.model = name
+  $('#model').textContent = `${name.replace(/(-UD)?-I?Q\d.*$/, '')}, on this computer`
+}
 const on: Record<string, (d: any) => void> = {
   state(d) {
     S.mood = d.state
@@ -350,7 +354,7 @@ const on: Record<string, (d: any) => void> = {
     else if (live && d.tps) keepEnd(() => live!.box.append(h('div.stats', {}, `${d.seconds} s, ${d.tokens} tokens at ${d.tps}/s`)))
     live = null
   },
-  model(d) { S.model = d.name; if (S.view === 'settings') drawView() },
+  model(d) { showModel(d.name); if (S.view === 'settings') drawView() },
   audio(d) { sound.play(d.pcm, d.rate, d.parts, d.pause, d.seconds) },
   hush() { sound.hush(); mood() },
   approval, approval_done(d) { document.getElementById(`ask-${d.id}`)?.remove() },
@@ -413,7 +417,7 @@ async function start() {
     drawDials(dt)
     if (S.shown === 'listening') drawWave($('#wave') as HTMLCanvasElement, wave)
   })
-  $('#model').textContent = `${d.model.replace(/-Q\d.*$/, '')}, on this computer`
+  showModel(d.model)
   drawModes()
   showChat(d.chat)
   for (const w of ['tasks', 'reminders']) draw(w)
