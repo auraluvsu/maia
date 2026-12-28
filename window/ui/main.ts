@@ -118,7 +118,7 @@ function drawText(force = false) {
 }
 
 const MODES = {
-  ask: { name: 'Ask', hint: 'Ask Maia anything', wrap: (t: string) => t },
+  ask: { name: 'Ask', hint: 'Ask Maia anything, or type /claude to hand over a coding job', wrap: (t: string) => t },
   theory: { name: 'Theory', hint: 'State your theory, and Maia will try to break it', wrap: (t: string) => `I propose a theory. Test it properly, tell me how likely it is to be true, and save it to the idea board.\n\n${t}` },
   project: { name: 'Project', hint: 'Describe a project you have in mind', wrap: (t: string) => `I have an idea for a new project. Shape it into a plan with me: goal, smallest useful version, risks and first three steps. Save it to the idea board.\n\n${t}` },
 }
@@ -129,7 +129,7 @@ function drawModes() {
 async function send(text = input.value) {
   text = text.trim()
   if (!text) return
-  const full = MODES[mode].wrap(text)
+  const full = /^\/claude\b/i.test(text) ? text : MODES[mode].wrap(text)
   sound.hush()
   try { await call('send', { text: full }) } catch (e: any) { notice(e.message, 'warn'); return }
   if (input.value.trim() === text) { input.value = ''; grow() }

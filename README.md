@@ -27,6 +27,7 @@ To talk from anywhere, bind the second one in `hyprland.lua`, for example:
 | `Esc` | Stop the reply, end the conversation, or close what is open |
 | `Ctrl+1` to `Ctrl+6` | Core, Artifacts, Ideas, History, Memory, Settings |
 | `/` | Jump to the message box |
+| `/claude` | Hand a coding job to [Claude](#hand-a-job-to-claude) |
 | `F11` | Full screen |
 
 In a conversation you just talk. She answers when you finish, and stops when you talk over her.
@@ -106,6 +107,28 @@ ask, even after "Always allow". To take back an "Always allow", remove it at the
 The window draws at your screen's refresh rate. That takes some of the graphics card from the
 model: at 280 Hz, replies came about 10% slower than at 70 frames a second. Settings, Frame rate,
 Save power goes back to 60 to 120.
+
+## Hand a job to Claude
+
+For coding that is too much for a local model, type `/claude`, the project and the job:
+
+    /claude website add a page for spare parts, with tests
+
+It needs [Claude Code](https://claude.com/claude-code), logged in, and a git project in the project folder.
+Your words go to Claude as you typed them. It works in the background on its own copy of the project (a git
+worktree of your last commit, so not your uncommitted changes), and Maia tells you when it is done.
+
+| | |
+|---|---|
+| `/claude and also…` | Go on with the last job |
+| `/claude status` | How it is going |
+| `/claude diff` | What it changed |
+| `/claude accept` | See the diff on a card, and put it in your project once you approve. Nothing is committed |
+| `/claude stop`, `/claude discard` | Stop it; delete its work |
+
+This is not local: Claude sends what it reads in the project to Anthropic, and it counts towards your Claude
+plan. An API key in the environment is not used. Claude Code runs commands as you, in its auto mode, which refuses
+what looks risky; it can't ask you, and `git push` is off.
 
 ## Connect your accounts
 

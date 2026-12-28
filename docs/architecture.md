@@ -67,6 +67,7 @@ Three ideas explain most of the design:
 | `llama server` | `engine.py` | While a model is loaded | The language model |
 | `python -m maia.qwen` | `qwen.py` | While a "natural" voice is chosen | Speech that can crash, or be freed from VRAM, by itself |
 | `bwrap`, commands, desktop helpers | The tools | One call | Work for a single tool call |
+| `claude -p` | `claude.py` | One `/claude` job; ends with Maia | A coding job, in its own git worktree |
 
 Kokoro, Parakeet, Whisper and the small listening models run on the CPU, in threads of the core.
 
@@ -298,6 +299,7 @@ at the first message of a chat, and then stay, so the model need not read its pr
 | `~/.local/share/maia/chats/` | One JSON file per chat | `chats.py` |
 | `~/.local/share/maia/{tasks,reminders,ideas}.json` | Lists | `abilities/store.py` |
 | `~/.local/share/maia/artifacts/` | One JSON file each, with earlier versions | `abilities/artifacts.py` |
+| `~/.local/share/maia/claude.json`, `claude/` | Open `/claude` jobs, and their git worktrees | `claude.py` |
 | `~/.local/share/maia/voice/` | Speech and listening models | You; Whisper downloads itself |
 
 Maia was called Aurora until December 2026. `move_old_folders` (`config.py`) renames the old `aurora`
@@ -320,8 +322,10 @@ a crash leaves the old version. A list that can't be read is moved aside as `.br
 | Web pages and local network | Every address and redirect must resolve to public IPs, and the connection goes to the IP that was checked (`PublicOnly`) |
 | Text the model reads | Pages, files and the screen are labelled as data, not instructions |
 | Other users and the model | The server's socket is in a 0700 directory |
+| Claude and your files | It works in its own worktree. Your copy gets exactly the diff you approved, or nothing |
 
-An approved command is **not** sandboxed. It runs as you, in the project folder.
+An approved command is **not** sandboxed. It runs as you, in the project folder. Neither is Claude: the worktree
+keeps your copy apart, but its commands run as you, checked only by Claude Code's auto mode.
 
 ## 12. Sharing the graphics card
 
