@@ -7,7 +7,8 @@ gives it callbacks for approval and for "something changed". The policy:
 * free: looking things up, sandboxed Python, apps, windows, media, and Maia's own tasks,
   reminders, ideas and artifacts;
 * approved by you, each time: file changes and other commands (tools.py), remembering a
-  fact, and opening a web address that didn't come from you, a search or a page.
+  fact, opening a web address that didn't come from you, a search or a page, and saving a
+  draft or an event in your accounts (online.py).
 """
 
 from __future__ import annotations
@@ -22,12 +23,13 @@ from .. import tools as _tools
 from ..memory import MemoryStore
 from ..tools import Result
 from . import artifacts as _artifacts
+from .accounts import AccountError
 from . import desktop, sandbox, web
 from .store import DATA_DIR, Store
 
-# (kind, title, detail) -> True to go ahead
-Confirm = Callable[[str, str, str], Awaitable[bool]]
-S, I = {"type": "string"}, {"type": "integer"}
+# (kind, title, detail) -> True to go ahead. With always="what the button says", also "always".
+Confirm = Callable[..., Awaitable[bool | str]]
+S, I, B = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
 REGISTRY: dict[str, tuple[dict, Callable]] = {}
 
 
@@ -58,7 +60,8 @@ class Abilities:
     def __init__(self, workspace: _tools.Workspace, *, data_dir: Path = DATA_DIR,
                  memory: MemoryStore | None = None, confirm: Confirm | None = None,
                  look: Callable[[bytes, str], Awaitable[str]] | None = None,
-                 changed: Callable[[str, dict], None] = lambda what, item: None) -> None:
+                 changed: Callable[[str, dict], None] = lambda what, item: None,
+                 accounts=None) -> None:
         self.ws = workspace
         self.tasks = Store(data_dir / "tasks.json")
         self.reminders = Store(data_dir / "reminders.json")
@@ -68,6 +71,7 @@ class Abilities:
         self.confirm = confirm  # None: never ask, refuse
         self.look = look  # answers a question about a picture; None: no eyes
         self.changed = changed
+        self.accounts = accounts  # accounts.Accounts; None: none
         self.seen = web.Seen()
 
     def specs(self) -> list[dict]:
@@ -78,12 +82,19 @@ class Abilities:
             hidden.add("remember")
         if not sandbox.available():
             hidden.add("run_code")
+        on = self.accounts.view() if self.accounts else {}
+        hidden |= {n for account, names in (("github", online.GITHUB), ("google", online.GOOGLE))
+                   if not on.get(account) for n in names}
         return [*(_tools.specs("all") or []), *(s for n, (s, _) in REGISTRY.items() if n not in hidden)]
 
     async def call(self, name: str, arguments: str) -> Result:
         if name not in REGISTRY:
             return await _tools.call(self.ws, name, arguments)
         spec, fn = REGISTRY[name]
+        account = "github" if name in online.GITHUB else "google" if name in online.GOOGLE else ""
+        if account and not (self.accounts and self.accounts.on(account)):
+            return Result(f"Error: {account} is not connected. The user can connect it in Settings.",
+                          f"{account} is not connected", False)
         try:
             args = json.loads(arguments or "{}")
             if not isinstance(args, dict):
@@ -96,7 +107,7 @@ class Abilities:
             return Result(f"Error: {name} also needs {', '.join(lacking)}.", f"{name}: bad arguments", False)
         try:
             return await fn(self, **args)
-        except (web.WebError, desktop.DesktopError, _artifacts.ArtifactError) as e:
+        except (web.WebError, desktop.DesktopError, _artifacts.ArtifactError, AccountError) as e:
             return Result(f"Error: {e}.", f"{name.replace('_', ' ')}: {str(e)[:80]}", False)
         except (TypeError, ValueError, AttributeError, OSError) as e:
             return Result(f"Error: {e}.", f"{name}: failed", False)
@@ -393,3 +404,7 @@ async def remember(a: Abilities, fact: str) -> Result:
         return Result("That was already remembered.", "already remembered")
     a.changed("memories", {"id": "", "title": fact})
     return Result("Remembered.", f"remembered: {fact[:80]}")
+
+
+# It uses what is defined above.
+from . import online  # noqa: E402

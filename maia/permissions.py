@@ -2,8 +2,8 @@
 
 Pure data and file handling, no UI. Stored as JSON in
 ``~/.local/share/maia/permissions.json``. It holds folders the tools may read outside
-the one Maia was started in, and exact commands they may run without asking (with
-``tools = "all"``). You add them by answering "always" when asked, and remove them in
+the one Maia was started in, exact commands they may run without asking (with
+``tools = "all"``), and kinds of action, such as every comment on GitHub. You add them by answering "always" when asked, and remove them in
 the Settings view.
 """
 
@@ -73,6 +73,23 @@ class Permissions:
             return False
         cmds.remove(command)
         self._save({**self._load(), "commands": cmds})
+        return True
+
+    # ---- kinds of action (tools.KINDS) ------------------------------------------------
+    def kinds(self) -> list[str]:
+        kinds = self._load().get("kinds", [])
+        return [k for k in kinds if isinstance(k, str)] if isinstance(kinds, list) else []
+
+    def grant_kinds(self, kinds: set[str]) -> None:
+        if new := sorted(kinds - set(self.kinds())):
+            self._save({**self._load(), "kinds": self.kinds() + new})
+
+    def revoke_kind(self, kind: str) -> bool:
+        kinds = self.kinds()
+        if kind not in kinds:
+            return False
+        kinds.remove(kind)
+        self._save({**self._load(), "kinds": kinds})
         return True
 
     def _save(self, data: dict) -> None:

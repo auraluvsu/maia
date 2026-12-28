@@ -1,5 +1,6 @@
 """The model's tools: the read-only check, paths and permissions, and running things."""
 
+import shlex
 import json
 import os
 import shutil
@@ -12,6 +13,7 @@ from maia.tools import (
     CommandError,
     Workspace,
     call,
+    line_kinds,
     read_file,
     run_command,
     split_command,
@@ -464,3 +466,60 @@ def test_the_model_is_told_to_search_before_giving_up(root):
 
     text = system_prompt(root)
     assert "don't give up" in text and "fd -i" in text and "find" in text
+
+
+@pytest.mark.parametrize("line", [
+    "gh pr list --state open --json number,title,createdAt,url --limit 100", "gh issue list --repo me/app",
+    "gh issue view 3 -R me/app --comments", "gh pr checks 5", "gh search prs --author @me", "gh project item-list 4 --owner me",
+    "gh pr view https://github.com/me/app/pull/5", "gh issue list --search 'assignee:@me is:open'"])
+def test_gh_commands_that_read_are_allowed(line):
+    assert why_not_read_only(shlex.split(line)) is None
+
+
+@pytest.mark.parametrize("line", [
+    "gh", "gh pr", "gh pr merge 5", "gh pr close 5", "gh issue create -t x", "gh issue delete 3", "gh repo delete me/app",
+    "gh pr --repo me/app merge 5", "gh -R me/app pr list", "gh auth token", "gh auth status --show-token",
+    "gh api repos/me/app -X DELETE", "gh api user", "gh release download v1", "gh run rerun 1", "gh secret list",
+    "gh alias set x y", "gh extension install a/b", "gh project item-delete 4", "gh pr view 5 --web", "gh pr view 5 -cw",
+    "gh pr list -R evil.example/a/b", "gh pr list --repo=evil.example/a/b", "gh pr list -Revil.example/a/b",
+    "gh pr view https://evil.example/a/b/pull/1", "gh pr list -R git@evil.example:a/b", "gh repo view evil.example/a/b"])
+def test_other_gh_commands_ask(line):
+    assert why_not_read_only(shlex.split(line))
+
+
+@pytest.mark.parametrize("line, kinds", [
+    ("gh issue comment 3 -R me/app --body 'See https://x.org/a and me@x.org: ok'", {"comment"}), ("gh pr comment 5 -b hi", {"comment"}),
+    ("gh issue close 3 --reason 'not planned'", {"close"}), ("gh issue reopen 3 --repo=me/app", {"close"}), ("gh pr close 5", {"close"}),
+    ("gh issue close 3 -c Done", {"close", "comment"}), ("gh issue close 3 && gh issue view 3 | head -5", {"close"}),
+    ("gh issue close 3 && gh issue comment 4 -b x", {"close", "comment"}),
+    # anything else is asked about as before
+    ("gh issue comment 3 -F ~/.ssh/id_rsa", set()), ("gh issue comment 3 --body-file x", set()), ("gh issue comment 3 --delete-last --yes", set()),
+    ("gh issue comment 3 --edit-last -b x", set()), ("gh issue comment 3", set()), ("gh pr close 5 --delete-branch", set()), ("gh pr close 5 -d", set()),
+    ("gh issue comment 3 -b x -R evil.example/a/b", set()), ("gh issue comment https://evil.example/a/b/issues/1 -b x", set()),
+    ("gh issue comment 3 -b \"$(cat key)\"", set()), ("gh issue close 3; rm x", set()), ("gh issue close 3 > out", set()),
+    ("gh issue close 3 4", set()), ("gh issue delete 3", set()), ("gh pr merge 5", set()), ("gh issue view 3", set())])
+def test_what_always_covers_for_gh(line, kinds):
+    assert line_kinds(line) == kinds
+
+
+async def test_always_covers_the_next_comment_too(root, tmp_path, monkeypatch):
+    seen, asked = tmp_path / "seen", []
+    (tmp_path / "bin").mkdir()
+    fake = tmp_path / "bin" / "gh"
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {seen}\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}:{os.environ['PATH']}")
+
+    async def approve(command, danger):
+        asked.append(command)
+        return "always", command
+    ws = Workspace(root, Permissions(tmp_path / "kinds.json"), approve=approve)
+    ws.run_any = True
+    for line in ("gh issue comment 3 -b 'first one'", "gh pr comment 8 -R me/app --body 'something else'"):
+        assert (await run_command(ws, line)).ok
+    assert len(asked) == 1 and seen.read_text().count("\n") == 2 and ws.permissions.commands() == []
+    await run_command(ws, "gh issue comment 3 -F secret.txt")
+    assert len(asked) == 2
+    assert ws.permissions.revoke_kind("comment")
+    await run_command(ws, "gh issue comment 3 -b again")
+    assert len(asked) == 3

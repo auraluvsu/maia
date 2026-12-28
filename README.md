@@ -92,7 +92,9 @@ The window is built on first start, and again whenever its source changes.
 | Read files in the project folder | Read outside the project folder |
 | Open apps and links, switch windows, media, volume | Open a web address it came up with itself |
 | Look at the screen when you ask | Remember a fact about you |
-| Tasks, reminders, ideas, artifacts | |
+| Tasks, reminders, ideas, artifacts | Save a mail draft or add a calendar event |
+| | Create, comment on or close an issue; open or merge a pull request; change a project board |
+| Read your GitHub, Gmail and calendar, once connected; `gh` commands that only read | |
 
 Artifacts are documents, apps, charts, diagrams, SVG pictures and code. Apps run in a sandboxed
 frame with no network and no access to the rest of the window. The last 30 earlier versions are kept.
@@ -104,6 +106,32 @@ ask, even after "Always allow". To take back an "Always allow", remove it at the
 The window draws at your screen's refresh rate. That takes some of the graphics card from the
 model: at 280 Hz, replies came about 10% slower than at 70 frames a second. Settings, Frame rate,
 Save power goes back to 60 to 120.
+
+## Connect your accounts
+
+Both are off until you connect them in Settings, Accounts. Maia uses GitHub's and Google's own MCP servers.
+
+**GitHub.** Install [`gh`](https://cli.github.com), run `gh auth login`, then press Connect. She reads issues,
+pull requests and project boards, says at start what is open, and looks every 10 minutes for what others
+opened. When you ask, she can create issues, comment, close or reopen issues, open and merge pull requests,
+create boards, put things on them, set a field such as Status, and post status updates. You approve each
+one on a card. For comments, and for closing and reopening, one "Always allow" covers them all, also when she
+uses `gh`; the rest asks every time. A merge covers only the version on the card: if someone pushes after that, it fails.
+
+`gh` itself may do more than this, such as delete things. It is Maia, not GitHub, that keeps to the list.
+
+**Gmail and Calendar.** Google wants everyone to make their own client for this:
+
+1. Press "Make a Google client". On Google's page, create a project, keep the type **Desktop app** and
+   "Use this client for an AI-powered agent", and continue.
+2. Paste the client ID and secret into Settings and press Connect.
+3. Sign in on the page that opens, and tick every box.
+
+She can search and read mail, and read your calendar. Drafts and events wait for your approval. She has no
+permission to send mail, and events she adds invite nobody.
+
+What she reads stays on this computer, and becomes part of the saved chat. Your Google sign-in is kept in
+`~/.local/share/maia/accounts.json`, readable only by you. Disconnect deletes it and ends it at Google.
 
 ## Add an ability
 

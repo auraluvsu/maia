@@ -113,6 +113,7 @@ the stream.
 | Approvals | `answer` |
 | Voice | `mic`, `live`, `transcribe`, `hush` (stop only the voice), `read` (a reply, aloud) |
 | Lists | `add_task`, `update`, `remove`, `artifact` |
+| Accounts | `connect`, `disconnect` |
 | Other | `set`, `reload`, `media`, `weather` |
 
 **Events** are handled by the `on` table in `main.ts`:
@@ -189,9 +190,9 @@ llama.cpp caches and in `model_dirs`.
 
 ## 7. Tools and approvals
 
-The model sees up to 29 tools: 4 for files and commands (`tools.py`) and 25 abilities
+The model sees up to 46 tools: 4 for files and commands (`tools.py`) and 42 abilities
 (`abilities/__init__.py`). An ability is hidden when it can't work: `run_code` without `bwrap`,
-`look_at_screen` without the model's vision file.
+`look_at_screen` without the model's vision file, and the 17 for accounts until you connect one.
 
 `@ability` registers a function with its JSON schema. `Abilities.call` checks the arguments, runs it, and
 returns a `Result`: `output` for the model, `summary` for the chat, and `ok`. Errors become results
@@ -204,6 +205,8 @@ too, so the model can react to them.
 | `abilities/sandbox.py` | Runs programs in six languages | `bwrap`, `prlimit`, the compilers |
 | `abilities/desktop.py` | Apps, windows, media, volume, screen, telemetry | Hyprland and small command-line programs |
 | `abilities/artifacts.py` | Artifacts and their versions | |
+| `abilities/online.py` | GitHub, mail and calendar tools | `accounts.py` |
+| `abilities/accounts.py` | Signing in, and a small MCP client | GitHub's and Google's MCP servers |
 | `abilities/store.py` | JSON lists: tasks, reminders, ideas | |
 
 **A command takes one of two paths:**
@@ -214,9 +217,23 @@ too, so the model can react to them.
 2. **Anything else: in bash, after you approve the exact line.** You can edit it first. "Always" remembers
    that exact line, except for ones matched by `risky()`, which ask every time.
 
+For GitHub comments, and for closing and reopening, "Always" covers the kind of action instead (`KINDS`), for
+the GitHub tools and for `gh` alike. `gh_kinds` accepts plain text options only, and the line then runs
+without a shell, so `$(...)`, a file as the text, or deleting still asks.
+
 **Approvals** are futures. `Core._ask` shows a card and waits for `answer`. The kinds are `folder`,
-`command`, `change` (with a diff), `link` and `memory`. In a conversation you can decline by voice but
+`command`, `change` (with a diff), `link`, `memory`, `mail`, `event` and `github`. In a conversation you can decline by voice but
 only approve with a click, because anyone in the room could say yes.
+
+**Accounts** are reached over MCP, but the model never sees the servers' own tool lists. One Google tool
+is described in up to 26 KB, and a server could reword its list at any time. `online.py` has 17 short tools
+instead, and calls the servers' tools itself. GitHub is reached twice: over a connection that the server
+keeps read only, and over one with just the five tools that change something, used after an approval. A
+merge names the commit that was on the card. Google's
+permissions allow a draft but not sending. What is read is marked as data, and addresses in mail still ask
+before they are opened.
+
+`Core._watch` looks at GitHub every 10 minutes and shows what others opened.
 
 ## 8. Voice
 
@@ -277,7 +294,7 @@ at the first message of a chat, and then stay, so the model need not read its pr
 | `~/.config/maia/jarvis.json` | The Settings view | `core.py` |
 | `~/.local/share/maia/about-me.md` | About you, in your words | You |
 | `~/.local/share/maia/memories.md` | Remembered facts | `memory.py` |
-| `~/.local/share/maia/permissions.json` | Folders and commands you always allow | `permissions.py` |
+| `~/.local/share/maia/permissions.json` | Folders, commands and kinds of action you always allow | `permissions.py` |
 | `~/.local/share/maia/chats/` | One JSON file per chat | `chats.py` |
 | `~/.local/share/maia/{tasks,reminders,ideas}.json` | Lists | `abilities/store.py` |
 | `~/.local/share/maia/artifacts/` | One JSON file each, with earlier versions | `abilities/artifacts.py` |

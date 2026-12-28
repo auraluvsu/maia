@@ -16,7 +16,7 @@ const go = (method: string, params: any = {}) => call(method, params).catch((e) 
 
 const S = {
   mood: 'booting' as Mood, shown: 'booting' as Mood, note: '', settings: {} as any, voices: {} as Record<string, string>, models: {} as Record<string, string>, view: '', open: '', chat: null as string | null, workspace: '', model: '', canSpeak: false,
-  tasks: [] as any[], reminders: [] as any[], ideas: [] as any[], artifacts: [] as any[], chats: [] as any[], memories: [] as string[], folders: [] as string[], commands: [] as string[],
+  tasks: [] as any[], reminders: [] as any[], ideas: [] as any[], artifacts: [] as any[], chats: [] as any[], memories: [] as string[], folders: [] as string[], commands: [] as string[], kinds: [] as string[], accounts: { github: false, google: false },
 }
 const body = document.body
 const input = $<HTMLTextAreaElement>('#input'), log = $('#log'), caption = $('#caption')
@@ -37,7 +37,11 @@ const DOING: Record<string, string> = {
   add_task: 'Adding a task', list_tasks: 'Reading your tasks', update_task: 'Updating a task', set_reminder: 'Setting a reminder', reminders: 'Reminders', save_idea: 'Saving an idea', list_ideas: 'Reading the idea board',
   update_idea: 'Updating an idea', create_artifact: 'Making an artifact', edit_artifact: 'Changing an artifact', list_artifacts: 'Reading artifacts', remember: 'Remembering', read_file: 'Reading a file',
   get_time: 'Checking the time', run_command: 'Running a command', write_file: 'Writing a file', edit_file: 'Editing a file',
+  github_open: 'Checking GitHub', github_issues: 'Reading issues', github_read: 'Reading GitHub', github_projects: 'Reading your boards', github_create_issue: 'Creating an issue', github_comment: 'Commenting on GitHub', github_set_issue: 'Changing an issue',
+  github_create_pull: 'Opening a pull request', github_merge_pull: 'Merging a pull request', github_create_project: 'Creating a board', github_project_item: 'Changing a board', github_project_update: 'Posting an update', search_mail: 'Searching your mail', read_mail: 'Reading a mail', draft_mail: 'Writing a draft',
+  list_events: 'Checking your calendar', add_event: 'Adding an event',
 }
+const KINDS: Record<string, string> = { comment: 'Comment on GitHub', close: 'Close and reopen on GitHub' }
 let thinkingOfText = false
 let ears = 'off' // 'wake': waiting for her name, 'live': in a conversation
 function mood() {
@@ -197,7 +201,7 @@ function approval(card: any) {
   }
   const el = h('div.panel.ask', { id: `ask-${card.id}`, role: 'alertdialog', 'aria-label': card.title }, h('h2', {}, card.title),
     card.danger && h('p.danger', {}, `Careful: this ${card.danger}.`), detail,
-    h('div.buttons', {}, h('button.btn.warn', { onclick: () => answer('once') }, 'Approve'), card.always && h('button.btn', { onclick: () => answer('always') }, 'Always allow'), h('button.btn', { onclick: () => answer('deny') }, 'Decline')))
+    h('div.buttons', {}, h('button.btn.warn', { onclick: () => answer('once') }, 'Approve'), card.always && h('button.btn', { onclick: () => answer('always') }, typeof card.always === 'string' ? card.always : 'Always allow'), h('button.btn', { onclick: () => answer('deny') }, 'Decline')))
   $('#approvals').append(el)
 }
 
@@ -217,7 +221,7 @@ function draw(what: string) {
     $('#reminders ul').replaceChildren(...S.reminders.slice(0, 4).map((r) => h('li', { style: 'grid-template-columns:1fr auto' }, h('span', {}, h('b', {}, r.text), h('small', {}, when(r.at))), drop('reminders', r.id, r.text))))
   }
   drawTabs()
-  if ((VIEWS.some((v) => v.id === S.view && v.from === what) || (S.view === 'settings' && (what === 'folders' || what === 'commands'))) && !S.open) drawView()
+  if ((VIEWS.some((v) => v.id === S.view && v.from === what) || (S.view === 'settings' && ['folders', 'commands', 'kinds'].includes(what))) && !S.open) drawView()
 }
 const VIEWS = [
   { id: '', name: 'Core', from: '' }, { id: 'artifacts', name: 'Artifacts', from: 'artifacts' }, { id: 'ideas', name: 'Ideas', from: 'ideas' },
@@ -289,8 +293,30 @@ async function drawView() {
       row('Frame rate', 'Matching the screen is smoothest; saving power makes replies about 10% faster', pick('frames', { screen: 'Match the screen', calm: 'Save power' })),
       row('Graphics', 'Takes effect the next time you open Maia', pick('quality', { high: 'High', light: 'Light' })),
       row('Model', 'Changing it reloads, and she keeps the thread of the chat', pick('model', S.models)), row('Reload', S.model, h('button.btn', { style: 'justify-self:start', onclick: () => go('reload') }, 'Reload')),
-      h('h3', {}, 'Always allowed'), ...allowed('folders', 'Read'), ...allowed('commands', 'Run'), !S.folders.length && !S.commands.length && h('p.empty', {}, 'Nothing. What you answer “Always allow” to is listed here.')))
+      h('h3', {}, 'Accounts'), ...accounts(row),
+      h('h3', {}, 'Always allowed'), ...allowed('folders', 'Read'), ...allowed('commands', 'Run'), ...S.kinds.map((k) => { const name = KINDS[k] ?? k; return h('div.rowitem', {}, h('span', {}, name), drop('kinds', k, name, 'Stop allowing')) }), !S.folders.length && !S.commands.length && !S.kinds.length && h('p.empty', {}, 'Nothing. What you answer “Always allow” to is listed here.')))
   }
+}
+// Kept outside the view, which is drawn again on every change.
+const google = { id: '', secret: '', busy: '', turn: 0 }
+const GOOGLE_SETUP = 'https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true'
+function accounts(row: (name: string, note: string, el: HTMLElement) => HTMLElement) {
+  const change = async (method: string, params: any) => {
+    const turn = ++google.turn
+    google.busy = params.name; drawView()
+    const r = await go(method, params)
+    if (turn === google.turn) google.busy = '' // not when you started over
+    if (r) { S.accounts = r; if (params.name === 'google') google.id = google.secret = '' }
+    if (S.view === 'settings') drawView()
+  }
+  const button = (name: string, text: string, method: string, params: () => any = () => ({})) => h('button.btn', { style: 'justify-self:start', disabled: google.busy === name && name !== 'google', 'aria-label': `${text} ${name}`, onclick: () => change(method, { name, ...params() }) }, google.busy !== name ? text : name === 'google' ? 'Open the page again' : 'One moment')
+  const field = (k: 'id' | 'secret', hint: string) => h('input', { type: k === 'secret' ? 'password' : 'text', value: google[k], placeholder: hint, 'aria-label': `Google ${hint}`, autocomplete: 'off', spellcheck: false, oninput: (e: any) => { google[k] = e.target.value } })
+  return [
+    row('GitHub', S.accounts.github ? 'Connected. Maia tells you when others open something, and asks before changing anything.' : 'Issues, pull requests and project boards. Signs in as the gh command does.', S.accounts.github ? button('github', 'Disconnect', 'disconnect') : button('github', 'Connect', 'connect')),
+    S.accounts.google ? row('Gmail and Calendar', 'Connected. Maia can read, and asks before saving a draft or an event. She can’t send mail.', button('google', 'Disconnect', 'disconnect'))
+      : row('Gmail and Calendar', google.busy === 'google' ? 'Sign in on the page that opened in your browser' : 'First make your own Google client, then paste its ID and secret here', h('div.stack', {},
+        h('button.btn', { style: 'justify-self:start', onclick: () => window.maia.open(GOOGLE_SETUP) }, 'Make a Google client'), field('id', 'client ID'), field('secret', 'client secret'), button('google', 'Connect', 'connect', () => ({ id: google.id, secret: google.secret })))),
+  ]
 }
 async function weather() {
   const w = await call('weather').catch(() => null)
@@ -427,7 +453,7 @@ setInterval(weather, 20 * 60_000)
 // ---- start --------------------------------------------------------------------------------------------------------------
 async function start() {
   const d = await call('hello')
-  Object.assign(S, { settings: d.settings, voices: d.voices, models: d.models, canSpeak: d.can_speak, workspace: d.workspace, model: d.model, tasks: d.tasks, reminders: d.reminders, ideas: d.ideas, artifacts: d.artifacts, chats: d.chats, memories: d.memories, folders: d.folders, commands: d.commands })
+  Object.assign(S, { accounts: d.accounts, settings: d.settings, voices: d.voices, models: d.models, canSpeak: d.can_speak, workspace: d.workspace, model: d.model, tasks: d.tasks, reminders: d.reminders, ideas: d.ideas, artifacts: d.artifacts, chats: d.chats, memories: d.memories, folders: d.folders, kinds: d.kinds, commands: d.commands })
   scene = new Scene($('#scene') as HTMLCanvasElement, $('#stage'), S.settings.quality === 'high')
   scene.calm = S.settings.frames === 'calm'
   scene.onFrame.push((dt) => {

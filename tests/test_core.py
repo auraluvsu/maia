@@ -100,6 +100,19 @@ async def test_a_change_waits_for_approval(core):
         assert (core.ws.root / "a.txt").exists() is exists
 
 
+async def test_always_says_what_it_covers(core):
+    core.engine.script = [ToolCall("1", "run_command", '{"command": "gh issue close 3"}')]
+    await core.do_send("close it")
+    await until(lambda: events(core, "approval"))
+    card = events(core, "approval")[0]
+    assert card["always"] == "Always allow closing and reopening"
+    await core.do_answer(card["id"], "deny")
+    await core.turn
+    core.ws.permissions.grant_kinds({"close"})
+    assert (await core.do_hello())["kinds"] == ["close"]
+    assert await core.do_remove("kinds", "close") == []
+
+
 async def test_risky_commands_never_get_always(core):
     core.engine.script = [ToolCall("1", "run_command", '{"command": "rm -rf stuff"}')]
     await core.do_send("clean")
@@ -384,6 +397,30 @@ async def test_hushing_her_does_not_stop_the_reply(core, monkeypatch):
     await core.do_send("hi")
     await until(lambda: len(events(core, "turn_done")) == 2)
     assert queued(core) == ["The next reply is spoken again."]
+
+
+async def test_github_is_watched(core, monkeypatch):
+    import maia.core
+    told, item = [], {"kind": "issue", "repo": "me/app", "title": "It broke"}
+
+    async def notify(*text): told.append(text)
+    async def news(): return [item], [item] if events(core, "notice") else []
+    monkeypatch.setattr(maia.core.desktop, "notify", notify)
+    monkeypatch.setattr(maia.core, "WATCH_EVERY", 0.01)
+    core.accounts.data["github"] = True
+    monkeypatch.setattr(core.accounts, "news", news)
+    core.job(core._watch())
+    await until(lambda: told)
+    assert "1 open issue" in events(core, "notice")[0]["text"] and told[0] == ("GitHub", "New issue in me/app: It broke")
+
+
+async def test_connecting_an_account_offers_its_tools(core, monkeypatch):
+    async def waiting(): return []
+    monkeypatch.setattr(core.accounts, "waiting", waiting)
+    assert await core.do_connect("github") == {"github": True, "google": False}
+    assert "github_open" in str(core.engine.tools) and "GitHub" in core.engine.system_prompt
+    await core.do_disconnect("github")
+    assert "github_open" not in str(core.engine.tools) and "GitHub" not in core.engine.system_prompt
 
 
 async def test_reading_a_reply_again(core, monkeypatch):
