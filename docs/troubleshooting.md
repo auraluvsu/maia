@@ -124,7 +124,7 @@ grows with the context size.
   `8192` is plenty for chat; raise it if you paste long documents or use tools a lot.
 - **Mixture-of-experts models** such as Qwen3.6-35B-A3B are bigger than VRAM, but only a
   few "experts" work on each token. Keep the experts in system RAM and the rest on the GPU,
-  with flags for that model only (see the README's Models section):
+  with flags for that model only (see the end of the README's [Settings](../README.md#settings)):
   `args = ["-ngl", "99", "-ot", '\.ffn_.*_exps\.=CPU', "-fa", "on"]`, or `--cpu-moe`. On
   the RTX 5060 that ran at about 50 tokens/s in 3.6 GB of VRAM, with the 21 GB of experts
   in RAM.

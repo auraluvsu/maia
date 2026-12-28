@@ -1,7 +1,7 @@
 # Plan: giving Maia's model tools
 
 > **Status: done.** Phase 1 was #40, phase 2 #41 (#36). Phase 3 (#37), phase 4 (#38) and
-> phase 5 (#39) were the last three PRs. The README's Tools section describes what was built;
+> phase 5 (#39) were the last three PRs. The README's [What it can do](../README.md#what-it-can-do) describes what was built;
 > this page is kept as the reasoning behind it.
 
 Goal: let the model **read files**, **run shell commands** and **write or edit code** in the
@@ -113,8 +113,8 @@ them to one folder.
 
 Revised in #36: instead of separate `list_files` and `grep` tools, the model runs real
 commands, which a small model already knows how to write. Read-only ones (`cat`, `rg`, `jq`,
-`sed -n`, `find`, `git log`…) run without asking; see the README's Tools section for the
-list and the flags that are refused.
+`sed -n`, `find`, `git log`…) run without asking; `READ_ONLY` in
+`maia/tools.py` has the list and the flags that are refused.
 
 | Tool | What it does | Needs approval |
 |---|---|---|

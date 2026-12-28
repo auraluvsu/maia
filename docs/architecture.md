@@ -361,6 +361,4 @@ care. There is no CI: run these before opening a pull request.
 - **Reminders ring only while Maia is open.** Missed ones are announced at the next start.
 - **The public-address check looks a name up separately from the request.** A site that changes its DNS
   answer in between could get around it.
-- **Left from the terminal UI:** the helpers in `config.py` for writing the config file and reading typed
-  settings, and the fact suggestions in `memory.py`, are only used by tests. The `reasoning` key in
-  `config.toml` is overridden by the Settings view.
+- **`reasoning` in `config.toml` does nothing.** The Settings view decides whether the model thinks first.

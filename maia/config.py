@@ -1,16 +1,11 @@
 from __future__ import annotations
 
-import json
-import os
-import re
-import tempfile
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import chats as _chats
 from . import memory as _memory
-from . import models as _models
 from . import permissions as _permissions
 
 CONFIG_PATH = Path.home() / ".config" / "maia" / "config.toml"
@@ -86,140 +81,3 @@ def load_config(path: Path = CONFIG_PATH) -> Config:
         if hasattr(cfg, key):
             setattr(cfg, key, value)
     return cfg
-
-
-# ---- writing settings back -----------------------------------------------
-def toml_value(value: object) -> str:
-    """A scalar as TOML. JSON's string escapes are valid in a TOML basic string."""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, (int, float)):
-        return repr(value)
-    if isinstance(value, str):
-        return json.dumps(value, ensure_ascii=False)
-    raise TypeError(f"can't write {type(value).__name__} to the config file")
-
-
-def _key_span(lines: list[str], key: str, top_end: int) -> tuple[int, int] | None:
-    """Lines [start, end) holding top-level ``key = ...``, multi-line strings included."""
-    pattern = re.compile(rf"^\s*{re.escape(key)}\s*=\s*(.*)$")
-    for i in range(top_end):
-        m = pattern.match(lines[i].rstrip("\n"))
-        if not m:
-            continue
-        rest = m.group(1)
-        for quote in ('"""', "'''"):
-            if rest.startswith(quote) and rest.count(quote) < 2:  # string goes on
-                for j in range(i + 1, top_end):
-                    if quote in lines[j]:
-                        return i, j + 1
-                return i, top_end
-        return i, i + 1
-    return None
-
-
-def update_config_file(path: Path, changes: dict[str, object | None]) -> None:
-    """Set top-level keys in a TOML config file, leaving everything else as written.
-
-    A value of None removes the key (back to the built-in default). Comments, other
-    keys and tables are kept. The result is parsed back and compared before it
-    replaces the file, so a file this can't edit safely is left untouched (ValueError).
-    """
-    text = path.read_text(encoding="utf-8") if path.exists() else ""
-    try:
-        tomllib.loads(text)
-    except tomllib.TOMLDecodeError as e:  # never "repair" a file by rewriting it
-        raise ValueError(f"{path} is not valid TOML: {e}") from None
-    lines = text.splitlines(keepends=True)
-    if lines and not lines[-1].endswith("\n"):
-        lines[-1] += "\n"
-    for key, value in changes.items():
-        top_end = next(
-            (i for i, line in enumerate(lines) if re.match(r"^\s*\[", line)), len(lines)
-        )
-        span = _key_span(lines, key, top_end)
-        new = [] if value is None else [f"{key} = {toml_value(value)}\n"]
-        if span is not None:
-            lines[span[0] : span[1]] = new
-        elif new:
-            at = top_end
-            while at > 0 and not lines[at - 1].strip():  # before blank lines above a table
-                at -= 1
-            lines[at:at] = new
-    result = "".join(lines)
-    try:
-        data = tomllib.loads(result)
-    except tomllib.TOMLDecodeError as e:
-        raise ValueError(f"could not update {path} safely: {e}") from None
-    for key, value in changes.items():
-        if data.get(key) != value:
-            raise ValueError(f"could not update {key!r} in {path} safely")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".config-", suffix=".toml")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(result)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
-# ---- settings given as text ----------------------------------------------
-REASONING_MODES = ("auto", "on", "off")
-TEMPERATURE_RANGE = (0.0, 2.0)
-
-
-def parse_temperature(text: str) -> float:
-    """A number in range."""
-    text = text.strip().lower()
-    try:
-        value = float(text)
-    except ValueError:
-        raise ValueError(f"not a number: {text!r}") from None
-    low, high = TEMPERATURE_RANGE
-    if not low <= value <= high:  # also rejects nan and inf
-        raise ValueError(f"temperature must be between {low:g} and {high:g}")
-    return value
-
-
-def parse_reasoning(text: str) -> str:
-    mode = text.strip().lower()
-    if mode not in REASONING_MODES:
-        raise ValueError("reasoning must be one of " + ", ".join(REASONING_MODES))
-    return mode
-
-
-def model_catalog(cfg: Config) -> list[_models.Model]:
-    """Every model there is: named ones first, then those found on disk."""
-    dirs = _models.default_dirs() + [Path(os.path.expanduser(d)) for d in cfg.model_dirs]
-    return _models.catalog(cfg.models, dirs)
-
-
-def resolve_model(text: str, known: list[_models.Model]) -> _models.Model:
-    """A model's name (any case) or a path to an existing .gguf file.
-
-    A path keeps ``~`` as given, so it reads well; raises ValueError otherwise.
-    """
-    text = text.strip()
-    if found := _models.find(text, known):
-        return found
-    full = os.path.expanduser(text)
-    if not os.path.isfile(full):
-        raise ValueError(f"no model called {text!r}")
-    if not full.endswith(".gguf"):
-        raise ValueError(f"not a .gguf file: {text}")
-    return _models.Model(model_label(text, {}), text)
-
-
-def model_label(path: str, table: dict) -> str:
-    """A short name for a model path: its name in ``[models]`` if it has one, else the
-    file name without .gguf."""
-    real = os.path.realpath(os.path.expanduser(path))
-    for m in _models.named_models(table):
-        if os.path.realpath(os.path.expanduser(m.path)) == real:
-            return m.name
-    return os.path.basename(path).removesuffix(".gguf")
