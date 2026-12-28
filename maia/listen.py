@@ -1,7 +1,7 @@
 """Following the open microphone: the wake word and live conversation, all on the CPU.
 
 :class:`Ears` holds the models. :class:`Listener` decides, 32 ms at a time, what the sound means:
-waiting for "Aurora", or in a conversation, when you have finished and when you interrupt.
+waiting for "Maia", or in a conversation, when you have finished and when you interrupt.
 Nothing heard before the name is kept or shown.
 """
 
@@ -20,8 +20,11 @@ from .voice import FOLDER, Voice
 FRAME = 512  # samples: 32 ms at 16 kHz
 _START, _GO_ON = 0.55, 0.35  # how sure the detector must be that speech starts, and continues
 
-_NAME = re.compile(r"^\W*(?:(?:hey|hi|hello|ok|okay|k|yo|so|and|um|uh|oh|right)\W+)?"
-                   r"(?:au?|o|e)r+(?:o|au|ou|aw)r+(?:a|ah|er|e)\b(?!\W+(?:boreali|austral))[\s,.!?:;-]*", re.I)
+_MAIA = r"(?:ma[iyj]+ah?|myah?)"  # the ways it gets written down: Maia, Maya, Maja, Mya
+_HEY = r"\W*(?:(?:hey|hi|hello|ok|okay|k|yo|so|and|um|uh|oh|right)\W+)?"
+_NAME = re.compile(rf"^{_HEY}{_MAIA}\b(?!['’])[\s,.!?:;-]*", re.I)
+# Parakeet often writes "Mayor". Only when the name was already recognised by its sound is that her.
+_MISSPELT = re.compile(rf"^({_HEY})(?:may[aeo]\w*|mea|mia)\b(?!['’])", re.I)
 _UNFINISHED = re.compile(r"\b(?:a|an|the|to|and|or|but|because|of|with|my|your|if|um+|uh+|er+)[\s,.…-]*$", re.I)
 _BYE = re.compile(r"(?:ok(?:ay)? |thanks? |thank you |alright )?(?:good ?bye|bye(?: bye)?|that s all|that is all|that ll be all|stop listening|"
                   r"go to sleep|end (?:the )?conversation|never ?mind|see you(?: later)?)(?: for now| then)?(?: thanks| thank you)?")
@@ -30,13 +33,13 @@ _NOD = re.compile(r"(?:(?:m+h*m*|hm+|uh huh|yeah|yep|yes|ok|okay|right|sure|i se
 
 
 def named(text: str) -> bool:
-    """Whether what was said starts by calling Aurora."""
+    """Whether what was said starts by calling Maia."""
     return _NAME.match(text) is not None
 
 
 def without_name(text: str) -> str:
     rest = _NAME.sub("", text, count=1)
-    rest = re.sub(r"[\s,]+aurora([.!?]*)$", r"\1", rest, flags=re.I)
+    rest = re.sub(rf"[\s,]+{_MAIA}([.!?]*)$", r"\1", rest, flags=re.I)
     return rest[:1].upper() + rest[1:]
 
 
@@ -46,7 +49,7 @@ def words(text: str) -> str:
 
 def meaning(text: str) -> str:
     """"bye", "stop", "nod" (you are only following along) or "say"."""
-    plain = words(re.sub(r"[\s,]+aurora\W*$", "", _NAME.sub("", text, count=1), flags=re.I))
+    plain = words(re.sub(rf"[\s,]+{_MAIA}\W*$", "", _NAME.sub("", text, count=1), flags=re.I))
     for kind, pattern in (("bye", _BYE), ("stop", _STOP), ("nod", _NOD)):
         if pattern.fullmatch(plain):
             return kind
@@ -54,7 +57,7 @@ def meaning(text: str) -> str:
 
 
 def is_echo(heard: str, spoken: str) -> bool:
-    """Whether the microphone only picked up what Aurora is saying herself."""
+    """Whether the microphone only picked up what Maia is saying herself."""
     heard_, spoken_ = words(heard).split(), words(spoken).split()
     if not heard_ or not spoken_:
         return False
@@ -112,13 +115,13 @@ class Ears:
         return float(np.ravel(out)[0])
 
     def called(self, audio: np.ndarray) -> bool:
-        """Whether this starts with "Aurora". A tiny model that is told to expect the name:
+        """Whether this starts with "Maia". A tiny model that is told to expect the name:
         in tests it found it far more often than keyword detectors, without false alarms."""
         audio = np.concatenate([np.zeros(3200, "float32"), audio[:40000], np.zeros(3200, "float32")])
         with self._lock:
             parts, _ = self._names.transcribe(
                 audio, language="en", beam_size=1, temperature=0, without_timestamps=True,
-                condition_on_previous_text=False, max_new_tokens=16, hotwords="Aurora")
+                condition_on_previous_text=False, max_new_tokens=16, hotwords="Maya")  # spelled so, "Mayor" and "Mia" are not taken for it
             return named(" ".join(p.text for p in parts))
 
     def words(self, audio: np.ndarray) -> str:
@@ -142,7 +145,7 @@ def _frames(seconds: float) -> int:
 class Listener:
     """``feed`` it the microphone. It calls back with:
 
-    ``heard(text)``     something was said to Aurora
+    ``heard(text)``     something was said to Maia
     ``interrupt(all)``  you are talking over her, or (``all``) told her to stop
     ``changed(mode)``   "off", "wake" (waiting for the name) or "live" (in a conversation)
     ``duck(on)``        lower her voice while it is unclear whether you are interrupting
@@ -297,6 +300,8 @@ class Listener:
         loud = self._loud
         text, done = await asyncio.gather(asyncio.to_thread(self.ears.words, said),
                                           asyncio.to_thread(self.ears.finished, said))
+        if self._called:
+            text = _MISSPELT.sub(r"\1Maia", text)
         kind = meaning(text)
         # Over her voice, "mm-hm" means go on, and her own words are the microphone hearing her.
         over = self._over > 2 and not self._called

@@ -1,4 +1,4 @@
-"""Artifacts: things Aurora makes for you to look at and use.
+"""Artifacts: things Maia makes for you to look at and use.
 
 One JSON file each, with every version kept. Showing them (sandboxed) is up to the app.
 """

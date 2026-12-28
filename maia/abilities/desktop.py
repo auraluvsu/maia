@@ -35,7 +35,7 @@ async def run(*argv: str, timeout: float = 6, data: bytes | None = None) -> str:
 
 
 async def launch(*argv: str) -> None:
-    """Start something that outlives this command (and Aurora)."""
+    """Start something that outlives this command (and Maia)."""
     if shutil.which(argv[0]) is None:
         raise DesktopError(f"{argv[0]} is not installed")
     proc = await asyncio.create_subprocess_exec(
@@ -182,7 +182,7 @@ async def screenshot() -> bytes:
 
 
 async def notify(title: str, body: str = "") -> None:
-    await run("notify-send", "-a", "Aurora", "--", title, body)
+    await run("notify-send", "-a", "Maia", "--", title, body)
 
 
 # ---- the machine --------------------------------------------------------------------------------

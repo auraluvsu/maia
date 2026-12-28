@@ -1,7 +1,7 @@
 """The model's tools: reading files and running commands.
 
 No UI here: asking you for permission is a callback the app provides. Everything runs
-in the folder Aurora was started in (the *workspace*). Paths outside it need your
+in the folder Maia was started in (the *workspace*). Paths outside it need your
 permission, given once or remembered (permissions.py).
 
 Read-only commands run at once and never use a shell: the line is split into words
@@ -1098,7 +1098,7 @@ def _read_text(target: Path) -> str | None:
 def _write_atomic(target: Path, text: str) -> None:
     """Replace the file in one step, keeping its permissions; a crash leaves the old one."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".aurora")
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".maia")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(text)

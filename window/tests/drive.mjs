@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 export const ROOT = path.join(import.meta.dirname, '..')
 export async function launch(env = {}, args = []) {
-  const data = env.AURORA_DATA || process.env.AURORA_DATA || mkdtempSync(path.join(tmpdir(), 'jarvis-test-'))
-  // e.g. AURORA_SETTINGS='{"voice_name":"qwen_emma"}' to test with another voice or model
-  if (process.env.AURORA_SETTINGS) writeFileSync(path.join(data, 'jarvis.json'), process.env.AURORA_SETTINGS)
-  const app = await _electron.launch({ executablePath: path.join(ROOT, 'node_modules/electron/dist/electron'), args: [ROOT, `--user-data-dir=${data}/profile`, ...args], env: { ...process.env, AURORA_DATA: data, ...env } })
-  app.process().stderr.on('data', (d) => process.env.AURORA_DEBUG && process.stderr.write(d))
+  const data = env.MAIA_DATA || process.env.MAIA_DATA || mkdtempSync(path.join(tmpdir(), 'jarvis-test-'))
+  // e.g. MAIA_SETTINGS='{"voice_name":"qwen_emma"}' to test with another voice or model
+  if (process.env.MAIA_SETTINGS) writeFileSync(path.join(data, 'jarvis.json'), process.env.MAIA_SETTINGS)
+  const app = await _electron.launch({ executablePath: path.join(ROOT, 'node_modules/electron/dist/electron'), args: [ROOT, `--user-data-dir=${data}/profile`, ...args], env: { ...process.env, MAIA_DATA: data, ...env } })
+  app.process().stderr.on('data', (d) => process.env.MAIA_DEBUG && process.stderr.write(d))
   const page = await app.firstWindow()
   page.setDefaultTimeout(9000)
   const errors = []

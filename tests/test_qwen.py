@@ -5,8 +5,8 @@ import sys
 
 import pytest
 
-from aurora import models, qwen
-from aurora.voice import Voice
+from maia import models, qwen
+from maia.voice import Voice
 from test_core import core, events, until  # noqa: F401 (core is a fixture)
 
 FAKE = """

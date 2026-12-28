@@ -1,15 +1,13 @@
 """Finding models on disk and reading [models] from the config."""
 
-from aurora.models import (
+from maia.models import (
     Model,
     args_for,
     catalog,
     default_dirs,
     discover,
-    find,
     hf_cache,
     named_models,
-    problems,
     size_label,
 )
 
@@ -72,10 +70,6 @@ def test_named_models_take_a_path_or_a_table():
         Model("small", "~/m/small.gguf", named=True),
         Model("qwen", "~/m/qwen.gguf", ("--cpu-moe", "-fa", "on"), named=True),
     ]
-    assert problems(table) == [
-        "[models] broken needs a path",
-        "[models] bad-args: args must be a list of strings",
-    ]
 
 
 def test_catalog_puts_named_first_and_does_not_repeat_them(tmp_path):
@@ -85,16 +79,6 @@ def test_catalog_puts_named_first_and_does_not_repeat_them(tmp_path):
     (folder / "gemma-Q4.gguf").write_bytes(b"x")
     table = {"qwen": {"path": str(folder / "qwen-Q4.gguf"), "args": ["--cpu-moe"]}}
     assert [m.name for m in catalog(table, [folder])] == ["qwen", "gemma-Q4"]
-
-
-def test_find_by_name_any_case_or_by_path(tmp_path):
-    folder = tmp_path / "models"
-    folder.mkdir()
-    (folder / "Qwen-Q4.gguf").write_bytes(b"x")
-    models = catalog({}, [folder])
-    assert find("qwen-q4", models).name == "Qwen-Q4"
-    assert find(str(folder / "Qwen-Q4.gguf"), models).name == "Qwen-Q4"
-    assert find("nope", models) is None
 
 
 def test_args_follow_the_model_whatever_path_it_was_loaded_by(tmp_path, monkeypatch):

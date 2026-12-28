@@ -1,6 +1,6 @@
-"""Small JSON stores for what Aurora keeps: tasks, reminders, ideas and artifacts.
+"""Small JSON stores for what Maia keeps: tasks, reminders, ideas and artifacts.
 
-Each store is one file, written atomically, in ``~/.local/share/aurora``. A file that
+Each store is one file, written atomically, in ``~/.local/share/maia``. A file that
 can't be read is moved aside (``.broken``), never overwritten.
 """
 
@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-DATA_DIR = Path.home() / ".local" / "share" / "aurora"
+DATA_DIR = Path.home() / ".local" / "share" / "maia"
 
 
 def now() -> str:

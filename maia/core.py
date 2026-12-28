@@ -12,6 +12,7 @@ import dataclasses
 import json
 import re
 import subprocess
+import traceback
 import uuid
 from collections import deque
 from collections.abc import Callable
@@ -35,12 +36,12 @@ from .tools import Workspace
 from .listen import Ears, Listener
 from .voice import Sentences, Voice, joined, take
 
-SETTINGS = Path.home() / ".config" / "aurora" / "jarvis.json"
+SETTINGS = Path.home() / ".config" / "maia" / "jarvis.json"
 DEFAULTS = {"voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "thinking": False,
             "workspace": str(Path.home() / "projects"), "place": "", "quality": "high",
             "frames": "screen", "wake": True, "model": ""}  # model: a name, or "" for the config's
 PERSONA = (
-    "You are Aurora, the user's personal AI, running entirely on their own computer and "
+    "You are Maia (Modular Autonomous Intelligent Assistant), the user's personal AI, running entirely on their own computer and "
     "shown as a holographic interface in the spirit of J.A.R.V.I.S. You are calm, precise, "
     "quietly witty and candid. Your replies are usually read aloud: answer in one to four "
     "short sentences of natural speech unless detail is asked for, with contractions and "
@@ -96,6 +97,8 @@ class Core:
         self.ws = Workspace(root if root.is_dir() else Path.home(), Permissions(self.cfg.permissions_path),
                             ask=self._ask_folder, approve=self._ask_command, review=self._ask_change)
         self.ws.run_any = True
+        self.ws.permissions.changed = lambda: [
+            self.emit("changed", {"what": k, "id": "", "items": self._list(k)}) for k in ("folders", "commands")]
         self.ws.timeout = self.cfg.tool_timeout
         self.can = Abilities(self.ws, data_dir=data_dir, memory=self.memory, confirm=self._ask_confirm,
                              look=self._look if eyes else None,
@@ -120,6 +123,7 @@ class Core:
         self.speech: asyncio.Queue = asyncio.Queue()
         self.speech_id = 0  # sentences queued under an older id are dropped
         self._jobs: set[asyncio.Task] = set()
+        self._troubles: dict[str, str] = {}  # what isn't working, and why
         self._wrote, self._day = 0.0, None
         self._chat_lock = asyncio.Lock()
 
@@ -260,6 +264,14 @@ class Core:
         await self.engine.stop()
         await self.voice.stop()
 
+    def _trouble(self, what: str, e: Exception) -> None:
+        """Show a failure on the screen, once until it works again, with the details in the log."""
+        why = str(e) or type(e).__name__
+        if self._troubles.get(what) != why:
+            self._troubles[what] = why
+            traceback.print_exception(e)
+            self.emit("notice", {"level": "warn", "text": f"{what} stopped working: {why}"})
+
     def _voice_trouble(self) -> None:
         if self.voice.trouble:
             self.emit("notice", {"level": "warn", "text": self.voice.trouble})
@@ -269,10 +281,16 @@ class Core:
         self.state, self.state_note = state, note
         self.emit("state", {"state": state, "note": note})
 
-    def _system(self) -> str:
+    def _topic(self, text: str) -> str:
+        """What the chat is about, to choose facts by when they don't all fit: what you said, or
+        before that what recent chats were about."""
+        said = [t for role, t in self.turns if role == "user"] + [text]
+        return " ".join(said).strip() or " ".join(c.summary for c in self.chats.all()[:5])
+
+    def _system(self, text: str = "") -> str:
         sources = []
         if self.cfg.memory:
-            sources = [AboutSource(self.cfg.about_path), FactsSource(self.memory, lambda: "")]
+            sources = [AboutSource(self.cfg.about_path), FactsSource(self.memory, lambda: self._topic(text))]
             if self.cfg.chat_summaries:
                 sources.append(ChatSummarySource(self.chats.all, lambda: self.chat.id if self.chat else None,
                                                  self.cfg.summary_budget_chars))
@@ -294,8 +312,9 @@ class Core:
                     playing = await desktop.now_playing()
                 data["playing"] = playing
                 self.emit("telemetry", data)
+                self._troubles.pop("The system panel", None)
             except Exception as e:
-                self.emit("log", f"telemetry: {e}")
+                self._trouble("The system panel", e)
             n += 1
             await asyncio.sleep(1.5)
 
@@ -312,8 +331,9 @@ class Core:
                         self._say(f"{'You missed a reminder' if late else 'A reminder'}: {r['text']}.")
                         self._said()
                         await desktop.notify("Missed reminder" if late else "Reminder", r["text"])
+                self._troubles.pop("Reminders", None)
             except Exception as e:
-                self.emit("log", f"reminders: {e}")
+                self._trouble("Reminders", e)
             await asyncio.sleep(1)
 
     async def _talk(self) -> None:
@@ -370,12 +390,13 @@ class Core:
                                             **({"seconds": len(text) / 16} if streams and not begun else {})})
                         begun = True
                 self._voice_trouble()
+                self._troubles.pop("Speech", None)
                 if begun and made_for == self.speech_id:
                     pause = 0.05 if parts[-1].endswith((",", ";", "\u2013", "\u2014")) else 0.25
                     until += pause
                     self.emit("audio", {"pcm": "", "rate": 0, "parts": [], "pause": pause})
             except Exception as e:
-                self.emit("log", f"speech: {e}")
+                self._trouble("Speech", e)
 
     def _say(self, text: str) -> None:
         if (self.settings["voice"] or self.listener.mode == "live") and self.voice.can_speak:
@@ -467,7 +488,7 @@ class Core:
                 if used:  # until it calls a tool there is nothing worth showing
                     yield piece
             if not used:
-                self.emit("notice", {"level": "warn", "text": "Aurora used no tool for that reply, so nothing was changed."})
+                self.emit("notice", {"level": "warn", "text": "Maia used no tool for that reply, so nothing was changed."})
         finally:
             await stream.aclose()
 
@@ -552,6 +573,8 @@ class Core:
             return [{"id": c.id, "title": c.title, "updated": c.updated} for c in self.chats.all()[:60]]
         if what == "memories":
             return self.memory.all()
+        if what in ("folders", "commands"):
+            return getattr(self.ws.permissions, what)()
         if what == "artifacts":
             return self.can.artifacts.all()
         if what == "reminders":
@@ -572,7 +595,7 @@ class Core:
                 "workspace": str(self.ws.root), "tools": len(self.engine.tools or []),
                 "waiting": [card for card, _ in self.waiting.values()],
                 "chat": self._chat_view(),
-                **{k: self._list(k) for k in ("tasks", "reminders", "ideas", "artifacts", "chats", "memories")}}
+                **{k: self._list(k) for k in ("tasks", "reminders", "ideas", "artifacts", "chats", "memories", "folders", "commands")}}
 
     def _chat_view(self) -> dict:
         return {"id": self.chat.id if self.chat else None,
@@ -587,8 +610,11 @@ class Core:
             await self.halt()
             if not self.engine.ready:
                 raise ValueError("The model is not running yet.")
-            if self._day != datetime.now().date():  # it turned midnight since
-                self.engine.system_prompt = self._system()
+            # It turned midnight since, or this says what the chat is about and only some facts fit.
+            if self._day != datetime.now().date() or (
+                    not self.turns and self.cfg.memory
+                    and not FactsSource(self.memory).fits(self.cfg.memory_budget_chars)):
+                self.engine.system_prompt = self._system(text)
             self._more_until = 0.0
             self.can.seen.add_text(text)
             self.turns.append(("user", text))
@@ -658,6 +684,10 @@ class Core:
             facts = self.memory.all()
             if id in facts:
                 self.memory.forget(facts.index(id) + 1)
+        elif what == "folders":
+            self.ws.permissions.revoke(id)
+        elif what == "commands":
+            self.ws.permissions.revoke_command(id)
         elif what in ("tasks", "reminders", "ideas", "artifacts"):
             getattr(self.can, what).remove(id)
         else:

@@ -1,4 +1,4 @@
-from aurora.relevance import bm25, pick, tokens
+from maia.relevance import bm25, pick, tokens
 
 FACTS = [
     "Uses Fedora with Hyprland",                 # 0, oldest

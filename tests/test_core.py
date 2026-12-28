@@ -1,4 +1,4 @@
-"""The core with Aurora's fake llama server standing in for the model."""
+"""The core with Maia's fake llama server standing in for the model."""
 
 import asyncio
 import dataclasses
@@ -8,17 +8,17 @@ from pathlib import Path
 
 import pytest
 
-from aurora.config import Config
-from aurora.engine import ToolCall, ToolDone
-from aurora.core import Core
-from aurora.voice import Sentences, Voice, joined, speakable, take
+from maia.config import Config
+from maia.engine import ToolCall, ToolDone
+from maia.core import Core
+from maia.voice import Sentences, Voice, joined, speakable, take
 
 
 class Model:
     """Stands in for the engine: plays back a scripted reply."""
 
     ready, exit_reason, last_timings, on_exit = True, None, None, None
-    system_prompt, history = "", ""
+    system_prompt, history, tools = "", "", None
 
     def __init__(self):
         self.script, self.messages, self.asked, self.interrupted = [], [], [], 0
@@ -172,13 +172,13 @@ async def test_a_claim_without_a_tool_is_sent_back(core):
     ("I've added it.", True), ("I'll set the volume.", True), ("Done.", True), ("I'm capturing that.", True),
     ("I think you should add a test.", False), ("I would open with e4.", False), ("Tea was created in China.", False)])
 def test_what_counts_as_a_claim(text, claim):
-    from aurora.core import CLAIM
+    from maia.core import CLAIM
     assert bool(CLAIM.search(text)) is claim
 
 
 async def test_reminders_ring_once(core):
     core.can.reminders.add(text="tea", at=(datetime.now() - timedelta(seconds=1)).isoformat(), fired=False)
-    import aurora.core as module
+    import maia.core as module
     told = []
 
     async def notify(*a): told.append(a)
@@ -319,3 +319,44 @@ async def test_a_voice_cannot_approve(core):
     assert core.waiting and not core.engine.asked
     await core._heard("No, don't.")
     assert (await asked)["answer"] == "deny"
+
+
+async def test_a_failure_is_shown_once_until_it_works_again(core, capfd):
+    async def broken(*a):
+        raise OSError("no speaker")
+        yield
+    core._say = lambda text: core.speech.put_nowait((core.speech_id, text))
+    core.voice.stream = broken
+    core.job(core._talk())
+    for text in ("One is said here, at some length.", "Two is said here, at some length."):
+        core._say(text)
+        core._said()
+        await asyncio.sleep(0.05)
+    assert [n["text"] for n in events(core, "notice")] == ["Speech stopped working: no speaker"]
+    assert "OSError: no speaker" in capfd.readouterr().err  # for MAIA_DEBUG
+
+
+async def test_always_allowed_can_be_seen_and_taken_back(core, tmp_path):
+    core.ws.permissions.grant(tmp_path / "docs")
+    core.ws.permissions.grant_command("make test")
+    assert events(core, "changed")[-1] == {"what": "commands", "id": "", "items": ["make test"]}
+    assert (await core.do_hello())["folders"] == [str(tmp_path / "docs")]
+    assert await core.do_remove("commands", "make test") == [] and not core.ws.permissions.allows_command("make test")
+    assert await core.do_remove("folders", str(tmp_path / "docs")) == []
+
+
+async def test_the_first_message_chooses_the_facts(core):
+    core.memory.add("Has a cat called Miso, who is eleven years old and sleeps on the warm end of the keyboard")
+    core.engine.system_prompt = same = core._system()
+    await core.do_send("How is my cat?")
+    assert core.engine.system_prompt is same  # they all fit: the prompt the model has read stays
+    await core.do_new_chat()
+    for i in range(60):
+        core.memory.add(f"Filler fact number {i} about nothing in particular")
+    core.engine.system_prompt = core._system()
+    assert "Miso" not in core.engine.system_prompt
+    await core.do_send("How is my cat?")
+    assert "Miso" in core.engine.system_prompt
+    before = core.engine.system_prompt
+    await core.do_send("And the weather?")
+    assert core.engine.system_prompt is before

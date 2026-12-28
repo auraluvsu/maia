@@ -5,7 +5,7 @@ const check = (name, ok, more = '') => { console.log(ok ? 'ok  ' : 'FAIL', name,
 const t = await launch(), { page } = t
 try {
   await t.settled()
-  await page.evaluate(() => { window.pieces = 0; window.aurora.on((e, d) => { if (e === 'audio' && d.pcm) window.pieces++ }) })
+  await page.evaluate(() => { window.pieces = 0; window.maia.on((e, d) => { if (e === 'audio' && d.pcm) window.pieces++ }) })
   await page.evaluate(() => jarvis.show('settings'))
   const names = await page.$$eval('[aria-label=model] option', (all) => all.map((o) => o.value))
   check('the models are listed', names.length > 1, names.join(' | '))

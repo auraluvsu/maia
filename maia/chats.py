@@ -1,4 +1,4 @@
-"""Saved chats: one JSON file per conversation in ``~/.local/share/aurora/chats``.
+"""Saved chats: one JSON file per conversation in ``~/.local/share/maia/chats``.
 
 Pure data and file handling, no UI and no process control. A chat is saved under an id
 made of its start time and a slug of its first message
@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-DEFAULT_DIR = Path.home() / ".local" / "share" / "aurora" / "chats"
+DEFAULT_DIR = Path.home() / ".local" / "share" / "maia" / "chats"
 VERSION = 1
 _ID = re.compile(r"^\d{8}-\d{6}(?:-\d+)?_[a-z0-9-]*$")
 

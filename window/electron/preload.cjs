@@ -1,5 +1,5 @@
 const { contextBridge, ipcRenderer } = require('electron')
-contextBridge.exposeInMainWorld('aurora', {
+contextBridge.exposeInMainWorld('maia', {
   call: (method, params) => ipcRenderer.invoke('call', method, params),
   open: (url) => ipcRenderer.invoke('open', url),
   save: (name, text) => ipcRenderer.invoke('save', name, text),

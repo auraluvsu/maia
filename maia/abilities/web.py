@@ -90,7 +90,7 @@ async def get(url: str, client: httpx.AsyncClient) -> tuple[str, str, str]:
 def client() -> httpx.AsyncClient:
     return httpx.AsyncClient(
         timeout=httpx.Timeout(15, connect=8), follow_redirects=False, trust_env=False,
-        headers={"User-Agent": "Aurora/0.1 (local desktop assistant)",
+        headers={"User-Agent": "Maia/0.1 (local desktop assistant)",
                  "Accept-Language": "en"})
 
 

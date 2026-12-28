@@ -1,4 +1,4 @@
-from aurora.thinking import END, START, Parsed, parse_reply
+from maia.thinking import END, START, Parsed, parse_reply
 
 FULL = f"{START}\n\nstep 1\nstep 2\n{END}\n\nThe answer is **391**."
 

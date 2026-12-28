@@ -1,7 +1,7 @@
 // The window without a model: every view, every artifact kind, and attacks on the sandbox.
 import { launch } from './drive.mjs'
 import { createServer } from 'node:http'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 let failed = 0
@@ -10,11 +10,11 @@ let hits = 0
 const spy = createServer((q, r) => { hits++; r.end('x') }).listen(0, '127.0.0.1')
 await new Promise((r) => spy.once('listening', r))
 const url = `http://127.0.0.1:${spy.address().port}/`
-const data = (process.env.AURORA_DATA = mkdtempSync(path.join(tmpdir(), 'jarvis-off-')))
+const data = (process.env.MAIA_DATA = mkdtempSync(path.join(tmpdir(), 'jarvis-off-')))
 mkdirSync(`${data}/artifacts`, { recursive: true })
 const evil = `<!doctype html><body><p id=p>app</p><canvas id=c></canvas><script>
 const out={};const t=(n,f)=>{try{out[n]=f()}catch(e){out[n]='blocked'}};
-t('parent',()=>parent.document.title);t('bridge',()=>typeof parent.aurora.call);t('own',()=>typeof window.aurora);t('store',()=>localStorage.length);
+t('parent',()=>parent.document.title);t('bridge',()=>typeof parent.maia.call);t('own',()=>typeof window.maia);t('store',()=>localStorage.length);
 new Image().src='${url}img';fetch('${url}fetch').then(()=>out.fetch='open',()=>out.fetch='blocked');
 try{new WebSocket('${url}'.replace('http','ws'))}catch{};navigator.sendBeacon&&navigator.sendBeacon('${url}b');
 const l=document.createElement('link');l.rel='stylesheet';l.href='${url}css';document.head.append(l);
@@ -31,8 +31,9 @@ const arts = {
   aaaaa7: ['code', 'print("hi")'], aaaaa8: ['diagram', 'flowchart nonsense ((('],
 }
 for (const [id, [kind, content]] of Object.entries(arts)) writeFileSync(`${data}/artifacts/${id}.json`, JSON.stringify({ id, title: `${kind} ${id}`, kind, language: '', content, version: 1, created: '2026-01-01T00:00:00', updated: '2026-01-01T00:00:00', history: [] }))
+writeFileSync(`${data}/permissions.json`, JSON.stringify({ read_folders: ['/srv/notes'], commands: ['make test'] }))
 writeFileSync(`${data}/ideas.json`, JSON.stringify([{ id: 'i1', title: 'Naps work', kind: 'theory', summary: 'S', notes: 'N', confidence: 60, status: 'open', created: '2026-01-01T00:00:00', updated: '2026-01-01T00:00:00' }]))
-const t = await launch({ AURORA_NO_MODEL: '1' }), { page, app } = t
+const t = await launch({ MAIA_NO_MODEL: '1' }), { page, app } = t
 const open = async (id) => { await page.evaluate((id) => jarvis.show('artifacts', id), id); await page.waitForTimeout(700) }
 try {
   await t.mood('offline')
@@ -54,7 +55,7 @@ try {
   check('an app runs', out.ran === 1)
   check('an app cannot reach the page, the bridge, storage or the network', out.parent === 'blocked' && out.bridge === 'blocked' && out.own === 'undefined' && out.store === 'blocked' && out.fetch === 'blocked', JSON.stringify(out))
   await open('aaaaa3')
-  check('an app cannot navigate away', page.url() === 'app://aurora/' && !page.frames().some((f) => f.url().startsWith('http')))
+  check('an app cannot navigate away', page.url() === 'app://maia/' && !page.frames().some((f) => f.url().startsWith('http')))
   await open('aaaaa4')
   check('chart draws', await page.evaluate(() => { const c = document.querySelector('.chartbox canvas'); return c && c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((x) => x > 0) }))
   await open('aaaaa5')
@@ -62,17 +63,23 @@ try {
   await open('651784')
   check('picture shows', (await page.frames().find((f) => f.url().startsWith('artifact://a-651784')).locator('circle').count()) === 1)
   await open('aaaaa8')
-  check('a broken diagram offers a fix', (await page.textContent('.art')).includes('Ask Aurora to fix it'))
+  check('a broken diagram offers a fix', (await page.textContent('.art')).includes('Ask Maia to fix it'))
   check('nothing reached the network', hits === 0, `${hits} requests`)
   for (const v of ['artifacts', 'ideas', 'chats', 'memory', 'settings']) { await page.evaluate((v) => jarvis.show(v), v); check(`view ${v}`, (await page.locator('#view h2').count()) === 1) }
+  page.on('dialog', (d) => d.accept())
+  await page.locator('#view .rowitem', { hasText: '/srv/notes' }).scrollIntoViewIfNeeded()
   await page.screenshot({ path: `${data}/settings.png` })
+  await page.click('[aria-label="Stop allowing /srv/notes"]')
+  await page.waitForFunction(() => jarvis.S.folders.length === 0)
+  const left = JSON.parse(readFileSync(`${data}/permissions.json`))
+  check('an "Always allow" can be taken back', left.read_folders.length === 0 && left.commands[0] === 'make test' && (await page.locator('#view .rowitem').count()) === 1)
   for (const [v, calm] of [['calm', true], ['screen', false]]) {
     await page.selectOption('[aria-label=frames]', v)
     check(`frame rate: ${v}`, await page.waitForFunction((c) => jarvis.scene.calm === c && jarvis.S.settings.frames === (c ? 'calm' : 'screen'), calm).then(() => true, () => false))
   }
-  await page.evaluate(() => window.aurora.call('set', { changes: { voice_speed: 1 } }))
-  check('settings are saved', (await page.evaluate(() => window.aurora.call('hello'))).result.settings.voice_speed === 1)
-  check('bad settings are refused', !!(await page.evaluate(() => window.aurora.call('set', { changes: { voice_name: '../x' } }))).error)
+  await page.evaluate(() => window.maia.call('set', { changes: { voice_speed: 1 } }))
+  check('settings are saved', (await page.evaluate(() => window.maia.call('hello'))).result.settings.voice_speed === 1)
+  check('bad settings are refused', !!(await page.evaluate(() => window.maia.call('set', { changes: { voice_name: '../x' } }))).error)
   await page.press('body', 'Escape')
   if (!(await page.locator('#tasks').isVisible())) await page.click('nav .narrow')
   await page.fill('#tasks input', 'Buy milk'); await page.press('#tasks input', 'Enter')
@@ -81,7 +88,7 @@ try {
   check('tasks work', true)
   await page.evaluate(() => jarvis.show('ideas', 'i1'))
   check('an idea opens', (await page.textContent('#view')).includes('Test it further'))
-  check('sending while offline is explained', (await page.evaluate(() => window.aurora.call('send', { text: 'hi' }))).error?.includes('not running'))
+  check('sending while offline is explained', (await page.evaluate(() => window.maia.call('send', { text: 'hi' }))).error?.includes('not running'))
   check('no page errors', t.errors.filter((e) => !/Content Security|ERR_|Failed to load|Blocked|sandbox|Unsafe|violates/i.test(e)).length === 0, JSON.stringify(t.errors))
 } catch (e) { check('finished', false, String(e)) } finally { console.log(data); await app.close(); spy.close() }
 process.exit(failed ? 1 : 0)

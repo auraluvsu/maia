@@ -5,9 +5,9 @@ import stat
 import sys
 from pathlib import Path
 
-from aurora.config import Config
-from aurora.engine import LlamaServer
-from aurora.history import HEADER
+from maia.config import Config
+from maia.engine import LlamaServer
+from maia.history import HEADER
 
 FAKE_SERVER = Path(__file__).with_name("fake_server.py")
 

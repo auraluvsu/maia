@@ -7,8 +7,8 @@ import subprocess
 
 import pytest
 
-from aurora.permissions import Permissions
-from aurora.tools import (
+from maia.permissions import Permissions
+from maia.tools import (
     CommandError,
     Workspace,
     call,
@@ -25,7 +25,7 @@ def root(tmp_path):
     (root / "src").mkdir(parents=True)
     (root / "src" / "a.py").write_text("def main():\n    return 1\n")
     (root / "src" / "b.py").write_text("import a\n")
-    (root / "data.json").write_text('{"name": "aurora", "tags": ["tui"]}\n')
+    (root / "data.json").write_text('{"name": "maia", "tags": ["tui"]}\n')
     (root / "big.txt").write_text("".join(f"line {i}\n" for i in range(1, 1001)))
     (root / "blob.bin").write_bytes(b"\0\1\2")
     return root
@@ -175,7 +175,7 @@ async def test_runs_a_command_in_the_workspace(root, tmp_path):
 async def test_pipes_connect_commands(root, tmp_path):
     ws, _ = workspace(root, tmp_path)
     r = await run_command(ws, "cat data.json | jq -r .name")
-    assert r.output == "aurora"
+    assert r.output == "maia"
 
 
 async def test_unquoted_globs_expand_and_quoted_ones_do_not(root, tmp_path):
@@ -227,7 +227,7 @@ async def test_a_failed_chain_stops_and_says_so(root, tmp_path):
     ws, _ = workspace(root, tmp_path)
     r = await run_command(ws, "cd nope && cat data.json")
     assert not r.ok and "cd: nope: No such file or directory" in r.output
-    assert "aurora" not in r.output
+    assert "maia" not in r.output
     r = await run_command(ws, "wc -l < nope")
     assert not r.ok and "nope: No such file" in r.output
     r = await run_command(ws, "cd src && cat ../dat.json")
@@ -460,7 +460,7 @@ async def test_nothing_similar_says_how_to_search(notes, tmp_path):
 
 
 def test_the_model_is_told_to_search_before_giving_up(root):
-    from aurora.tools import system_prompt
+    from maia.tools import system_prompt
 
     text = system_prompt(root)
     assert "don't give up" in text and "fd -i" in text and "find" in text

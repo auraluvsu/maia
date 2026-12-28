@@ -1,4 +1,4 @@
-// The window. It starts Aurora's core (Python) and passes messages between the two over
+// The window. It starts Maia's core (Python) and passes messages between the two over
 // the core's stdin and stdout. The page itself has no network access at all.
 const { app, BrowserWindow, ipcMain, protocol, session, shell, dialog } = require('electron')
 const { spawn } = require('node:child_process')
@@ -11,7 +11,7 @@ const REPO = path.join(ROOT, '..')
 const DIST = path.join(ROOT, 'dist')
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml' }
 const PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src blob:; worker-src 'self' blob:; frame-src artifact:; base-uri 'none'; form-action 'none'"
-// What Aurora made runs apart from the page: its own origin, inline code only, no network.
+// What Maia made runs apart from the page: its own origin, inline code only, no network.
 const ARTIFACT_CSP = "sandbox allow-scripts allow-pointer-lock; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:"
 
 let win = null
@@ -28,13 +28,13 @@ protocol.registerSchemesAsPrivileged([
 const tell = (event, data) => { if (win && !win.isDestroyed()) win.webContents.send('event', event, data) }
 
 function startCore() {
-  const proc = spawn(path.join(REPO, '.venv/bin/python'), ['-W', 'ignore', '-m', 'aurora.bridge'], {
+  const proc = spawn(path.join(REPO, '.venv/bin/python'), ['-W', 'ignore', '-m', 'maia.bridge'], {
     cwd: REPO, env: { ...process.env, PYTHONUNBUFFERED: '1' },
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   core = proc
   let log = ''
-  proc.stderr.on('data', (d) => { log = (log + d).slice(-4000); if (process.env.AURORA_DEBUG) process.stderr.write(d) })
+  proc.stderr.on('data', (d) => { log = (log + d).slice(-4000); if (process.env.MAIA_DEBUG) process.stderr.write(d) })
   proc.stdin.on('error', () => {})
   createInterface({ input: proc.stdout }).on('line', (line) => {
     let m
@@ -48,9 +48,9 @@ function startCore() {
   const ended = (why) => {
     if (core !== proc) return
     core = null
-    for (const p of pending.values()) p.reject(new Error("Aurora's core stopped"))
+    for (const p of pending.values()) p.reject(new Error("Maia's core stopped"))
     pending.clear()
-    tell('state', { state: 'offline', note: `Aurora's core stopped (${why})\n${log.trim().split('\n').slice(-3).join('\n')}` })
+    tell('state', { state: 'offline', note: `Maia's core stopped (${why})\n${log.trim().split('\n').slice(-3).join('\n')}` })
   }
   proc.on('error', (e) => ended(e.message))
   proc.on('exit', (code, signal) => ended(signal || code))
@@ -58,7 +58,7 @@ function startCore() {
 
 function call(method, params) {
   if (!core) {
-    if (method !== 'reload' && method !== 'hello') return Promise.reject(new Error('Aurora is offline'))
+    if (method !== 'reload' && method !== 'hello') return Promise.reject(new Error('Maia is offline'))
     startCore()
     if (method === 'reload') return Promise.resolve(null)
   }
@@ -93,7 +93,7 @@ async function serveArtifact(request) {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1600, height: 950, minWidth: 760, minHeight: 560, backgroundColor: '#02060c', title: 'Aurora',
+    width: 1600, height: 950, minWidth: 760, minHeight: 560, backgroundColor: '#02060c', title: 'Maia',
     autoHideMenuBar: true, show: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, autoplayPolicy: 'no-user-gesture-required' },
   })
@@ -104,10 +104,10 @@ function createWindow() {
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return
     if (input.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault() }
-    if (input.key === 'F12' && process.env.AURORA_DEBUG) win.webContents.toggleDevTools()
+    if (input.key === 'F12' && process.env.MAIA_DEBUG) win.webContents.toggleDevTools()
   })
   win.on('closed', () => { win = null })
-  win.loadURL('app://aurora/')
+  win.loadURL('app://maia/')
 }
 
 app.on('second-instance', (_e, argv) => {
@@ -122,7 +122,7 @@ app.whenReady().then(() => {
   protocol.handle('artifact', serveArtifact)
   const s = session.defaultSession
   s.webRequest.onBeforeRequest((d, done) => done({ cancel: !/^(app|artifact|data|blob|devtools):/.test(d.url) }))
-  const mine = (url) => (url || '').startsWith('app://aurora')
+  const mine = (url) => (url || '').startsWith('app://maia')
   s.setPermissionRequestHandler((_w, what, done, d) =>
     done(mine(d.requestingUrl) && ((what === 'media' && !(d.mediaTypes || []).includes('video')) || what === 'clipboard-sanitized-write')))
   s.setPermissionCheckHandler((_w, what, origin) => mine(origin) && ['media', 'clipboard-sanitized-write'].includes(what))

@@ -2,15 +2,19 @@
 
 import asyncio
 import os
+import shutil
 import signal
 import stat
+import subprocess
 import sys
 import textwrap
+import time
+from pathlib import Path
 
 import pytest
 
-from aurora.config import Config
-from aurora.engine import (
+from maia.config import Config
+from maia.engine import (
     THINK_END,
     THINK_START,
     EngineError,
@@ -23,7 +27,7 @@ from aurora.engine import (
     server_program,
     sse_data,
 )
-from aurora.history import build as build_history
+from maia.history import build as build_history
 from fake_env import Env
 
 
@@ -134,12 +138,12 @@ async def test_settings_go_with_each_request(env):
 
 async def test_the_system_prompt_is_read_at_start(env):
     eng = env.engine
-    eng.system_prompt = "You are Aurora."
+    eng.system_prompt = "You are Maia."
     await eng.start()
     (n, prime), = env.requests()
-    assert prime["messages"][0] == {"role": "system", "content": "You are Aurora."}
+    assert prime["messages"][0] == {"role": "system", "content": "You are Maia."}
     assert not prime.get("stream")
-    assert env.starts()[0][-2:] == ["-sys", "You are Aurora."]
+    assert env.starts()[0][-2:] == ["-sys", "You are Maia."]
 
 
 async def test_no_system_prompt_means_nothing_to_read(env):
@@ -390,7 +394,7 @@ async def test_chatty_log_does_not_block_the_server(env):
 
 # ---- in the app --------------------------------------------------------------
 # ---- tools -------------------------------------------------------------------
-from aurora.engine import IN_CIRCLES, OUT_OF_STEPS, REMOVED, REPEATS_STOP, ToolCall, ToolDone  # noqa: E402
+from maia.engine import IN_CIRCLES, OUT_OF_STEPS, REMOVED, REPEATS_STOP, ToolCall, ToolDone  # noqa: E402
 
 SPECS = [{"type": "function", "function": {"name": "run_command", "parameters": {}}}]
 
@@ -564,3 +568,29 @@ async def test_trimming_drops_whole_exchanges_with_their_tools(env):
     [p async for p in eng.ask('tool run_command {"command": "id"}')]
     assert eng.trimmed >= 1
     assert eng.messages[0]["role"] == "user"  # never starts mid-exchange
+
+
+@pytest.mark.skipif(not shutil.which("setpriv"), reason="needs setpriv")
+def test_the_server_ends_with_a_core_that_is_killed(tmp_path):
+    script = (
+        "import asyncio, os, sys; from pathlib import Path; from fake_env import Env\n"
+        "async def main():\n"
+        "    env = Env(Path(sys.argv[1])); await env.engine.start()\n"
+        "    print(env.engine.proc.pid, flush=True); os.kill(os.getpid(), 9)\n"
+        "asyncio.run(main())")
+    here = Path(__file__).parent
+    done = subprocess.run([sys.executable, "-c", script, str(tmp_path)], capture_output=True, text=True, timeout=30,
+                          env={**os.environ, "PYTHONPATH": f"{here}:{here.parent}"})
+    pid = int(done.stdout)
+
+    def running():
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        except OSError:
+            return False
+    for _ in range(100):
+        if not running():
+            return
+        time.sleep(0.05)
+    os.kill(pid, 9)
+    pytest.fail("the server outlived the core")

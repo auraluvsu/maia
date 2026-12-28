@@ -1,8 +1,8 @@
 """Drives a private `llama server` and talks to it over HTTP on a Unix socket.
 
-Aurora starts the server itself (``llama server --no-webui``), bound to a socket file in
+Maia starts the server itself (``llama server --no-webui``), bound to a socket file in
 a directory only you can open, so there is no network port and no browser page. Chat
-goes through the OpenAI-style ``/v1/chat/completions`` endpoint, streamed. Aurora keeps
+goes through the OpenAI-style ``/v1/chat/completions`` endpoint, streamed. Maia keeps
 the conversation (the message list) and sends it with every request; the server keeps
 what it has already read in its cache, so only the new part is processed each turn.
 
@@ -281,10 +281,12 @@ class LlamaServer:
         """Start the server, wait for the model to load, and read the system prompt."""
         if err := self.check():
             raise EngineError(err)
-        self._dir = tempfile.mkdtemp(prefix="aurora-")  # mode 0700: only you can connect
+        self._dir = tempfile.mkdtemp(prefix="maia-")  # mode 0700: only you can connect
         sock = self.socket_path
+        # Without this, a core that is killed outright would leave the server holding its VRAM.
+        tied = ["setpriv", "--pdeathsig", "KILL", "--"] if shutil.which("setpriv") else []
         self.proc = await asyncio.create_subprocess_exec(
-            *build_command(self.cfg, sock),
+            *tied, *build_command(self.cfg, sock),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,  # its log, kept for crash reports
@@ -297,7 +299,7 @@ class LlamaServer:
         self._watcher = asyncio.create_task(self._watch(self.proc))
         self._client = httpx.AsyncClient(
             transport=httpx.AsyncHTTPTransport(uds=sock),
-            base_url="http://aurora",
+            base_url="http://maia",
             timeout=httpx.Timeout(None, connect=5),
         )
         await self._wait_until_loaded()

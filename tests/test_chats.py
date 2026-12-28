@@ -3,7 +3,7 @@ from datetime import datetime
 
 import pytest
 
-from aurora.chats import ChatStore, slug, title_for
+from maia.chats import ChatStore, slug, title_for
 
 T0 = datetime(2026, 11, 19, 14, 22, 33)
 T1 = datetime(2026, 11, 19, 15, 0, 0)
@@ -90,7 +90,7 @@ def test_files_without_summary_fields_still_load(tmp_path):
 
 
 def test_tool_lines_are_saved_with_their_reply(tmp_path):
-    from aurora.chats import ChatStore
+    from maia.chats import ChatStore
 
     store = ChatStore(tmp_path)
     chat = store.new("look at my files")
@@ -103,7 +103,7 @@ def test_tool_lines_are_saved_with_their_reply(tmp_path):
 
 
 def test_chats_without_tools_load_as_before(tmp_path):
-    from aurora.chats import ChatStore
+    from maia.chats import ChatStore
 
     store = ChatStore(tmp_path)
     chat = store.new("hi")

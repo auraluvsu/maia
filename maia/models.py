@@ -31,7 +31,7 @@ def _expand(path: str) -> str:
 
 def named_models(table: dict) -> list[Model]:
     """``[models]`` from the config: ``name = "path"`` or ``[models.name]`` with
-    ``path`` and optional ``args``. Malformed entries are skipped (see ``problems``)."""
+    ``path`` and optional ``args``. Malformed entries are skipped."""
     found = []
     for name, value in table.items():
         if isinstance(value, str):
@@ -41,22 +41,6 @@ def named_models(table: dict) -> list[Model]:
             if isinstance(args, list) and all(isinstance(a, str) for a in args):
                 found.append(Model(name, value["path"], tuple(args), named=True))
     return found
-
-
-def problems(table: dict) -> list[str]:
-    """What's wrong with ``[models]`` entries, in words (empty when all are usable)."""
-    out = []
-    for name, value in table.items():
-        if isinstance(value, str):
-            continue
-        if not isinstance(value, dict) or not isinstance(value.get("path"), str):
-            out.append(f"[models] {name} needs a path")
-        elif not (
-            isinstance(value.get("args", []), list)
-            and all(isinstance(a, str) for a in value.get("args", []))
-        ):
-            out.append(f"[models] {name}: args must be a list of strings")
-    return out
 
 
 def hf_cache() -> Path:
@@ -136,19 +120,6 @@ def catalog(table: dict, dirs: list[Path]) -> list[Model]:
         if _expand(m.path) not in taken and m.name.casefold() not in names
     ]
     return named + rest
-
-
-def find(text: str, models: list[Model]) -> Model | None:
-    """The model called ``text`` (any case), or the one at that path."""
-    text = text.strip()
-    for m in models:
-        if m.name == text:
-            return m
-    for m in models:
-        if m.name.casefold() == text.casefold():
-            return m
-    real = _expand(text)
-    return next((m for m in models if _expand(m.path) == real), None)
 
 
 def size_label(path: str) -> str:

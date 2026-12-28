@@ -1,7 +1,7 @@
 """Qwen3-TTS 0.6B: a more natural voice than Kokoro, on the graphics card or the processor.
 
-It runs in a process of its own (this file, as ``python -m aurora.qwen``), so that a crash there
-can't end Aurora, and stopping it gives its memory back (2 to 3 GB of VRAM on the card). JSON lines both ways:
+It runs in a process of its own (this file, as ``python -m maia.qwen``), so that a crash there
+can't end Maia, and stopping it gives its memory back (2 to 3 GB of VRAM on the card). JSON lines both ways:
 ``{"id", "text", "voice"}`` or ``{"stop": id}`` in; ``{"id", "pcm"}``, then ``{"id", "done"}`` out.
 """
 
@@ -17,7 +17,7 @@ import threading
 from collections.abc import AsyncIterator
 from pathlib import Path
 
-FOLDER = Path.home() / ".local" / "share" / "aurora" / "voice" / "qwen"
+FOLDER = Path.home() / ".local" / "share" / "maia" / "voice" / "qwen"
 REFERENCES = Path(__file__).parent / "voices"  # what "base" imitates: clips spoken by Kokoro
 RATE = 24000
 # name in the settings -> (model file, speaker in it, label)
@@ -59,7 +59,7 @@ def _environment(on_gpu: bool) -> dict[str, str]:
 
 
 class Qwen:
-    """Aurora's side of the voice process."""
+    """Maia's side of the voice process."""
 
     def __init__(self) -> None:
         self.kind = ""  # the model that is loaded
@@ -73,7 +73,7 @@ class Qwen:
         return self._proc is not None and self._proc.returncode is None
 
     def command(self, kind: str) -> list[str]:
-        return [sys.executable, "-m", "aurora.qwen", kind]
+        return [sys.executable, "-m", "maia.qwen", kind]
 
     async def start(self, kind: str, on_gpu: bool = True) -> None:
         await self.stop()
@@ -153,7 +153,7 @@ def _work(kind: str) -> None:
                 stopped = max(stopped, message["stop"])
             else:
                 jobs.put(message)
-        os._exit(0)  # Aurora is gone
+        os._exit(0)  # Maia is gone
 
     try:
         model = QwenTTS(FOLDER / f"{kind}.gguf", FOLDER / "tokenizer.gguf", log_level="error")

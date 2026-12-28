@@ -1,10 +1,10 @@
-"""What Aurora can do beyond reading files: the web, code, the desktop, tasks, reminders,
+"""What Maia can do beyond reading files: the web, code, the desktop, tasks, reminders,
 ideas and artifacts.
 
 No UI here. ``Abilities`` holds the stores and runs a tool the model asked for; the app
 gives it callbacks for approval and for "something changed". The policy:
 
-* free: looking things up, sandboxed Python, apps, windows, media, and Aurora's own tasks,
+* free: looking things up, sandboxed Python, apps, windows, media, and Maia's own tasks,
   reminders, ideas and artifacts;
 * approved by you, each time: file changes and other commands (tools.py), remembering a
   fact, and opening a web address that didn't come from you, a search or a page.
@@ -105,7 +105,7 @@ class Abilities:
         if url in self.seen:
             return True
         return bool(self.confirm and await self.confirm(
-            "link", "Open an address Aurora came up with itself", url))
+            "link", "Open an address Maia came up with itself", url))
 
 
 def system_prompt(root: Path) -> str:
