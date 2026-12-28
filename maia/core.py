@@ -12,6 +12,7 @@ import dataclasses
 import json
 import re
 import subprocess
+import traceback
 import uuid
 from collections import deque
 from collections.abc import Callable
@@ -120,6 +121,7 @@ class Core:
         self.speech: asyncio.Queue = asyncio.Queue()
         self.speech_id = 0  # sentences queued under an older id are dropped
         self._jobs: set[asyncio.Task] = set()
+        self._troubles: dict[str, str] = {}  # what isn't working, and why
         self._wrote, self._day = 0.0, None
         self._chat_lock = asyncio.Lock()
 
@@ -260,6 +262,14 @@ class Core:
         await self.engine.stop()
         await self.voice.stop()
 
+    def _trouble(self, what: str, e: Exception) -> None:
+        """Show a failure on the screen, once until it works again, with the details in the log."""
+        why = str(e) or type(e).__name__
+        if self._troubles.get(what) != why:
+            self._troubles[what] = why
+            traceback.print_exception(e)
+            self.emit("notice", {"level": "warn", "text": f"{what} stopped working: {why}"})
+
     def _voice_trouble(self) -> None:
         if self.voice.trouble:
             self.emit("notice", {"level": "warn", "text": self.voice.trouble})
@@ -294,8 +304,9 @@ class Core:
                     playing = await desktop.now_playing()
                 data["playing"] = playing
                 self.emit("telemetry", data)
+                self._troubles.pop("The system panel", None)
             except Exception as e:
-                self.emit("log", f"telemetry: {e}")
+                self._trouble("The system panel", e)
             n += 1
             await asyncio.sleep(1.5)
 
@@ -312,8 +323,9 @@ class Core:
                         self._say(f"{'You missed a reminder' if late else 'A reminder'}: {r['text']}.")
                         self._said()
                         await desktop.notify("Missed reminder" if late else "Reminder", r["text"])
+                self._troubles.pop("Reminders", None)
             except Exception as e:
-                self.emit("log", f"reminders: {e}")
+                self._trouble("Reminders", e)
             await asyncio.sleep(1)
 
     async def _talk(self) -> None:
@@ -370,12 +382,13 @@ class Core:
                                             **({"seconds": len(text) / 16} if streams and not begun else {})})
                         begun = True
                 self._voice_trouble()
+                self._troubles.pop("Speech", None)
                 if begun and made_for == self.speech_id:
                     pause = 0.05 if parts[-1].endswith((",", ";", "\u2013", "\u2014")) else 0.25
                     until += pause
                     self.emit("audio", {"pcm": "", "rate": 0, "parts": [], "pause": pause})
             except Exception as e:
-                self.emit("log", f"speech: {e}")
+                self._trouble("Speech", e)
 
     def _say(self, text: str) -> None:
         if (self.settings["voice"] or self.listener.mode == "live") and self.voice.can_speak:

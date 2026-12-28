@@ -319,3 +319,18 @@ async def test_a_voice_cannot_approve(core):
     assert core.waiting and not core.engine.asked
     await core._heard("No, don't.")
     assert (await asked)["answer"] == "deny"
+
+
+async def test_a_failure_is_shown_once_until_it_works_again(core, capfd):
+    async def broken(*a):
+        raise OSError("no speaker")
+        yield
+    core._say = lambda text: core.speech.put_nowait((core.speech_id, text))
+    core.voice.stream = broken
+    core.job(core._talk())
+    for text in ("One is said here, at some length.", "Two is said here, at some length."):
+        core._say(text)
+        core._said()
+        await asyncio.sleep(0.05)
+    assert [n["text"] for n in events(core, "notice")] == ["Speech stopped working: no speaker"]
+    assert "OSError: no speaker" in capfd.readouterr().err  # for MAIA_DEBUG

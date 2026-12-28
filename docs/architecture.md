@@ -124,8 +124,8 @@ the stream.
 | Approvals | `approval`, `approval_done` |
 | Voice | `audio`, `hush`, `listen`, `duck`, `hearing` |
 
-`talk` comes from the main process instead (`maia --talk`). The core also emits `log` and
-`voice_ready`, which the page ignores.
+`talk` comes from the main process instead (`maia --talk`). The core also emits `voice_ready`, which
+the page ignores. A background failure becomes one `notice`, with its details on stderr (`MAIA_DEBUG=1`).
 
 The core's state is `booting`, `idle`, `thinking`, `working`, `speaking` or `offline`. The page adds
 `listening` and combines it with what is being played, and that mood drives the 3D core.
@@ -359,10 +359,6 @@ care. There is no CI: run these before opening a pull request.
   installed with `--editable`.
 - **Reminders ring only while Maia is open.** Missed ones are announced at the next start.
 - **"Always allow" has no screen to undo it.** Edit `permissions.json`.
-- **Some errors are hidden.** Failures in telemetry, reminders and speech are sent as `log` events, which
-  the page ignores and `MAIA_DEBUG` doesn't print.
-- **A killed core can leave `llama server` running.** The server has its own session, so if the core is
-  killed outright nothing stops it.
 - **The public-address check looks a name up separately from the request.** A site that changes its DNS
   answer in between could get around it.
 - **Left from the terminal UI:** the helpers in `config.py` for writing the config file and reading typed
