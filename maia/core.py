@@ -22,7 +22,8 @@ from pathlib import Path
 
 from . import history, models
 from .abilities import Abilities, desktop, system_prompt as abilities_prompt
-from .abilities import web
+from .abilities import online, web
+from .abilities.accounts import Accounts, count
 from .abilities.store import DATA_DIR, write_json
 from .chats import Chat, ChatStore
 from .config import load_config
@@ -36,6 +37,7 @@ from .tools import Workspace
 from .listen import Ears, Listener
 from .voice import Sentences, Voice, joined, take
 
+WATCH_EVERY = 600  # seconds between looks at GitHub
 SETTINGS = Path.home() / ".config" / "maia" / "jarvis.json"
 DEFAULTS = {"voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "voice_volume": 1.0, "thinking": False,
             "workspace": str(Path.home() / "projects"), "place": "", "quality": "high",
@@ -100,7 +102,8 @@ class Core:
         self.ws.permissions.changed = lambda: [
             self.emit("changed", {"what": k, "id": "", "items": self._list(k)}) for k in ("folders", "commands")]
         self.ws.timeout = self.cfg.tool_timeout
-        self.can = Abilities(self.ws, data_dir=data_dir, memory=self.memory, confirm=self._ask_confirm,
+        self.accounts = Accounts(data_dir / "accounts.json")
+        self.can = Abilities(self.ws, accounts=self.accounts, data_dir=data_dir, memory=self.memory, confirm=self._ask_confirm,
                              look=self._look if eyes else None,
                              changed=lambda what, item: self.emit("changed", {
                                  "what": what, "id": item.get("id", ""), "items": self._list(what)}))
@@ -169,7 +172,7 @@ class Core:
         return task
 
     async def start(self) -> None:
-        for loop in (self._telemetry(), self._ring(), self._talk()):
+        for loop in (self._telemetry(), self._ring(), self._talk(), self._watch()):
             self.job(loop)
         await self._load()
         if self.settings["voice"] and self.voice.can_speak:
@@ -300,7 +303,7 @@ class Core:
         place = f"\nThe user's usual place for weather is {self.settings['place']}." if self.settings["place"] else ""
         now = datetime.now()
         self._day = now.date()
-        return (f"{base}\n\n{abilities_prompt(self.ws.root)}{place}\n"
+        return (f"{base}\n\n{abilities_prompt(self.ws.root)}{online.prompt(self.accounts.view())}{place}\n"
                 f"Today is {now:%A %d %B %Y}. For the time of day, call get_time.")
 
     # ---- background -------------------------------------------------------------------------
@@ -336,6 +339,28 @@ class Core:
             except Exception as e:
                 self._trouble("Reminders", e)
             await asyncio.sleep(1)
+
+    async def _watch(self) -> None:
+        """Tell you what is open on GitHub at start, and later what others opened."""
+        first = True
+        while True:
+            if self.accounts.on("github"):
+                try:
+                    items, fresh = await self.accounts.news()
+                    if first and items:
+                        self.emit("notice", {"level": "", "text": f"GitHub: {count(items)}. Ask me about them."})
+                    first = False
+                    if fresh:
+                        lines = [f"New {i['kind']} in {i['repo']}: {i['title']}" for i in fresh[:3]]
+                        text = "\n".join([*lines, *([f"and {len(fresh) - 3} more"] if len(fresh) > 3 else [])])
+                        self.emit("notice", {"level": "", "text": text})
+                        await desktop.notify("GitHub", text)
+                    self._troubles.pop("GitHub", None)
+                except desktop.DesktopError:
+                    pass  # no desktop notifications: the window showed it
+                except Exception as e:
+                    self._trouble("GitHub", e)
+            await asyncio.sleep(WATCH_EVERY)
 
     async def _talk(self) -> None:
         loop = asyncio.get_running_loop()
@@ -597,7 +622,7 @@ class Core:
                 "can_speak": self.voice.can_speak, "model": Path(self.cfg.model_path).stem,
                 "workspace": str(self.ws.root), "tools": len(self.engine.tools or []),
                 "waiting": [card for card, _ in self.waiting.values()],
-                "chat": self._chat_view(),
+                "chat": self._chat_view(), "accounts": self.accounts.view(),
                 **{k: self._list(k) for k in ("tasks", "reminders", "ideas", "artifacts", "chats", "memories", "folders", "commands")}}
 
     def _chat_view(self) -> dict:
@@ -743,6 +768,20 @@ class Core:
 
     async def do_weather(self) -> dict | None:
         return await web.weather(self.settings["place"]) if self.settings["place"] else None
+
+    async def do_connect(self, name: str, id: str = "", secret: str = "") -> dict:
+        await self.accounts.connect(name, id, secret)
+        return self._accounts_changed()
+
+    async def do_disconnect(self, name: str) -> dict:
+        await self.accounts.disconnect(name)
+        return self._accounts_changed()
+
+    def _accounts_changed(self) -> dict:
+        self.engine.tools = self.can.specs()
+        if self.engine.ready:
+            self.engine.system_prompt = self._system()
+        return self.accounts.view()
 
     async def do_reload(self) -> None:
         async with self._chat_lock:

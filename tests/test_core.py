@@ -386,6 +386,30 @@ async def test_hushing_her_does_not_stop_the_reply(core, monkeypatch):
     assert queued(core) == ["The next reply is spoken again."]
 
 
+async def test_github_is_watched(core, monkeypatch):
+    import maia.core
+    told, item = [], {"kind": "issue", "repo": "me/app", "title": "It broke"}
+
+    async def notify(*text): told.append(text)
+    async def news(): return [item], [item] if events(core, "notice") else []
+    monkeypatch.setattr(maia.core.desktop, "notify", notify)
+    monkeypatch.setattr(maia.core, "WATCH_EVERY", 0.01)
+    core.accounts.data["github"] = True
+    monkeypatch.setattr(core.accounts, "news", news)
+    core.job(core._watch())
+    await until(lambda: told)
+    assert "1 open issue" in events(core, "notice")[0]["text"] and told[0] == ("GitHub", "New issue in me/app: It broke")
+
+
+async def test_connecting_an_account_offers_its_tools(core, monkeypatch):
+    async def waiting(): return []
+    monkeypatch.setattr(core.accounts, "waiting", waiting)
+    assert await core.do_connect("github") == {"github": True, "google": False}
+    assert "github_open" in str(core.engine.tools) and "GitHub" in core.engine.system_prompt
+    await core.do_disconnect("github")
+    assert "github_open" not in str(core.engine.tools) and "GitHub" not in core.engine.system_prompt
+
+
 async def test_reading_a_reply_again(core, monkeypatch):
     monkeypatch.setattr(Voice, "can_speak", True)
     await core.do_read("**Hello** there, this is one.\n\n```\ncode\n```\nAnd this is two.")  # even with speech off
