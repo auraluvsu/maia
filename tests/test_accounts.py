@@ -98,6 +98,12 @@ async def test_open_items_are_merged_and_read_only(a, world, stream):
     assert "gh-token" not in a.accounts.path.read_text()
 
 
+async def test_every_page_is_counted(a, world):
+    world.answers = {"search_pull_requests": {"total_count": 0, "items": []}, "search_issues": lambda q: {
+        "total_count": 130, "items": [item(n) for n in range(130)][(q["page"] - 1) * 100:q["page"] * 100]}}
+    assert (await use(a, "github_open")).summary == "GitHub: 130 open issues"
+
+
 async def test_a_session_that_ended_is_renewed_once(a, world):
     world.answers = {"issue_read": {"title": "Hello"}}
     world.ended = 1

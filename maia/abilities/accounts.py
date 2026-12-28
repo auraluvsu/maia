@@ -178,13 +178,23 @@ class Accounts:
                 ("search_pull_requests", "is:open archived:false review-requested:@me"),
                 ("search_issues", "is:open archived:false user:@me"),
                 ("search_issues", "is:open archived:false assignee:@me")]
-        found = await asyncio.gather(*(self.github.call(tool, {
-            "query": q, "sort": "updated", "order": "desc", "perPage": 50, "fields": fields}) for tool, q in asks))
+
+        async def every(tool: str, query: str) -> list[dict]:
+            got: list[dict] = []
+            for page in range(1, 6):  # up to 500
+                r = await self.github.call(tool, {"query": query, "sort": "updated", "order": "desc",
+                                                  "perPage": 100, "page": page, "fields": fields})
+                if not isinstance(r, dict) or not isinstance(r.get("items"), list):
+                    raise AccountError("GitHub's answer could not be read")
+                got += r["items"]
+                if not r["items"] or len(got) >= int(r.get("total_count") or 0):
+                    break
+            return got
+
+        found = await asyncio.gather(*(every(tool, q) for tool, q in asks))
         items: dict[str, dict] = {}
         for (tool, _), answer in zip(asks, found):
-            if not isinstance(answer, dict) or not isinstance(answer.get("items"), list):
-                raise AccountError("GitHub's answer could not be read")
-            for i in answer["items"]:
+            for i in answer:
                 url = str(i.get("html_url") or "")
                 if url and url not in items:
                     items[url] = {
