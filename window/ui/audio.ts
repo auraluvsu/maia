@@ -33,8 +33,12 @@ export class Sound {
   get speaking() { return this.queue.length > 0 }
   get listening() { return this.mic !== null }
 
+  private loud = 1
+  /** How loud her voice is, from 0 to 1. */
+  setVolume(v: number) { this.loud = v; this.duck(false) }
+
   /** Lower her voice while it is unclear whether you are interrupting. */
-  duck(on: boolean) { this.volume.gain.setTargetAtTime(on ? 0.25 : 1, this.ctx.currentTime, 0.04) }
+  duck(on: boolean) { this.volume.gain.setTargetAtTime(on ? this.loud / 4 : this.loud, this.ctx.currentTime, 0.04) }
 
   /** Two soft notes: rising when a conversation starts, falling when it ends. */
   chime(up: boolean) {

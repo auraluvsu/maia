@@ -23,6 +23,7 @@ To talk from anywhere, bind the second one in `hyprland.lua`, for example:
 | say "Maia" | Start a conversation, or go straight on: "Maia, what's the weather?" |
 | `F4`, or click the sound wave | Start or end a conversation without her name |
 | hold `F2`, or click the mic | Say one thing |
+| `F3` | Stop only her voice, or read the last reply again |
 | `Esc` | Stop the reply, end the conversation, or close what is open |
 | `Ctrl+1` to `Ctrl+6` | Core, Artifacts, Ideas, History, Memory, Settings |
 | `/` | Jump to the message box |
