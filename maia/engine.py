@@ -283,8 +283,10 @@ class LlamaServer:
             raise EngineError(err)
         self._dir = tempfile.mkdtemp(prefix="maia-")  # mode 0700: only you can connect
         sock = self.socket_path
+        # Without this, a core that is killed outright would leave the server holding its VRAM.
+        tied = ["setpriv", "--pdeathsig", "KILL", "--"] if shutil.which("setpriv") else []
         self.proc = await asyncio.create_subprocess_exec(
-            *build_command(self.cfg, sock),
+            *tied, *build_command(self.cfg, sock),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,  # its log, kept for crash reports
