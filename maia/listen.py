@@ -77,9 +77,12 @@ class Ears:
         self._lock = threading.Lock()
         self.reset()
 
+    FORGET = 250  # frames (8 s). After a long quiet the detector grows hard of hearing: start it afresh
+
     def reset(self) -> None:
         self._h = self._c = np.zeros((1, 1, 128), "float32")
         self._before = np.zeros(64, "float32")
+        self._still = 0  # frames without speech since
 
     def load(self) -> None:
         with self._lock:
@@ -112,7 +115,11 @@ class Ears:
         out, self._h, self._c = self._vad.run(None, {
             "input": np.concatenate([self._before, frame])[None], "h": self._h, "c": self._c})
         self._before = frame[-64:]
-        return float(np.ravel(out)[0])
+        p = float(np.ravel(out)[0])
+        self._still = self._still + 1 if p < _GO_ON else 0
+        if self._still >= self.FORGET:
+            self.reset()
+        return p
 
     def called(self, audio: np.ndarray) -> bool:
         """Whether this starts with "Maia". A tiny model that is told to expect the name:
@@ -269,7 +276,8 @@ class Listener:
         said = self._said()
         if not await asyncio.to_thread(self.ears.called, said):
             return
-        if self._spoken() and is_echo(await asyncio.to_thread(self.ears.words, said), self._spoken()):
+        # Only while she speaks can it be her own voice. Later, her name is you calling her.
+        if (self._over or self._playing) and is_echo(await asyncio.to_thread(self.ears.words, said), self._spoken()):
             return
         self._called = True
         self.set("live", "name")
