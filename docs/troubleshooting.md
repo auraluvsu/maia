@@ -209,7 +209,7 @@ Everything is plain files you can read, back up or delete:
 |---|---|---|
 | `~/.local/share/maia/about-me.md` | Your own text about you | Any editor (then Reload in Settings) |
 | `~/.local/share/maia/memories.md` | Remembered facts, one `- fact` per line | "Remember that…", the Memory view, or any editor |
-| `~/.local/share/maia/permissions.json` | Folders the tools may always read, and commands that run without asking | Answering "always", or any editor |
+| `~/.local/share/maia/permissions.json` | Folders the tools may always read, and commands that run without asking | Answering "always", and the end of the Settings view |
 | `~/.local/share/maia/chats/*.json` | Saved chats (and their summaries) | The History view |
 | `~/.config/maia/config.toml` | Settings | Any editor |
 | `~/.config/maia/jarvis.json` | Voice, project folder, graphics | The Settings view |

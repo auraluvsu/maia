@@ -1,7 +1,7 @@
 // The window without a model: every view, every artifact kind, and attacks on the sandbox.
 import { launch } from './drive.mjs'
 import { createServer } from 'node:http'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 let failed = 0
@@ -31,6 +31,7 @@ const arts = {
   aaaaa7: ['code', 'print("hi")'], aaaaa8: ['diagram', 'flowchart nonsense ((('],
 }
 for (const [id, [kind, content]] of Object.entries(arts)) writeFileSync(`${data}/artifacts/${id}.json`, JSON.stringify({ id, title: `${kind} ${id}`, kind, language: '', content, version: 1, created: '2026-01-01T00:00:00', updated: '2026-01-01T00:00:00', history: [] }))
+writeFileSync(`${data}/permissions.json`, JSON.stringify({ read_folders: ['/srv/notes'], commands: ['make test'] }))
 writeFileSync(`${data}/ideas.json`, JSON.stringify([{ id: 'i1', title: 'Naps work', kind: 'theory', summary: 'S', notes: 'N', confidence: 60, status: 'open', created: '2026-01-01T00:00:00', updated: '2026-01-01T00:00:00' }]))
 const t = await launch({ MAIA_NO_MODEL: '1' }), { page, app } = t
 const open = async (id) => { await page.evaluate((id) => jarvis.show('artifacts', id), id); await page.waitForTimeout(700) }
@@ -65,7 +66,13 @@ try {
   check('a broken diagram offers a fix', (await page.textContent('.art')).includes('Ask Maia to fix it'))
   check('nothing reached the network', hits === 0, `${hits} requests`)
   for (const v of ['artifacts', 'ideas', 'chats', 'memory', 'settings']) { await page.evaluate((v) => jarvis.show(v), v); check(`view ${v}`, (await page.locator('#view h2').count()) === 1) }
+  page.on('dialog', (d) => d.accept())
+  await page.locator('#view .rowitem', { hasText: '/srv/notes' }).scrollIntoViewIfNeeded()
   await page.screenshot({ path: `${data}/settings.png` })
+  await page.click('[aria-label="Stop allowing /srv/notes"]')
+  await page.waitForFunction(() => jarvis.S.folders.length === 0)
+  const left = JSON.parse(readFileSync(`${data}/permissions.json`))
+  check('an "Always allow" can be taken back', left.read_folders.length === 0 && left.commands[0] === 'make test' && (await page.locator('#view .rowitem').count()) === 1)
   for (const [v, calm] of [['calm', true], ['screen', false]]) {
     await page.selectOption('[aria-label=frames]', v)
     check(`frame rate: ${v}`, await page.waitForFunction((c) => jarvis.scene.calm === c && jarvis.S.settings.frames === (c ? 'calm' : 'screen'), calm).then(() => true, () => false))

@@ -16,7 +16,7 @@ const go = (method: string, params: any = {}) => call(method, params).catch((e) 
 
 const S = {
   mood: 'booting' as Mood, shown: 'booting' as Mood, note: '', settings: {} as any, voices: {} as Record<string, string>, models: {} as Record<string, string>, view: '', open: '', chat: null as string | null, workspace: '', model: '', canSpeak: false,
-  tasks: [] as any[], reminders: [] as any[], ideas: [] as any[], artifacts: [] as any[], chats: [] as any[], memories: [] as string[],
+  tasks: [] as any[], reminders: [] as any[], ideas: [] as any[], artifacts: [] as any[], chats: [] as any[], memories: [] as string[], folders: [] as string[], commands: [] as string[],
 }
 const body = document.body
 const input = $<HTMLTextAreaElement>('#input'), log = $('#log'), caption = $('#caption')
@@ -189,7 +189,7 @@ function approval(card: any) {
 }
 
 // ---- side panels --------------------------------------------------------------------------------------------
-const drop = (what: string, id: string, name: string) => h('button.x', { 'aria-label': `Delete ${name}`, title: 'Delete', onclick: async (e: Event) => { e.stopPropagation(); if (confirm(`Delete “${name}”?`)) set(what, await go('remove', { what, id })) } }, '✕')
+const drop = (what: string, id: string, name: string, verb = 'Delete') => h('button.x', { 'aria-label': `${verb} ${name}`, title: verb, onclick: async (e: Event) => { e.stopPropagation(); if (confirm(`${verb} “${name}”?`)) set(what, await go('remove', { what, id })) } }, '✕')
 function set(what: string, items: any) { if (items) { (S as any)[what] = items; draw(what) } }
 function draw(what: string) {
   if (what === 'tasks') {
@@ -204,7 +204,7 @@ function draw(what: string) {
     $('#reminders ul').replaceChildren(...S.reminders.slice(0, 4).map((r) => h('li', { style: 'grid-template-columns:1fr auto' }, h('span', {}, h('b', {}, r.text), h('small', {}, when(r.at))), drop('reminders', r.id, r.text))))
   }
   drawTabs()
-  if (VIEWS.some((v) => v.id === S.view && v.from === what) && !S.open) drawView()
+  if ((VIEWS.some((v) => v.id === S.view && v.from === what) || (S.view === 'settings' && (what === 'folders' || what === 'commands'))) && !S.open) drawView()
 }
 const VIEWS = [
   { id: '', name: 'Core', from: '' }, { id: 'artifacts', name: 'Artifacts', from: 'artifacts' }, { id: 'ideas', name: 'Ideas', from: 'ideas' },
@@ -265,6 +265,7 @@ async function drawView() {
     const row = (name: string, note: string, el: HTMLElement) => h('div.setting', {}, h('div', {}, name, h('small', {}, note)), el)
     const pick = (k: string, from: Record<string, string>) => { const el = h('select', { 'aria-label': k, onchange: (e: any) => save({ [k]: e.target.value }) }, ...Object.entries(from).map(([v, t]) => h('option', { value: v }, t))) as HTMLSelectElement; el.value = s[k]; return el }
     const text = (k: string, hint: string) => h('input', { value: s[k], placeholder: hint, 'aria-label': k, onchange: (e: any) => save({ [k]: e.target.value.trim() }) })
+    const allowed = (what: 'folders' | 'commands', verb: string) => S[what].map((x) => h('div.rowitem', {}, h('span', {}, `${verb} ${x}`), drop(what, x, x, 'Stop allowing')))
     box.replaceChildren(top('Settings'), h('div.scroll', {},
       row('Speak replies', S.canSpeak ? 'Read out on this computer' : 'The voice files are missing', toggle('voice')), row('Voice', 'Changing to or from a natural voice reloads the model', pick('voice_name', S.voices)),
       row('Speaking speed', s.voice_name.startsWith('qwen_') ? 'Natural voices set their own pace' : `${s.voice_speed}×`, h('input', { type: 'range', min: '0.7', max: '1.5', step: '0.01', value: String(s.voice_speed), 'aria-label': 'Speaking speed', onchange: (e: any) => save({ voice_speed: +e.target.value }) })),
@@ -273,7 +274,8 @@ async function drawView() {
       row('Project folder', 'Where files can be read freely, and changed when you approve', text('workspace', '')), row('Your town', 'For the weather panel', text('place', 'Not set')),
       row('Frame rate', 'Matching the screen is smoothest; saving power makes replies about 10% faster', pick('frames', { screen: 'Match the screen', calm: 'Save power' })),
       row('Graphics', 'Takes effect the next time you open Maia', pick('quality', { high: 'High', light: 'Light' })),
-      row('Model', 'Changing it reloads, and she keeps the thread of the chat', pick('model', S.models)), row('Reload', S.model, h('button.btn', { style: 'justify-self:start', onclick: () => go('reload') }, 'Reload'))))
+      row('Model', 'Changing it reloads, and she keeps the thread of the chat', pick('model', S.models)), row('Reload', S.model, h('button.btn', { style: 'justify-self:start', onclick: () => go('reload') }, 'Reload')),
+      h('h3', {}, 'Always allowed'), ...allowed('folders', 'Read'), ...allowed('commands', 'Run'), !S.folders.length && !S.commands.length && h('p.empty', {}, 'Nothing. What you answer “Always allow” to is listed here.')))
   }
 }
 async function weather() {
@@ -408,7 +410,7 @@ setInterval(weather, 20 * 60_000)
 // ---- start --------------------------------------------------------------------------------------------------------------
 async function start() {
   const d = await call('hello')
-  Object.assign(S, { settings: d.settings, voices: d.voices, models: d.models, canSpeak: d.can_speak, workspace: d.workspace, model: d.model, tasks: d.tasks, reminders: d.reminders, ideas: d.ideas, artifacts: d.artifacts, chats: d.chats, memories: d.memories })
+  Object.assign(S, { settings: d.settings, voices: d.voices, models: d.models, canSpeak: d.can_speak, workspace: d.workspace, model: d.model, tasks: d.tasks, reminders: d.reminders, ideas: d.ideas, artifacts: d.artifacts, chats: d.chats, memories: d.memories, folders: d.folders, commands: d.commands })
   scene = new Scene($('#scene') as HTMLCanvasElement, $('#stage'), S.settings.quality === 'high')
   scene.calm = S.settings.frames === 'calm'
   scene.onFrame.push((dt) => {

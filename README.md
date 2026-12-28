@@ -98,8 +98,7 @@ frame with no network and no access to the rest of the window. The last 30 earli
 
 An approved command runs as you, with everything you could do, so read it first. The project
 folder is in Settings. Risky commands (`rm -r` or `rm -f`, `sudo`, `git push` and the like) always
-ask, even after "Always allow". To take back an "Always allow", edit
-`~/.local/share/maia/permissions.json`.
+ask, even after "Always allow". To take back an "Always allow", remove it at the end of Settings.
 
 The window draws at your screen's refresh rate. That takes some of the graphics card from the
 model: at 280 Hz, replies came about 10% slower than at 70 frames a second. Settings, Frame rate,

@@ -3,8 +3,8 @@
 Pure data and file handling, no UI. Stored as JSON in
 ``~/.local/share/maia/permissions.json``. It holds folders the tools may read outside
 the one Maia was started in, and exact commands they may run without asking (with
-``tools = "all"``). You add them by answering "always" when asked, and remove them with
-``/permissions``.
+``tools = "all"``). You add them by answering "always" when asked, and remove them in
+the Settings view.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 DEFAULT_PATH = Path.home() / ".local" / "share" / "maia" / "permissions.json"
@@ -20,6 +21,7 @@ DEFAULT_PATH = Path.home() / ".local" / "share" / "maia" / "permissions.json"
 class Permissions:
     def __init__(self, path: str | Path = DEFAULT_PATH) -> None:
         self.path = Path(os.path.expanduser(str(path)))
+        self.changed: Callable[[], None] = lambda: None
 
     def _load(self) -> dict:
         try:
@@ -88,3 +90,4 @@ class Permissions:
             except OSError:
                 pass
             raise
+        self.changed()

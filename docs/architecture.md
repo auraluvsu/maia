@@ -359,7 +359,6 @@ care. There is no CI: run these before opening a pull request.
 - **Runs from a checkout.** `app.py` expects `window/` and `.venv/` beside the package, so it must be
   installed with `--editable`.
 - **Reminders ring only while Maia is open.** Missed ones are announced at the next start.
-- **"Always allow" has no screen to undo it.** Edit `permissions.json`.
 - **The public-address check looks a name up separately from the request.** A site that changes its DNS
   answer in between could get around it.
 - **Left from the terminal UI:** the helpers in `config.py` for writing the config file and reading typed

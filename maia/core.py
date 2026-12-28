@@ -97,6 +97,8 @@ class Core:
         self.ws = Workspace(root if root.is_dir() else Path.home(), Permissions(self.cfg.permissions_path),
                             ask=self._ask_folder, approve=self._ask_command, review=self._ask_change)
         self.ws.run_any = True
+        self.ws.permissions.changed = lambda: [
+            self.emit("changed", {"what": k, "id": "", "items": self._list(k)}) for k in ("folders", "commands")]
         self.ws.timeout = self.cfg.tool_timeout
         self.can = Abilities(self.ws, data_dir=data_dir, memory=self.memory, confirm=self._ask_confirm,
                              look=self._look if eyes else None,
@@ -571,6 +573,8 @@ class Core:
             return [{"id": c.id, "title": c.title, "updated": c.updated} for c in self.chats.all()[:60]]
         if what == "memories":
             return self.memory.all()
+        if what in ("folders", "commands"):
+            return getattr(self.ws.permissions, what)()
         if what == "artifacts":
             return self.can.artifacts.all()
         if what == "reminders":
@@ -591,7 +595,7 @@ class Core:
                 "workspace": str(self.ws.root), "tools": len(self.engine.tools or []),
                 "waiting": [card for card, _ in self.waiting.values()],
                 "chat": self._chat_view(),
-                **{k: self._list(k) for k in ("tasks", "reminders", "ideas", "artifacts", "chats", "memories")}}
+                **{k: self._list(k) for k in ("tasks", "reminders", "ideas", "artifacts", "chats", "memories", "folders", "commands")}}
 
     def _chat_view(self) -> dict:
         return {"id": self.chat.id if self.chat else None,
@@ -680,6 +684,10 @@ class Core:
             facts = self.memory.all()
             if id in facts:
                 self.memory.forget(facts.index(id) + 1)
+        elif what == "folders":
+            self.ws.permissions.revoke(id)
+        elif what == "commands":
+            self.ws.permissions.revoke_command(id)
         elif what in ("tasks", "reminders", "ideas", "artifacts"):
             getattr(self.can, what).remove(id)
         else:

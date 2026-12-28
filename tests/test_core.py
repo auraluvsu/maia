@@ -336,6 +336,15 @@ async def test_a_failure_is_shown_once_until_it_works_again(core, capfd):
     assert "OSError: no speaker" in capfd.readouterr().err  # for MAIA_DEBUG
 
 
+async def test_always_allowed_can_be_seen_and_taken_back(core, tmp_path):
+    core.ws.permissions.grant(tmp_path / "docs")
+    core.ws.permissions.grant_command("make test")
+    assert events(core, "changed")[-1] == {"what": "commands", "id": "", "items": ["make test"]}
+    assert (await core.do_hello())["folders"] == [str(tmp_path / "docs")]
+    assert await core.do_remove("commands", "make test") == [] and not core.ws.permissions.allows_command("make test")
+    assert await core.do_remove("folders", str(tmp_path / "docs")) == []
+
+
 async def test_the_first_message_chooses_the_facts(core):
     core.memory.add("Has a cat called Miso, who is eleven years old and sleeps on the warm end of the keyboard")
     core.engine.system_prompt = same = core._system()
