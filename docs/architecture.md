@@ -190,9 +190,9 @@ llama.cpp caches and in `model_dirs`.
 
 ## 7. Tools and approvals
 
-The model sees up to 37 tools: 4 for files and commands (`tools.py`) and 33 abilities
+The model sees up to 46 tools: 4 for files and commands (`tools.py`) and 42 abilities
 (`abilities/__init__.py`). An ability is hidden when it can't work: `run_code` without `bwrap`,
-`look_at_screen` without the model's vision file, and the 8 for accounts until you connect one.
+`look_at_screen` without the model's vision file, and the 17 for accounts until you connect one.
 
 `@ability` registers a function with its JSON schema. `Abilities.call` checks the arguments, runs it, and
 returns a `Result`: `output` for the model, `summary` for the chat, and `ok`. Errors become results
@@ -218,12 +218,14 @@ too, so the model can react to them.
    that exact line, except for ones matched by `risky()`, which ask every time.
 
 **Approvals** are futures. `Core._ask` shows a card and waits for `answer`. The kinds are `folder`,
-`command`, `change` (with a diff), `link`, `memory`, `mail` and `event`. In a conversation you can decline by voice but
+`command`, `change` (with a diff), `link`, `memory`, `mail`, `event` and `github`. In a conversation you can decline by voice but
 only approve with a click, because anyone in the room could say yes.
 
 **Accounts** are reached over MCP, but the model never sees the servers' own tool lists. One Google tool
-is described in up to 26 KB, and a server could reword its list at any time. `online.py` has 8 short tools
-instead, and calls the servers' tools itself. The GitHub server is told to offer reading only. Google's
+is described in up to 26 KB, and a server could reword its list at any time. `online.py` has 17 short tools
+instead, and calls the servers' tools itself. GitHub is reached twice: over a connection that the server
+keeps read only, and over one with just the five tools that change something, used after an approval. A
+merge names the commit that was on the card. Google's
 permissions allow a draft but not sending. What is read is marked as data, and addresses in mail still ask
 before they are opened.
 

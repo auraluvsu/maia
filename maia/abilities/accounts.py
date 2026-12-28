@@ -5,7 +5,8 @@ offers the model a few short tools of its own (online.py) instead of the servers
 those are long enough to fill a local model's memory, and their wording could change at any time.
 
 * GitHub: signs in as the ``gh`` command does. The token is asked of ``gh`` when needed and never
-  saved here. The server is told to offer its reading tools only.
+  saved here. Reading goes over a connection that the server keeps read only. A second one has the
+  few tools that change something, and online.py asks you before each use of it.
 * Google: an OAuth client that you make for yourself, and the narrowest permissions that do the
   job. They allow making a draft, not sending one.
 
@@ -31,7 +32,9 @@ from . import desktop
 from .store import write_json
 
 GITHUB = "https://api.githubcopilot.com/mcp/"
-GITHUB_TOOLS = ("search_issues", "search_pull_requests", "list_issues", "issue_read", "pull_request_read")
+GITHUB_TOOLS = ("search_issues", "search_pull_requests", "list_issues", "issue_read", "pull_request_read",
+                "projects_list", "projects_get", "get_me")
+GITHUB_WRITES = ("issue_write", "add_issue_comment", "create_pull_request", "merge_pull_request", "projects_write")
 GMAIL = "https://gmailmcp.googleapis.com/mcp/v1"
 CALENDAR = "https://calendarmcp.googleapis.com/mcp/v1"
 AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -45,6 +48,10 @@ VERSION = "2025-06-18"
 
 class AccountError(Exception):
     pass
+
+
+class NoAnswer(AccountError):
+    """Sent, but no answer came: it may have been done."""
 
 
 class Mcp:
@@ -71,7 +78,8 @@ class Mcp:
             async with httpx.AsyncClient(timeout=30, transport=self.transport) as c:
                 r = await c.post(self.url, json=body, headers=headers)
         except httpx.HTTPError as e:
-            raise AccountError(f"{urlsplit(self.url).hostname} did not answer ({type(e).__name__})") from None
+            kind = AccountError if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)) else NoAnswer
+            raise kind(f"{urlsplit(self.url).hostname} did not answer ({type(e).__name__})") from None
         if r.status_code == 404 and self.session:
             self.session = None
             raise LookupError  # the session ended
@@ -149,6 +157,8 @@ class Accounts:
     def _open(self) -> None:
         self.github = Mcp(GITHUB, self._github_token, {
             "X-MCP-Readonly": "true", "X-MCP-Tools": ",".join(GITHUB_TOOLS)}, self.transport)
+        self.github_writes = Mcp(GITHUB, self._github_token, {"X-MCP-Tools": ",".join(GITHUB_WRITES)}, self.transport)
+        self.me = ""  # your GitHub name
         self.gmail = Mcp(GMAIL, self._google_token, transport=self.transport)
         self.calendar = Mcp(CALENDAR, self._google_token, transport=self.transport)
 
@@ -170,6 +180,14 @@ class Accounts:
         if not token:
             raise AccountError("Maia signs in to GitHub with the gh command. Install it and run “gh auth login” first")
         return token
+
+    async def login(self) -> str:
+        if not self.me:
+            r = await self.github.call("get_me", {})
+            self.me = str(r.get("login") or "") if isinstance(r, dict) else ""
+            if not self.me:
+                raise AccountError("GitHub did not say who you are")
+        return self.me
 
     async def waiting(self) -> list[dict]:
         """Open pull requests and issues in your repositories, or that wait for you elsewhere."""

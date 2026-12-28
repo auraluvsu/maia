@@ -37,7 +37,8 @@ const DOING: Record<string, string> = {
   add_task: 'Adding a task', list_tasks: 'Reading your tasks', update_task: 'Updating a task', set_reminder: 'Setting a reminder', reminders: 'Reminders', save_idea: 'Saving an idea', list_ideas: 'Reading the idea board',
   update_idea: 'Updating an idea', create_artifact: 'Making an artifact', edit_artifact: 'Changing an artifact', list_artifacts: 'Reading artifacts', remember: 'Remembering', read_file: 'Reading a file',
   get_time: 'Checking the time', run_command: 'Running a command', write_file: 'Writing a file', edit_file: 'Editing a file',
-  github_open: 'Checking GitHub', github_issues: 'Reading issues', github_read: 'Reading GitHub', search_mail: 'Searching your mail', read_mail: 'Reading a mail', draft_mail: 'Writing a draft',
+  github_open: 'Checking GitHub', github_issues: 'Reading issues', github_read: 'Reading GitHub', github_projects: 'Reading your boards', github_create_issue: 'Creating an issue', github_comment: 'Commenting on GitHub', github_set_issue: 'Changing an issue',
+  github_create_pull: 'Opening a pull request', github_merge_pull: 'Merging a pull request', github_create_project: 'Creating a board', github_project_item: 'Changing a board', github_project_update: 'Posting an update', search_mail: 'Searching your mail', read_mail: 'Reading a mail', draft_mail: 'Writing a draft',
   list_events: 'Checking your calendar', add_event: 'Adding an event',
 }
 let thinkingOfText = false
@@ -310,7 +311,7 @@ function accounts(row: (name: string, note: string, el: HTMLElement) => HTMLElem
   const button = (name: string, text: string, method: string, params: () => any = () => ({})) => h('button.btn', { style: 'justify-self:start', disabled: google.busy === name && name !== 'google', 'aria-label': `${text} ${name}`, onclick: () => change(method, { name, ...params() }) }, google.busy !== name ? text : name === 'google' ? 'Open the page again' : 'One moment')
   const field = (k: 'id' | 'secret', hint: string) => h('input', { type: k === 'secret' ? 'password' : 'text', value: google[k], placeholder: hint, 'aria-label': `Google ${hint}`, autocomplete: 'off', spellcheck: false, oninput: (e: any) => { google[k] = e.target.value } })
   return [
-    row('GitHub', S.accounts.github ? 'Connected, for reading only. Maia tells you when others open something.' : 'Reads your issues and pull requests. Signs in as the gh command does.', S.accounts.github ? button('github', 'Disconnect', 'disconnect') : button('github', 'Connect', 'connect')),
+    row('GitHub', S.accounts.github ? 'Connected. Maia tells you when others open something, and asks before changing anything.' : 'Issues, pull requests and project boards. Signs in as the gh command does.', S.accounts.github ? button('github', 'Disconnect', 'disconnect') : button('github', 'Connect', 'connect')),
     S.accounts.google ? row('Gmail and Calendar', 'Connected. Maia can read, and asks before saving a draft or an event. She can’t send mail.', button('google', 'Disconnect', 'disconnect'))
       : row('Gmail and Calendar', google.busy === 'google' ? 'Sign in on the page that opened in your browser' : 'First make your own Google client, then paste its ID and secret here', h('div.stack', {},
         h('button.btn', { style: 'justify-self:start', onclick: () => window.maia.open(GOOGLE_SETUP) }, 'Make a Google client'), field('id', 'client ID'), field('secret', 'client secret'), button('google', 'Connect', 'connect', () => ({ id: google.id, secret: google.secret })))),

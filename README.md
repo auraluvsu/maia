@@ -93,6 +93,7 @@ The window is built on first start, and again whenever its source changes.
 | Open apps and links, switch windows, media, volume | Open a web address it came up with itself |
 | Look at the screen when you ask | Remember a fact about you |
 | Tasks, reminders, ideas, artifacts | Save a mail draft or add a calendar event |
+| | Create, comment on or close an issue; open or merge a pull request; change a project board |
 | Read your GitHub, Gmail and calendar, once connected | |
 
 Artifacts are documents, apps, charts, diagrams, SVG pictures and code. Apps run in a sandboxed
@@ -110,9 +111,13 @@ Save power goes back to 60 to 120.
 
 Both are off until you connect them in Settings, Accounts. Maia uses GitHub's and Google's own MCP servers.
 
-**GitHub.** Install [`gh`](https://cli.github.com), run `gh auth login`, then press Connect. She reads issues and
-pull requests, says at start what is open, and looks every 10 minutes for what others opened. She can't
-change anything there.
+**GitHub.** Install [`gh`](https://cli.github.com), run `gh auth login`, then press Connect. She reads issues,
+pull requests and project boards, says at start what is open, and looks every 10 minutes for what others
+opened. When you ask, she can create issues, comment, close or reopen issues, open and merge pull requests,
+create boards, put things on them, set a field such as Status, and post status updates. You approve each
+one on a card. A merge covers only the version on the card: if someone pushes after that, it fails.
+
+`gh` itself may do more than this, such as delete things. It is Maia, not GitHub, that keeps to the list.
 
 **Gmail and Calendar.** Google wants everyone to make their own client for this:
 

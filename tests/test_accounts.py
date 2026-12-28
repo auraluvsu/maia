@@ -94,7 +94,7 @@ async def test_open_items_are_merged_and_read_only(a, world, stream):
     assert r.summary == "GitHub: 1 open pull request and 1 open issue"
     assert "https://github.com/me/app/pull/1" in a.seen  # she may open these
     for url, h in world.headers:
-        assert url == acc.GITHUB and h["authorization"] == "Bearer gh-token" and h["x-mcp-readonly"] == "true"
+        assert url == acc.GITHUB and "write" not in h["x-mcp-tools"] and h["authorization"] == "Bearer gh-token" and h["x-mcp-readonly"] == "true"
     assert "gh-token" not in a.accounts.path.read_text()
 
 
@@ -183,6 +183,101 @@ async def test_google_asks_again_when_its_sign_in_ended(a, world):
     world.refusal = "invalid_grant"
     r = await use(a, "search_mail", query="x")
     assert not r.ok and "connect it again" in r.output
+
+
+# ---- changing things on GitHub ------------------------------------------------------------------
+PULL = {"number": 5, "title": "Fix\nit", "state": "open", "user": {"login": "sam"}, "head": {"ref": "fix", "sha": "abc1234def"},
+        "base": {"ref": "master"}, "commits": 2, "changed_files": 3, "additions": 10, "deletions": 4}
+RUNS = {"total_count": 3, "check_runs": [{"name": "tests", "status": "completed", "conclusion": "success"},
+                                         {"name": "lint", "status": "completed", "conclusion": "failure"},
+                                         {"name": "build", "status": "in_progress"}]}
+WRITES = [
+    ("github_create_issue", {"repo": "me/app", "title": "Bug", "body": "It broke", "labels": ["bug"]}, "It broke",
+     [("issue_write", {"method": "create", "owner": "me", "repo": "app", "title": "Bug", "body": "It broke", "labels": ["bug"]})]),
+    ("github_comment", {"repo": "me/app", "number": 3, "body": "Thanks"}, "On: Old bug\n\nThanks",
+     [("add_issue_comment", {"owner": "me", "repo": "app", "issue_number": 3, "body": "Thanks"})]),
+    ("github_set_issue", {"repo": "me/app", "number": 3, "state": "not planned"}, "Old bug\nAs: not planned",
+     [("issue_write", {"method": "update", "owner": "me", "repo": "app", "issue_number": 3, "state": "closed", "state_reason": "not_planned"})]),
+    ("github_create_pull", {"repo": "me/app", "title": "New", "head": "fix", "base": "master"}, "From fix into master",
+     [("create_pull_request", {"owner": "me", "repo": "app", "title": "New", "head": "fix", "base": "master", "body": "", "draft": False})]),
+    ("github_merge_pull", {"repo": "me/app", "number": 5, "method": "squash"}, "FAILED: lint; still running: build; 1 passed",
+     [("merge_pull_request", {"owner": "me", "repo": "app", "pullNumber": 5, "merge_method": "squash", "expectedHeadSha": "abc1234def"})]),
+    ("github_create_project", {"title": "Plan"}, "Plan\nOwner: me",
+     [("projects_write", {"method": "create_project", "owner": "me", "owner_type": "user", "title": "Plan"})]),
+    ("github_project_item", {"project": 4, "repo": "me/app", "number": 3, "kind": "issue", "field": "Status", "value": "Done"}, "Set Status to Done",
+     [("projects_write", {"owner": "me", "owner_type": "user", "project_number": 4, "method": "add_project_item", "item_owner": "me",
+                          "item_repo": "app", "item_type": "issue", "issue_number": 3}),
+      ("projects_write", {"owner": "me", "owner_type": "user", "project_number": 4, "method": "update_project_item", "item_id": 77,
+                          "updated_field": {"name": "Status", "value": "Done"}})]),
+    ("github_project_update", {"project": 4, "status": "on track", "text": "Going well"}, "Status: on track\n\nGoing well",
+     [("projects_write", {"owner": "me", "owner_type": "user", "project_number": 4, "method": "create_project_status_update",
+                          "status": "ON_TRACK", "body": "Going well"})]),
+]
+
+
+@pytest.fixture
+def hub(world):
+    world.answers = {
+        "get_me": {"login": "me"}, "issue_read": {"title": "Old bug", "html_url": "https://github.com/me/app/issues/3"},
+        "pull_request_read": lambda q: PULL if q["method"] == "get" else RUNS,
+        "projects_get": {"title": "Roadmap", "public": False}, "projects_write": {"item_id": 77, "number": 9},
+        "issue_write": {"url": "https://github.com/me/app/issues/9"}}
+    return world
+
+
+def written(world):
+    return [c for c in world.calls if c[0] in acc.GITHUB_WRITES]
+
+
+@pytest.mark.parametrize("name, args, card, calls", WRITES, ids=[w[0] for w in WRITES])
+async def test_changes_on_github_wait_for_approval(a, hub, name, args, card, calls):
+    a.yes = False
+    assert not (await use(a, name, **args)).ok and written(hub) == [] and len(a.asked) == 1
+    a.yes = True
+    r = await use(a, name, **args)
+    assert r.ok, r.output
+    assert written(hub) == calls and card in a.asked[1][2]
+    a.confirm = None
+    assert not (await use(a, name, **args)).ok and written(hub) == calls
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"merged": True, "state": "closed"}, "already merged"), ({"state": "closed"}, "already closed"),
+    ({"draft": True}, "draft"), ({"mergeable_state": "dirty"}, "conflicts"), ({"head": {}}, "could not be read")])
+async def test_what_cannot_be_merged_is_not_asked_about(a, hub, change, why):
+    hub.answers["pull_request_read"] = {**PULL, **change}
+    r = await use(a, "github_merge_pull", repo="me/app", number=5)
+    assert not r.ok and why in r.output and a.asked == [] and written(hub) == []
+
+
+async def test_a_change_without_an_answer_may_have_worked(a, hub):
+    real = hub.handle_async_request
+
+    async def lost(request):
+        if b"create_pull_request" in await request.aread() and b"tools/call" in request.content:
+            raise httpx.ReadTimeout("")
+        return await real(request)
+    hub.handle_async_request = lost
+    r = await use(a, "github_create_pull", repo="me/app", title="x", head="a", base="b")
+    assert not r.ok and "may have worked" in r.output
+
+
+async def test_closing_needs_an_issue(a, hub):
+    hub.answers["issue_read"] = {"title": "A pull", "html_url": "https://github.com/me/app/pull/3"}
+    assert "is a pull request" in (await use(a, "github_set_issue", repo="me/app", number=3, state="done")).output
+    assert a.asked == []
+
+
+async def test_boards_are_listed_and_read(a, hub):
+    pages = {"": {"items": [{"content": {"number": 3, "title": "Old bug", "repository": "me/app"},
+                             "fields": [{"name": "Status", "value": {"name": "Todo"}}]}],
+                  "pageInfo": {"hasNextPage": True, "nextCursor": "c"}},
+             "c": {"items": [{"content": {"title": "An idea"}}], "pageInfo": {"hasNextPage": False}}}
+    hub.answers["projects_list"] = lambda q: (
+        {"projects": [{"number": 4, "title": "Roadmap"}]} if q["method"] == "list_projects" else pages[q.get("after", "")])
+    assert (await use(a, "github_projects")).output == "4: Roadmap"
+    r = await use(a, "github_projects", project=4)
+    assert "[Todo] me/app#3: Old bug\n[no status] An idea" in r.output
 
 
 # ---- signing in ------------------------------------------------------------------------------
