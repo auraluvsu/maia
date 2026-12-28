@@ -1,9 +1,11 @@
 """maia.abilities: the tools beyond reading files. No network here."""
 
+import asyncio
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import httpx
 import pytest
 
 from maia import abilities as ab
@@ -98,6 +100,31 @@ async def test_made_up_addresses_need_approval(a):
 async def test_local_addresses_are_never_fetched(url):
     with pytest.raises(web.WebError):
         await web.check_public(url)
+    with pytest.raises((web.WebError, httpx.InvalidURL, httpx.UnsupportedProtocol)):
+        async with web.client() as c:
+            await web.get(url, c)
+
+
+async def test_it_connects_to_the_address_that_was_checked(monkeypatch):
+    looked_up, tried = [], []
+
+    async def look_up(host, port, **k):  # public when checked, this machine if anyone asks again
+        looked_up.append(host)
+        ips = ["2606:2800::1", "93.184.216.34"] if len(looked_up) == 1 else ["127.0.0.1"]
+        return [(0, 0, 0, "", (ip, port)) for ip in ips]
+
+    async def connect(self, request):
+        tried.append((request.url.host, request.headers["host"], request.extensions["sni_hostname"]))
+        if len(tried) == 1:
+            raise httpx.ConnectError("no IPv6 here")
+        return httpx.Response(302, headers={"location": "https://other.example/"})
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", look_up)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", connect)
+    async with web.client() as c:
+        with pytest.raises(web.WebError, match="other.example is on this machine"):
+            await web.get("https://site.example/page", c)
+    assert tried == [("2606:2800::1", "site.example", "site.example"), ("93.184.216.34", "site.example", "site.example")]
+    assert looked_up == ["site.example", "other.example"]
 
 
 async def test_remember_needs_approval(a):

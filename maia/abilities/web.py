@@ -47,8 +47,8 @@ class Seen:
         return norm(url) in self._urls
 
 
-async def check_public(url: str) -> None:
-    """Raise unless the address is http(s) and every IP it resolves to is public."""
+async def check_public(url: str) -> list[str]:
+    """The IPs behind an address. Raises unless it is http(s) and every one of them is public."""
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise WebError("only http and https addresses can be opened")
@@ -63,12 +63,35 @@ async def check_public(url: str) -> None:
     for info in infos:
         if not ipaddress.ip_address(info[4][0].split("%")[0]).is_global:
             raise WebError(f"{parts.hostname} is on this machine or the local network")
+    return list(dict.fromkeys(info[4][0] for info in infos))
+
+
+class PublicOnly(httpx.AsyncHTTPTransport):
+    """Connects only to public addresses, and to the very ones that were checked: a site could
+    otherwise answer the check with a public address and the connection with a local one."""
+
+    def __init__(self) -> None:
+        # Connections aren't kept: one made for a site must not serve another at the same IP.
+        super().__init__(trust_env=False, limits=httpx.Limits(max_keepalive_connections=0))
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        ips = await check_public(str(request.url))
+        name = request.url.raw_host.decode("ascii")
+        for i, ip in enumerate(ips):
+            there = httpx.Request(  # the certificate is still checked against the name
+                request.method, request.url.copy_with(host=ip), headers=request.headers, stream=request.stream,
+                extensions={**request.extensions, "sni_hostname": name})
+            try:
+                return await super().handle_async_request(there)
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                if i == len(ips) - 1:
+                    raise
+        raise WebError(f"could not find {name}")
 
 
 async def get(url: str, client: httpx.AsyncClient) -> tuple[str, str, str]:
-    """Fetch a page: (final address, content type, text). Every redirect is checked."""
+    """Fetch a page: (final address, content type, text). Every redirect is checked (``PublicOnly``)."""
     for _ in range(MAX_REDIRECTS + 1):
-        await check_public(url)
         async with client.stream("GET", url) as r:
             if r.is_redirect:
                 url = urljoin(url, r.headers.get("location", ""))
@@ -89,7 +112,7 @@ async def get(url: str, client: httpx.AsyncClient) -> tuple[str, str, str]:
 
 def client() -> httpx.AsyncClient:
     return httpx.AsyncClient(
-        timeout=httpx.Timeout(15, connect=8), follow_redirects=False, trust_env=False,
+        timeout=httpx.Timeout(15, connect=8), follow_redirects=False, trust_env=False, transport=PublicOnly(),
         headers={"User-Agent": "Maia/0.1 (local desktop assistant)",
                  "Accept-Language": "en"})
 
