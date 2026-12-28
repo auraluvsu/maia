@@ -183,8 +183,7 @@ processes, messages, approvals, voice and security, and where to change what.
 
 What it saves is in `~/.local/share/maia`: chats, memories, tasks, ideas and artifacts are
 plain files. Settings are in `~/.config/maia`. Maia used to be called Aurora: the
-first start moves the old `aurora` folders to these. `docs/inspiration` has the pictures the window is
-modelled on.
+first start moves the old `aurora` folders to these.
 
 ## Tests
 

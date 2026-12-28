@@ -427,35 +427,35 @@ async def test_call_dispatches_and_checks_arguments(root, tmp_path):
 # ---- when a name doesn't match --------------------------------------------------------
 @pytest.fixture
 def notes(root):
-    (root / "priv" / "notes").mkdir(parents=True)
-    (root / "priv" / "new-years-group-list.md").write_text("# New years\n- Nas\n")
-    (root / "priv" / "food.md").write_text("pasta\n")
-    (root / "priv" / "notes" / "Canada_Plan.txt").write_text("go\n")
+    (root / "personal" / "notes").mkdir(parents=True)
+    (root / "personal" / "book-club-member-list.md").write_text("# Book club\n- Sam\n")
+    (root / "personal" / "food.md").write_text("pasta\n")
+    (root / "personal" / "notes" / "Garden_Plan.txt").write_text("go\n")
     (root / ".git").mkdir()
-    (root / ".git" / "new-years-group-list.md").write_text("not this one\n")
+    (root / ".git" / "book-club-member-list.md").write_text("not this one\n")
     return root
 
 
 @pytest.mark.parametrize("asked", [
-    "priv/new years group list", "priv/New Years Group List.md", "priv/new_years_group_list",
-    "priv/newyears grouplist", "new years group list",
+    "personal/book club member list", "personal/Book Club Member List.md", "personal/book_club_member_list",
+    "personal/bookclub memberlist", "book club member list",
 ])
 async def test_a_name_that_is_close_suggests_the_real_file(notes, tmp_path, asked):
     ws, _ = workspace(notes, tmp_path)
     r = await read_file(ws, asked)
-    assert not r.ok and "Similar names: priv/new-years-group-list.md" in r.output
+    assert not r.ok and "Similar names: personal/book-club-member-list.md" in r.output
     assert ".git" not in r.output
 
 
 async def test_a_missing_file_in_a_command_gets_suggestions_too(notes, tmp_path):
     ws, _ = workspace(notes, tmp_path)
-    r = await run_command(ws, "cat priv/notes/canada-plan.txt")
-    assert "Similar names: priv/notes/Canada_Plan.txt" in r.output
+    r = await run_command(ws, "cat personal/notes/garden-plan.txt")
+    assert "Similar names: personal/notes/Garden_Plan.txt" in r.output
 
 
 async def test_nothing_similar_says_how_to_search(notes, tmp_path):
     ws, _ = workspace(notes, tmp_path)
-    r = await read_file(ws, "priv/tax return 2025")
+    r = await read_file(ws, "personal/tax return 2025")
     assert "Nothing with a similar name nearby" in r.output and "fd -i" in r.output
 
 
