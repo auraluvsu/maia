@@ -4,8 +4,8 @@ import asyncio
 
 import pytest
 
-from aurora.permissions import Permissions
-from aurora.tools import Workspace, risky, run_command, specs, system_prompt
+from maia.permissions import Permissions
+from maia.tools import Workspace, risky, run_command, specs, system_prompt
 
 
 class Approver:

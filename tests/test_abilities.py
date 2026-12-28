@@ -1,4 +1,4 @@
-"""aurora.abilities: the tools beyond reading files. No network here."""
+"""maia.abilities: the tools beyond reading files. No network here."""
 
 import json
 from datetime import datetime, timedelta
@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from aurora import abilities as ab
-from aurora.abilities import artifacts, desktop, sandbox, web
-from aurora.memory import MemoryStore
-from aurora.permissions import Permissions
-from aurora.tools import Workspace
+from maia import abilities as ab
+from maia.abilities import artifacts, desktop, sandbox, web
+from maia.memory import MemoryStore
+from maia.permissions import Permissions
+from maia.tools import Workspace
 
 
 @pytest.fixture

@@ -1,8 +1,8 @@
 """What you have allowed the model's tools to do, remembered between sessions.
 
 Pure data and file handling, no UI. Stored as JSON in
-``~/.local/share/aurora/permissions.json``. It holds folders the tools may read outside
-the one Aurora was started in, and exact commands they may run without asking (with
+``~/.local/share/maia/permissions.json``. It holds folders the tools may read outside
+the one Maia was started in, and exact commands they may run without asking (with
 ``tools = "all"``). You add them by answering "always" when asked, and remove them with
 ``/permissions``.
 """
@@ -14,7 +14,7 @@ import os
 import tempfile
 from pathlib import Path
 
-DEFAULT_PATH = Path.home() / ".local" / "share" / "aurora" / "permissions.json"
+DEFAULT_PATH = Path.home() / ".local" / "share" / "maia" / "permissions.json"
 
 
 class Permissions:

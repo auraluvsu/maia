@@ -1,6 +1,6 @@
 """Finding models on disk and reading [models] from the config."""
 
-from aurora.models import (
+from maia.models import (
     Model,
     args_for,
     catalog,

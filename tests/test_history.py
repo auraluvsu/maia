@@ -1,4 +1,4 @@
-from aurora.history import HEADER, build, format_turns
+from maia.history import HEADER, build, format_turns
 
 TURNS = [("user", "hi"), ("assistant", "hello"), ("user", "I use Fedora"), ("assistant", "Nice")]
 

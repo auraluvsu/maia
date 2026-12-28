@@ -1,6 +1,6 @@
-"""The ``aurora`` command: opens the window (``window/``), which starts the core (``bridge.py``).
+"""The ``maia`` command: opens the window (``window/``), which starts the core (``bridge.py``).
 
-``aurora --talk`` tells a window that is already open to listen, or to stop and answer.
+``maia --talk`` tells a window that is already open to listen, or to stop and answer.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ def newest(folder: Path) -> float:
 def problem() -> str | None:
     """What is missing before the window can open."""
     if not (WINDOW / "package.json").exists():
-        return "Aurora's window is not here: install it from a checkout with `--editable`."
+        return "Maia's window is not here: install it from a checkout with `--editable`."
     if not electron().exists() or not (ROOT / ".venv/bin/python").exists():
         return SETUP.format(root=ROOT)
     return None
@@ -39,16 +39,16 @@ def build() -> None:
     if page.exists() and page.stat().st_mtime >= newest(WINDOW / "ui"):
         return
     if not shutil.which("npm"):
-        sys.exit("aurora: npm is needed to build the window.")
-    print("Building Aurora's window…")
+        sys.exit("maia: npm is needed to build the window.")
+    print("Building Maia's window…")
     done = subprocess.run(["npm", "run", "build"], cwd=WINDOW, capture_output=True, text=True)
     if done.returncode:
-        sys.exit(f"aurora: the window did not build.\n{done.stdout}{done.stderr}")
+        sys.exit(f"maia: the window did not build.\n{done.stdout}{done.stderr}")
 
 
 def main() -> None:
     if why := problem():
-        sys.exit(f"aurora: {why}")
+        sys.exit(f"maia: {why}")
     build()
     program = str(electron())
     os.execv(program, [program, str(WINDOW), *sys.argv[1:]])

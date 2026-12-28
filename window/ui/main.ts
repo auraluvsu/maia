@@ -4,11 +4,11 @@ import { $, h, markdown, when } from './dom'
 import { drawDials, drawWave, telemetry } from './hud'
 import { showArtifact } from './artifact'
 
-declare global { interface Window { aurora: { call(m: string, p?: any): Promise<{ result?: any; error?: string }>; open(u: string): void; save(n: string, t: string): Promise<string | false>; on(f: (e: string, d: any) => void): void }; jarvis: any } }
+declare global { interface Window { maia: { call(m: string, p?: any): Promise<{ result?: any; error?: string }>; open(u: string): void; save(n: string, t: string): Promise<string | false>; on(f: (e: string, d: any) => void): void }; jarvis: any } }
 
 // ---- talking to the core -----------------------------------------------------------------
 async function call(method: string, params: any = {}) {
-  const r = await window.aurora.call(method, params)
+  const r = await window.maia.call(method, params)
   if (r.error) throw new Error(r.error)
   return r.result
 }
@@ -53,8 +53,8 @@ function mood() {
   else if (m === 'booting') $('#doing').textContent = S.note
   else if (m === 'listening' && !sound.listening) $('#doing').textContent = 'Just talk. Say “goodbye” when you are done'
   else if (m === 'listening') $('#doing').textContent = 'Click the mic again, or let go of F2, when you are done'
-  else if (!thinkingOfText) $('#doing').textContent = ears === 'wake' && m === 'idle' ? 'Say “Aurora” to talk' : ''
-  input.placeholder = m === 'offline' ? 'Aurora is offline' : m === 'booting' ? 'One moment' : MODES[mode].hint
+  else if (!thinkingOfText) $('#doing').textContent = ears === 'wake' && m === 'idle' ? 'Say “Maia” to talk' : ''
+  input.placeholder = m === 'offline' ? 'Maia is offline' : m === 'booting' ? 'One moment' : MODES[mode].hint
 }
 
 // ---- conversation ---------------------------------------------------------------------------------
@@ -101,8 +101,8 @@ function drawText(force = false) {
 }
 
 const MODES = {
-  ask: { name: 'Ask', hint: 'Ask Aurora anything', wrap: (t: string) => t },
-  theory: { name: 'Theory', hint: 'State your theory, and Aurora will try to break it', wrap: (t: string) => `I propose a theory. Test it properly, tell me how likely it is to be true, and save it to the idea board.\n\n${t}` },
+  ask: { name: 'Ask', hint: 'Ask Maia anything', wrap: (t: string) => t },
+  theory: { name: 'Theory', hint: 'State your theory, and Maia will try to break it', wrap: (t: string) => `I propose a theory. Test it properly, tell me how likely it is to be true, and save it to the idea board.\n\n${t}` },
   project: { name: 'Project', hint: 'Describe a project you have in mind', wrap: (t: string) => `I have an idea for a new project. Shape it into a plan with me: goal, smallest useful version, risks and first three steps. Save it to the idea board.\n\n${t}` },
 }
 let mode: keyof typeof MODES = 'ask'
@@ -161,8 +161,8 @@ async function talk(on = !sound.listening) {
 // ---- the open microphone: her name, and conversation ------------------------------------------------
 async function hear() {
   if (ears === 'off') return sound.close()
-  try { await sound.open((pcm, playing) => { window.aurora.call('mic', { pcm, playing }) }) }
-  catch { notice('No microphone is available, so Aurora can\'t hear her name.', 'warn') }
+  try { await sound.open((pcm, playing) => { window.maia.call('mic', { pcm, playing }) }) }
+  catch { notice('No microphone is available, so Maia can\'t hear her name.', 'warn') }
   if ((ears as string) === 'off') sound.close() // it changed meanwhile
 }
 sound.onLost = () => { if (ears !== 'off') setTimeout(hear, 1500) }
@@ -239,7 +239,7 @@ async function drawView() {
     const ask = (problem: string) => { if (S.mood === 'idle') send(`The artifact “${art.title}” (${art.id}) has this problem: ${problem}. Fix it with edit_artifact.`) }
     box.replaceChildren(top(art.title, h('small.tag', {}, `${art.kind} v${art.version}`), art.kind !== 'code' && source,
       h('button.btn', { onclick: () => navigator.clipboard.writeText(art.content).then(() => notice('Copied.', '', 2000)) }, 'Copy'),
-      h('button.btn', { onclick: async () => { const f = await window.aurora.save(`${art.title.replace(/[^\w -]+/g, '').trim() || 'artifact'}.${ext[art.kind]}`, art.content); if (f) notice(`Saved to ${f}`) } }, 'Save')), holder)
+      h('button.btn', { onclick: async () => { const f = await window.maia.save(`${art.title.replace(/[^\w -]+/g, '').trim() || 'artifact'}.${ext[art.kind]}`, art.content); if (f) notice(`Saved to ${f}`) } }, 'Save')), holder)
     showArtifact(holder, art, ask)
   } else if (S.view === 'artifacts') {
     box.replaceChildren(top('Artifacts'), h('div.scroll.cards', {}, ...(S.artifacts.length ? S.artifacts.map((a) => h('div.card', { tabIndex: 0, role: 'button', onclick: () => show('artifacts', a.id), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && show('artifacts', a.id) }, h('b', {}, a.title), h('p', {}, `${a.kind[0].toUpperCase()}${a.kind.slice(1)}, version ${a.version}`), h('small', {}, when(a.updated)), drop('artifacts', a.id, a.title)))
@@ -257,7 +257,7 @@ async function drawView() {
   } else if (S.view === 'chats') {
     box.replaceChildren(top('History'), h('div.scroll', {}, ...(S.chats.length ? S.chats.map((c) => h('div.rowitem', {}, h('button', { onclick: async () => { const v = await go('open_chat', { id: c.id }); if (v) { showChat(v); show('') } } }, c.title), h('small.tag', {}, c.id === S.chat ? 'open' : when(c.updated)), drop('chats', c.id, c.title))) : [h('p.empty', {}, 'No saved chats.')])))
   } else if (S.view === 'memory') {
-    box.replaceChildren(top('What Aurora remembers about you'), h('div.scroll', {}, ...(S.memories.length ? S.memories.map((m) => h('div.rowitem', {}, h('span', {}, m), drop('memories', m, m))) : [h('p.empty', {}, 'Nothing yet. Say “remember that…” and approve it.')])))
+    box.replaceChildren(top('What Maia remembers about you'), h('div.scroll', {}, ...(S.memories.length ? S.memories.map((m) => h('div.rowitem', {}, h('span', {}, m), drop('memories', m, m))) : [h('p.empty', {}, 'Nothing yet. Say “remember that…” and approve it.')])))
   } else {
     const s = S.settings
     const save = async (c: any) => { const r = await go('set', { changes: c }); if (r) S.settings = r; if ('place' in c) weather(); scene!.calm = S.settings.frames === 'calm'; drawView() }
@@ -268,11 +268,11 @@ async function drawView() {
     box.replaceChildren(top('Settings'), h('div.scroll', {},
       row('Speak replies', S.canSpeak ? 'Read out on this computer' : 'The voice files are missing', toggle('voice')), row('Voice', 'Changing to or from a natural voice reloads the model', pick('voice_name', S.voices)),
       row('Speaking speed', s.voice_name.startsWith('qwen_') ? 'Natural voices set their own pace' : `${s.voice_speed}×`, h('input', { type: 'range', min: '0.7', max: '1.5', step: '0.01', value: String(s.voice_speed), 'aria-label': 'Speaking speed', onchange: (e: any) => save({ voice_speed: +e.target.value }) })),
-      row('Answer to “Aurora”', 'Keeps the microphone open. What it hears stays on this computer, and is dropped unless you say her name first.', toggle('wake')),
+      row('Answer to “Maia”', 'Keeps the microphone open. What it hears stays on this computer, and is dropped unless you say her name first.', toggle('wake')),
       row('Think before answering', 'Slower, better at hard questions. Reloads the model.', toggle('thinking')),
       row('Project folder', 'Where files can be read freely, and changed when you approve', text('workspace', '')), row('Your town', 'For the weather panel', text('place', 'Not set')),
       row('Frame rate', 'Matching the screen is smoothest; saving power makes replies about 10% faster', pick('frames', { screen: 'Match the screen', calm: 'Save power' })),
-      row('Graphics', 'Takes effect the next time you open Aurora', pick('quality', { high: 'High', light: 'Light' })),
+      row('Graphics', 'Takes effect the next time you open Maia', pick('quality', { high: 'High', light: 'Light' })),
       row('Model', 'Changing it reloads, and she keeps the thread of the chat', pick('model', S.models)), row('Reload', S.model, h('button.btn', { style: 'justify-self:start', onclick: () => go('reload') }, 'Reload'))))
   }
 }
@@ -305,7 +305,7 @@ const on: Record<string, (d: any) => void> = {
     S.mood = d.state
     S.note = d.note
     if (d.state !== 'booting') body.classList.add('up')
-    if (d.state === 'offline') { notice(`Aurora is offline. ${d.note}\nUse Reload in Settings to start again.`, 'warn', 0); live = null }
+    if (d.state === 'offline') { notice(`Maia is offline. ${d.note}\nUse Reload in Settings to start again.`, 'warn', 0); live = null }
     mood()
   },
   telemetry(d) { telemetry(d); media(d.playing) },
@@ -378,7 +378,7 @@ const on: Record<string, (d: any) => void> = {
   duck(d) { sound.duck(d.on) },
   hearing(d) { say(d.text, 4000) },
 }
-window.aurora.on((e, d) => on[e]?.(d))
+window.maia.on((e, d) => on[e]?.(d))
 
 // ---- input ----------------------------------------------------------------------------------------------------------
 const halt = () => { sound.hush(); go('stop') }
@@ -398,7 +398,7 @@ addEventListener('keydown', (e) => {
   if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test((e.target as Element).tagName)) { e.preventDefault(); input.focus() }
 })
 addEventListener('keyup', async (e) => { if (e.key === 'F2') { while (micBusy) await new Promise((r) => setTimeout(r, 30)); talk(false) } })
-document.addEventListener('click', (e) => { const a = (e.target as Element).closest?.('a'); if (a) { e.preventDefault(); if (/^https?:/.test(a.href)) window.aurora.open(a.href) } })
+document.addEventListener('click', (e) => { const a = (e.target as Element).closest?.('a'); if (a) { e.preventDefault(); if (/^https?:/.test(a.href)) window.maia.open(a.href) } })
 
 function clock() { const d = new Date(); $('#time').textContent = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); $('#date').textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) }
 clock()
@@ -427,4 +427,4 @@ async function start() {
   weather()
   window.jarvis = { S, scene, show, sound, on }
 }
-start().catch((e) => notice(`Aurora could not start: ${e.message}`, 'warn', 0))
+start().catch((e) => notice(`Maia could not start: ${e.message}`, 'warn', 0))

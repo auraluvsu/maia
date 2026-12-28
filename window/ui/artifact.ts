@@ -15,7 +15,7 @@ export async function showArtifact(box: HTMLElement, art: any, fix: (problem: st
     else if (art.kind === 'diagram') await diagram(box, art)
   } catch (e: any) {
     const why = String(e.message ?? e).slice(0, 400)
-    box.replaceChildren(h('p.fail', {}, `This ${art.kind} can't be drawn: ${why}`), h('div.buttons', {}, h('button.btn.main', { onclick: () => fix(why) }, 'Ask Aurora to fix it')))
+    box.replaceChildren(h('p.fail', {}, `This ${art.kind} can't be drawn: ${why}`), h('div.buttons', {}, h('button.btn.main', { onclick: () => fix(why) }, 'Ask Maia to fix it')))
   }
 }
 

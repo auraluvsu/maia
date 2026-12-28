@@ -12,7 +12,7 @@ import os
 import sys
 from pathlib import Path
 
-from .config import load_config
+from .config import load_config, move_old_folders
 from .core import Core
 
 
@@ -28,14 +28,16 @@ async def main() -> None:
             pass
 
     options = {}
-    if away := os.environ.get("AURORA_DATA"):  # for tests: keep everything in another folder
+    if away := os.environ.get("MAIA_DATA"):  # for tests: keep everything in another folder
         away = Path(away)
         config = dataclasses.replace(
             load_config(), chats_path=str(away / "chats"), memory_path=str(away / "memories.md"),
             about_path=str(away / "about.md"), permissions_path=str(away / "permissions.json"))
-        if os.environ.get("AURORA_NO_MODEL"):
+        if os.environ.get("MAIA_NO_MODEL"):
             config.cli_bin = "no-model"
         options = {"data_dir": away, "settings_path": away / "jarvis.json", "config": config}
+    else:
+        move_old_folders(Path.home())
     core = Core(lambda event, data: write({"event": event, "data": data}), **options)
     loop = asyncio.get_running_loop()
     reader = asyncio.StreamReader(limit=1 << 27)  # recordings come as one long line

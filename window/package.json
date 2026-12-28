@@ -2,7 +2,7 @@
   "name": "jarvis",
   "version": "0.1.0",
   "private": true,
-  "description": "A holographic desktop for Aurora, a local AI",
+  "description": "A holographic desktop for Maia, a local AI",
   "main": "electron/main.cjs",
   "type": "module",
   "dependencies": {

@@ -2,7 +2,7 @@
 
 import json
 
-from aurora.permissions import Permissions
+from maia.permissions import Permissions
 
 
 def test_commands_are_remembered_exactly_and_kept_beside_folders(tmp_path):

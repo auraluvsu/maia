@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 let failed = 0
 const check = (name, ok, more = '') => { console.log(ok ? 'ok  ' : 'FAIL', name, more); if (!ok) failed++ }
-const data = (process.env.AURORA_DATA = mkdtempSync(path.join(tmpdir(), 'jarvis-live-')))
-// The microphone plays this instead of the room: Aurora's own voice asking something.
+const data = (process.env.MAIA_DATA = mkdtempSync(path.join(tmpdir(), 'jarvis-live-')))
+// The microphone plays this instead of the room: Maia's own voice asking something.
 execFileSync(`${ROOT}/../.venv/bin/python`, ['-W', 'ignore', '-c', `
 import sys,base64,wave,numpy as np
 sys.path.insert(0,'${ROOT}/..')
-from aurora.voice import Voice
+from maia.voice import Voice
 pcm,rate=Voice()._speak('Add a task to water the plants.','af_heart',1.0)
 w=wave.open('${data}/mic.wav','wb');w.setnchannels(1);w.setsampwidth(2);w.setframerate(rate);w.writeframes(b'\\0'*rate+base64.b64decode(pcm)+b'\\0'*rate*8);w.close()`])
 const t = await launch({}, ['--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${data}/mic.wav`]), { page, app } = t
@@ -50,10 +50,10 @@ try {
     const locked = (() => { try { execSync('pgrep -x hyprlock'); return true } catch { return false } })()
     if (locked) check('it says the screen is locked (unlock it to test seeing)', /lock/i.test(await last()), (await last()).slice(0, 160))
     else check('it can see the screen', (await last()).replace(/\D/g, ' ').includes(number), (await last()).slice(0, 160))
-    execSync(`pkill -KILL -P $(pgrep -f 'aurora.bridge$' | tail -1) -f 'llama server' || true`)
+    execSync(`pkill -KILL -P $(pgrep -f 'maia.bridge$' | tail -1) -f 'llama server' || true`)
     await page.waitForFunction(() => jarvis.S.mood === 'offline', null, { timeout: 8000 })
     check('a crash is noticed', true)
-    await page.evaluate(() => window.aurora.call('reload'))
+    await page.evaluate(() => window.maia.call('reload'))
     await t.settled(30000)
     await t.ask('What did I ask you to build earlier? One short sentence.')
     check('it recovers and remembers the chat', /stopwatch/i.test(await last()), (await last()).slice(0, 120))
@@ -62,6 +62,6 @@ try {
 } catch (e) { check('finished', false, String(e).slice(0, 500)); await page.screenshot({ path: `${data}/fail.png` }) } finally { console.log(data); await app.close() }
 await new Promise((r) => setTimeout(r, 800))
 let left = ''
-try { left = execSync(`pgrep -af 'aurora.bridge$'`).toString() } catch {}
+try { left = execSync(`pgrep -af 'maia.bridge$'`).toString() } catch {}
 check('nothing keeps running after closing', !left, left)
 process.exit(failed ? 1 : 0)

@@ -1,6 +1,6 @@
-# Aurora troubleshooting guide
+# Maia troubleshooting guide
 
-Aurora runs llama.cpp's `llama server` privately in the background (on a socket file,
+Maia runs llama.cpp's `llama server` privately in the background (on a socket file,
 with no web page) and talks to it. Most problems are really llama.cpp problems: it can't
 find the model, it runs out of memory, or it is slow. This
 guide goes from "it won't start" to "it's slow", then covers memory and where files live.
@@ -12,7 +12,7 @@ Run `llama server --help` to see your own build's options.
 
 1. [Changing settings](#1-changing-settings)
 2. [What the error notes mean](#2-what-the-error-notes-mean)
-3. [Aurora can't find `llama` or the model](#3-aurora-cant-find-llama-or-the-model)
+3. [Maia can't find `llama` or the model](#3-maia-cant-find-llama-or-the-model)
 4. [GPU offloading](#4-gpu-offloading)
 5. [Out of memory, and the context window](#5-out-of-memory-and-the-context-window)
 6. [Choosing a quantization for Gemma 4](#6-choosing-a-quantization-for-gemma-4)
@@ -25,7 +25,7 @@ Run `llama server --help` to see your own build's options.
 ## 1. Changing settings
 
 Voice, thinking, the project folder and graphics are in the Settings view. The model, its
-flags and its limits are in `~/.config/aurora/config.toml`, which doesn't exist until you create
+flags and its limits are in `~/.config/maia/config.toml`, which doesn't exist until you create
 it. Copy the snippets below as they are. Lines starting with `#` are comments.
 
 ```toml
@@ -36,15 +36,15 @@ model_path = "~/models/gemma-4-E4B-it-Q4_K_M.gguf"
 cli_args = ["-ngl", "all"]
 ```
 
-Changes to the config file take effect the next time Aurora starts.
+Changes to the config file take effect the next time Maia starts.
 
 ## 2. What the error notes mean
 
 | You see | It means | Try |
 |---|---|---|
-| It stays on starting up for a long time | The server is loading the model; the first load reads the whole file from disk | Wait. Aurora gives up after 5 minutes with "timed out waiting for llama server" |
-| `'llama' not found in PATH` | Aurora can't run `llama` | [Section 3](#3-aurora-cant-find-llama-or-the-model) |
-| `model not found: …` | The `.gguf` path doesn't exist | [Section 3](#3-aurora-cant-find-llama-or-the-model) |
+| It stays on starting up for a long time | The server is loading the model; the first load reads the whole file from disk | Wait. Maia gives up after 5 minutes with "timed out waiting for llama server" |
+| `'llama' not found in PATH` | Maia can't run `llama` | [Section 3](#3-maia-cant-find-llama-or-the-model) |
+| `model not found: …` | The `.gguf` path doesn't exist | [Section 3](#3-maia-cant-find-llama-or-the-model) |
 | A note `llama server exited with code 1` with error lines under it | The server refused to start; the lines are its own errors | Read the lines. `invalid magic characters … expected 'GGUF'` means the file is not a (complete) GGUF: download it again |
 | `llama server was killed (SIGKILL), possibly out of memory` | Linux's out-of-memory killer stopped it | [Section 5](#5-out-of-memory-and-the-context-window) |
 | `llama server crashed (SIGSEGV)` | The server itself crashed | Try fewer GPU layers or a smaller context; update llama.cpp; report it with the lines from the note |
@@ -53,31 +53,31 @@ After any crash your chat stays on screen. Fix the cause, then press Reload in
 Settings. The model
 restarts and is given the conversation back.
 
-## 3. Aurora can't find `llama` or the model
+## 3. Maia can't find `llama` or the model
 
-Aurora runs `llama server -m <model> …`, the `server` subcommand of the `llama` program.
+Maia runs `llama server -m <model> …`, the `server` subcommand of the `llama` program.
 
 - **Check the binary.** In a terminal: `which llama`, then `llama --version`. If `which`
-  finds nothing, Aurora won't either. Put `llama` on your `PATH` (e.g. `~/.local/bin`) or
+  finds nothing, Maia won't either. Put `llama` on your `PATH` (e.g. `~/.local/bin`) or
   give its full path in the config:
   ```toml
   cli_bin = "/home/you/llama.cpp/build/bin/llama"
   ```
 - **Older llama.cpp builds** have separate `llama-cli` and `llama-server` programs. Point
-  Aurora at the first and it runs the second from the same folder:
+  Maia at the first and it runs the second from the same folder:
   ```toml
   cli_bin = "llama-cli"
   cli_subcommand = ""
   ```
 - **Check the model path.** `ls -lL <path>` must show a file of several GB (`-L` follows the
-  symlinks Hugging Face downloads use). `~` is fine in Aurora's settings.
-- **Run what Aurora runs.** If Aurora only says "exited", run it by hand to see everything:
+  symlinks Hugging Face downloads use). `~` is fine in Maia's settings.
+- **Run what Maia runs.** If Maia only says "exited", run it by hand to see everything:
   ```sh
   llama cli -m ~/path/to/model.gguf
   ```
-  Type a message. If this doesn't work, Aurora can't either. To see the server's own log,
+  Type a message. If this doesn't work, Maia can't either. To see the server's own log,
   run `llama server -m ~/path/to/model.gguf` and read what it prints while loading.
-- **Unix only.** The server listens on a Unix socket file, so Aurora runs on Linux (or
+- **Unix only.** The server listens on a Unix socket file, so Maia runs on Linux (or
   another Unix), and on Windows only inside WSL.
 
 ## 4. GPU offloading
@@ -98,7 +98,7 @@ need nothing.
   turn both off: `cli_args = ["-fa", "off", "-ctk", "f16", "-ctv", "f16"]`.
 
 Other programs using the GPU (games, browsers with hardware acceleration, a second
-Aurora) reduce what's free. The background chat summaries use the same
+Maia) reduce what's free. The background chat summaries use the same
 server as the chat, so they need no extra memory.
 
 ## 5. Out of memory, and the context window
@@ -109,7 +109,7 @@ grows with the context size.
 
 - **Context size** is `context_size` in the config file (default 32768 tokens). The
   context's VRAM is reserved up front, whether used or not. Measured on an 8 GB RTX 5060,
-  model included, with the context at 16 bits (Aurora now uses 8, so expect about 0.3 GB less
+  model included, with the context at 16 bits (Maia now uses 8, so expect about 0.3 GB less
   for Qwen at 32768):
 
   | Context size | Qwen3.5 9B Q4_K_M (default) | Gemma 4 E4B Q4_K_M |
@@ -139,7 +139,7 @@ grows with the context size.
   the model. A new chat starts fresh (the old one stays saved, and its summary is
   remembered).
 
-### What Aurora itself adds to the context
+### What Maia itself adds to the context
 
 Each of these is part of every conversation:
 
@@ -157,7 +157,7 @@ either way.
 
 ### What tools add to the context
 
-Tools cost no VRAM of their own: they run in Aurora, on the CPU. They use context space:
+Tools cost no VRAM of their own: they run in Maia, on the CPU. They use context space:
 
 | Use | Tokens, about |
 |---|---|
@@ -207,14 +207,14 @@ Everything is plain files you can read, back up or delete:
 
 | File | What | Change it with |
 |---|---|---|
-| `~/.local/share/aurora/about-me.md` | Your own text about you | Any editor (then Reload in Settings) |
-| `~/.local/share/aurora/memories.md` | Remembered facts, one `- fact` per line | "Remember that…", the Memory view, or any editor |
-| `~/.local/share/aurora/permissions.json` | Folders the tools may always read, and commands that run without asking | Answering "always", or any editor |
-| `~/.local/share/aurora/chats/*.json` | Saved chats (and their summaries) | The History view |
-| `~/.config/aurora/config.toml` | Settings | Any editor |
-| `~/.config/aurora/jarvis.json` | Voice, project folder, graphics | The Settings view |
+| `~/.local/share/maia/about-me.md` | Your own text about you | Any editor (then Reload in Settings) |
+| `~/.local/share/maia/memories.md` | Remembered facts, one `- fact` per line | "Remember that…", the Memory view, or any editor |
+| `~/.local/share/maia/permissions.json` | Folders the tools may always read, and commands that run without asking | Answering "always", or any editor |
+| `~/.local/share/maia/chats/*.json` | Saved chats (and their summaries) | The History view |
+| `~/.config/maia/config.toml` | Settings | Any editor |
+| `~/.config/maia/jarvis.json` | Voice, project folder, graphics | The Settings view |
 
-- To **start over**, delete the files you want gone while Aurora is closed.
+- To **start over**, delete the files you want gone while Maia is closed.
 - To stop saving chats: `save_chats = false`. To stop summarizing them:
   `chat_summaries = false`. To turn memory off entirely: `memory = false`.
 - Memory reaches the model through its system prompt when it starts. After editing these
@@ -225,7 +225,7 @@ Everything is plain files you can read, back up or delete:
 Please include:
 
 - `llama --version` and the model file name.
-- The error note Aurora showed (it includes the server's own error lines).
+- The error note Maia showed (it includes the server's own error lines).
 - Whether it works when run by hand (`llama cli -m <model>`).
 - Your `cli_args`, if you set any.
 

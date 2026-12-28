@@ -8,12 +8,12 @@ import path from 'node:path'
 let failed = 0
 const check = (name, ok, more = '') => { console.log(ok ? 'ok  ' : 'FAIL', name, more); if (!ok) failed++ }
 const pactl = (...a) => execFileSync('pactl', a).toString().trim()
-const data = mkdtempSync(path.join(tmpdir(), 'aurora-talk-'))
-const LINES = { chat: "I think we should order a pizza tonight.", name: "Aurora, what's the capital of France?", more: 'And what about Spain?', story: 'Tell me a story about a dragon, in ten sentences.', cut: 'No wait, what is seven times six?', split: 'Tell me a joke about a cat,', rest: 'and also one about a dog.', bye: 'Goodbye.' }
+const data = mkdtempSync(path.join(tmpdir(), 'maia-talk-'))
+const LINES = { chat: "I think we should order a pizza tonight.", name: "Maia, what's the capital of France?", more: 'And what about Spain?', story: 'Tell me a story about a dragon, in ten sentences.', cut: 'No wait, what is seven times six?', split: 'Tell me a joke about a cat,', rest: 'and also one about a dog.', bye: 'Goodbye.' }
 execFileSync(`${ROOT}/../.venv/bin/python`, ['-W', 'ignore', '-c', `
 import sys,json,base64,wave
 sys.path.insert(0,'${ROOT}/..')
-from aurora.voice import Voice
+from maia.voice import Voice
 v=Voice()
 for k,t in json.loads(sys.argv[1]).items():
     pcm,rate=v._speak(t,'am_michael',1.0)
@@ -23,21 +23,21 @@ const loaded = []
 const load = (...a) => loaded.push(pactl('load-module', ...a))
 let t
 try {
-  load('module-null-sink', 'sink_name=aurora_test_out')
-  load('module-null-sink', 'sink_name=aurora_test_mic')
-  load('module-remap-source', 'source_name=aurora_test_in', 'master=aurora_test_mic.monitor')
-  load('module-loopback', 'source=aurora_test_out.monitor', 'sink=aurora_test_mic', 'latency_msec=20')
+  load('module-null-sink', 'sink_name=maia_test_out')
+  load('module-null-sink', 'sink_name=maia_test_mic')
+  load('module-remap-source', 'source_name=maia_test_in', 'master=maia_test_mic.monitor')
+  load('module-loopback', 'source=maia_test_out.monitor', 'sink=maia_test_mic', 'latency_msec=20')
   const leak = JSON.parse(pactl('-f', 'json', 'list', 'sink-inputs')).find((x) => String(x.owner_module) === loaded.at(-1))
   if (leak) pactl('set-sink-input-volume', String(leak.index), '45%')
-  const say = (k) => new Promise((done) => execFile('paplay', ['-d', 'aurora_test_mic', `${data}/${k}.wav`], done))
-  t = await launch({ AURORA_DATA: data, PULSE_SINK: 'aurora_test_out', PULSE_SOURCE: 'aurora_test_in' })
+  const say = (k) => new Promise((done) => execFile('paplay', ['-d', 'maia_test_mic', `${data}/${k}.wav`], done))
+  t = await launch({ MAIA_DATA: data, PULSE_SINK: 'maia_test_out', PULSE_SOURCE: 'maia_test_in' })
   const { page } = t
   await t.settled()
-  await page.evaluate(() => { window.ev = []; window.aurora.on((e, d) => { if (['listen', 'sent', 'audio', 'hush', 'duck', 'turn_done'].includes(e)) ev.push({ e, at: Date.now(), mode: d?.mode, text: d?.text, on: d?.on }) }) })
-  await page.waitForFunction(() => document.querySelector('#doing').textContent.includes('Aurora'), null, { timeout: 25000 })
+  await page.evaluate(() => { window.ev = []; window.maia.on((e, d) => { if (['listen', 'sent', 'audio', 'hush', 'duck', 'turn_done'].includes(e)) ev.push({ e, at: Date.now(), mode: d?.mode, text: d?.text, on: d?.on }) }) })
+  await page.waitForFunction(() => document.querySelector('#doing').textContent.includes('Maia'), null, { timeout: 25000 })
   await page.waitForTimeout(2500)
-  const moved = JSON.parse(pactl('-f', 'json', 'list', 'source-outputs')).filter((x) => x.properties['application.process.binary'] === 'electron' || /aurora|jarvis|electron|chrom/i.test(x.properties['application.name'] ?? ''))
-  console.log('microphone used:', moved.map((x) => x.source), pactl('list', 'short', 'sources').split('\n').filter((l) => l.includes('aurora')).join(' | '))
+  const moved = JSON.parse(pactl('-f', 'json', 'list', 'source-outputs')).filter((x) => x.properties['application.process.binary'] === 'electron' || /maia|jarvis|electron|chrom/i.test(x.properties['application.name'] ?? ''))
+  console.log('microphone used:', moved.map((x) => x.source), pactl('list', 'short', 'sources').split('\n').filter((l) => l.includes('maia')).join(' | '))
   const sent = () => page.evaluate(() => ev.filter((x) => x.e === 'sent').map((x) => x.text))
   const first = async (e, after) => (await page.waitForFunction(([e, after]) => ev.find((x) => x.e === e && x.at > after)?.at, [e, after], { timeout: 20000 })).jsonValue()
   const turn = async (k) => { await say(k); const end = Date.now(); const s = await first('sent', end - 1500), a = await first('audio', s); console.log(`     ${LINES[k]} → understood ${s - end} ms, speaking ${a - end} ms after you stop`); return a - end }
@@ -64,7 +64,7 @@ try {
   await page.waitForTimeout(700)
   await say('split'); await page.waitForTimeout(550); await say('rest'); await page.waitForTimeout(1500); await quiet()
   check('a pause does not split what you say', (await page.evaluate(() => [...document.querySelectorAll('.msg.user')].at(-1).innerText.match(/cat|dog/gi)?.length)) === 2, JSON.stringify((await sent()).slice(asked + 1)))
-  if (process.env.AURORA_DEBUG) console.log(await page.evaluate(() => ev.map((x) => `${((x.at - ev[0].at) / 1000).toFixed(2)} ${x.e} ${x.mode ?? x.text ?? x.on ?? ''}`).join('\n')), await page.evaluate(() => log.innerText))
+  if (process.env.MAIA_DEBUG) console.log(await page.evaluate(() => ev.map((x) => `${((x.at - ev[0].at) / 1000).toFixed(2)} ${x.e} ${x.mode ?? x.text ?? x.on ?? ''}`).join('\n')), await page.evaluate(() => log.innerText))
   await page.waitForTimeout(700)
   await say('bye'); await page.waitForFunction(() => !document.body.classList.contains('live'), null, { timeout: 6000 })
   check('goodbye ends it', !/bye/i.test((await sent()).at(-1)))

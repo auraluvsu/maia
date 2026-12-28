@@ -1,10 +1,10 @@
-"""The `aurora` command: what it checks before it opens the window."""
+"""The `maia` command: what it checks before it opens the window."""
 
 import os
 
 import pytest
 
-from aurora import app
+from maia import app
 
 
 @pytest.fixture
@@ -22,7 +22,7 @@ def test_opens_the_window_and_passes_arguments_on(window, monkeypatch):
     ran = []
     monkeypatch.setattr(app.os, "execv", lambda program, argv: ran.append(argv))
     monkeypatch.setattr(app.subprocess, "run", lambda *a, **k: pytest.fail("built for nothing"))
-    monkeypatch.setattr(app.sys, "argv", ["aurora", "--talk"])
+    monkeypatch.setattr(app.sys, "argv", ["maia", "--talk"])
     app.main()
     assert ran == [[str(app.electron()), str(app.WINDOW), "--talk"]]
 

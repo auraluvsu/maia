@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import qwen
 
-FOLDER = Path.home() / ".local" / "share" / "aurora" / "voice"
+FOLDER = Path.home() / ".local" / "share" / "maia" / "voice"
 PARAKEET = FOLDER / "parakeet"
 VOICES = {"bm_george": "George (British)", "bm_fable": "Fable (British)", "bm_lewis": "Lewis (British)",
           "bf_emma": "Emma (British)", "bf_isabella": "Isabella (British)",
@@ -209,7 +209,7 @@ class Voice:
                 self._stt.decode_stream(stream)
                 return stream.result.text.strip()
             parts, _ = self._stt.transcribe(audio, language="en", vad_filter=True, beam_size=3,
-                                            initial_prompt="Aurora, Jarvis, Hyprland.")
+                                            initial_prompt="Maia, Jarvis, Hyprland.")
             return " ".join(p.text.strip() for p in parts).strip()
 
     async def hear(self, pcm: bytes) -> str:

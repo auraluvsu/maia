@@ -1,6 +1,6 @@
-# Aurora
+# Maia
 
-A local AI in a holographic window: talk or type to it, watch it think, and let it do things.
+**M**odular **A**utonomous **I**ntelligent **A**ssistant: a local AI in a holographic window: talk or type to it, watch it think, and let it do things.
 The model, the speech and the graphics all run on this computer. Only web searches, web pages
 and the weather go online, and Whisper once, to download itself.
 
@@ -10,17 +10,17 @@ an 8 GB GPU. Something not working, slow, or out of memory? See
 [troubleshooting](docs/troubleshooting.md). To see how it works inside, read the
 [architecture](docs/architecture.md).
 
-    aurora            # open it
-    aurora --talk     # tell the open window to listen, or to stop and answer
+    maia            # open it
+    maia --talk     # tell the open window to listen, or to stop and answer
 
 To talk from anywhere, bind the second one in `hyprland.lua`, for example:
 
-    hl.bind(mainMod .. " + J", hl.dsp.exec_cmd("aurora --talk"))
+    hl.bind(mainMod .. " + J", hl.dsp.exec_cmd("maia --talk"))
 
 | Key | Does |
 |---|---|
 | `Enter` / `Shift+Enter` | Send / new line |
-| say "Aurora" | Start a conversation, or go straight on: "Aurora, what's the weather?" |
+| say "Maia" | Start a conversation, or go straight on: "Maia, what's the weather?" |
 | `F4`, or click the sound wave | Start or end a conversation without her name |
 | hold `F2`, or click the mic | Say one thing |
 | `Esc` | Stop the reply, end the conversation, or close what is open |
@@ -33,15 +33,15 @@ In a conversation you just talk. She answers when you finish, and stops when you
 it. Things that need approval still need a click, so that nobody else in the room can say yes.
 
 Waiting for her name keeps the microphone open. What it hears is checked on this computer and
-dropped unless it starts with her name. Settings, Answer to "Aurora" turns it off.
+dropped unless it starts with her name. Settings, Answer to "Maia" turns it off.
 
-**Ask / Theory / Project** above the message box: *Theory* asks Aurora to test a claim, estimate how
+**Ask / Theory / Project** above the message box: *Theory* asks Maia to test a claim, estimate how
 likely it is and save it to the idea board. *Project* turns an idea into a plan.
 
 ## Set up
 
 Needs Linux, Python 3.11+, Node, [uv](https://docs.astral.sh/uv/) and `llama` on your `PATH`.
-`bwrap` runs the sandbox; without it Aurora can't run code. The desktop abilities use `hyprctl`
+`bwrap` runs the sandbox; without it Maia can't run code. The desktop abilities use `hyprctl`
 (windows), `grim` (the screen), `playerctl` (media), `wpctl` (volume), `gtk-launch` and `xdg-open`
 (apps and links), `notify-send` (reminders) and `nvidia-smi` (the GPU dial). If one is missing, only
 its ability stops working.
@@ -49,19 +49,19 @@ its ability stops working.
 ```sh
 uv venv --python 3 .venv && uv pip install --python .venv/bin/python -e '.[dev]'
 npm --prefix window install && node window/node_modules/electron/install.js
-uv tool install --editable .          # the `aurora` command, from any folder
+uv tool install --editable .          # the `maia` command, from any folder
 ```
 
 - **The model:** `llama server -hf unsloth/Qwen3.5-9B-GGUF:Q4_K_M` downloads it once. If its path
   differs from the default, set `model_path` (below). To look at the screen, it needs its vision file
   (`mmproj*.gguf`) in the same folder.
 - **The voice:** save `kokoro-v1.0.onnx` and `voices-v1.0.bin` from the kokoro-onnx releases as
-  `kokoro.onnx` and `voices.bin` in `~/.local/share/aurora/voice`. Whisper, which
+  `kokoro.onnx` and `voices.bin` in `~/.local/share/maia/voice`. Whisper, which
   listens, downloads itself the first time.
 - **Quicker listening** (recommended for conversations; without it Whisper does the work, more slowly):
 
   ```sh
-  cd ~/.local/share/aurora/voice && mkdir -p parakeet
+  cd ~/.local/share/maia/voice && mkdir -p parakeet
   curl -L https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2 | tar xj -C parakeet --strip-components=1
   curl -Lo smart-turn.onnx https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx
   ```
@@ -71,7 +71,7 @@ uv tool install --editable .          # the `aurora` command, from any folder
 
   ```sh
   uv pip install --python .venv/bin/python -e '.[qwen-voice]'
-  mkdir -p ~/.local/share/aurora/voice/qwen && cd ~/.local/share/aurora/voice/qwen
+  mkdir -p ~/.local/share/maia/voice/qwen && cd ~/.local/share/maia/voice/qwen
   from=https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF/resolve/main
   curl -Lo tokenizer.gguf $from/qwen-tokenizer-12hz-Q8_0.gguf
   curl -Lo base.gguf $from/qwen-talker-0.6b-base-Q8_0.gguf                # Emma and Heart
@@ -99,7 +99,7 @@ frame with no network and no access to the rest of the window. The last 30 earli
 An approved command runs as you, with everything you could do, so read it first. The project
 folder is in Settings. Risky commands (`rm -r` or `rm -f`, `sudo`, `git push` and the like) always
 ask, even after "Always allow". To take back an "Always allow", edit
-`~/.local/share/aurora/permissions.json`.
+`~/.local/share/maia/permissions.json`.
 
 The window draws at your screen's refresh rate. That takes some of the graphics card from the
 model: at 280 Hz, replies came about 10% slower than at 70 frames a second. Settings, Frame rate,
@@ -107,7 +107,7 @@ Save power goes back to 60 to 120.
 
 ## Add an ability
 
-Add a function to `aurora/abilities/__init__.py`. That is all; the model sees it next start.
+Add a function to `maia/abilities/__init__.py`. That is all; the model sees it next start.
 
 ```python
 @ability("Flip a coin.", ("times",), times=I)
@@ -119,12 +119,12 @@ async def flip_coin(a: Abilities, times: int) -> Result:
 If it changes something of the user's, ask first: `await a.confirm("kind", "Title", "details")`.
 
 The sandbox offers the languages whose compilers are installed. To add one, add a line to
-`_LANGUAGES` in `aurora/abilities/sandbox.py`.
+`_LANGUAGES` in `maia/abilities/sandbox.py`.
 
 ## Settings
 
 Voice, speed, model, thinking, project folder, town and graphics are in the Settings view (saved in
-`~/.config/aurora/jarvis.json`). The rest is an optional file, `~/.config/aurora/config.toml`, read
+`~/.config/maia/jarvis.json`). The rest is an optional file, `~/.config/maia/config.toml`, read
 at start:
 
 | Key | Default | Meaning |
@@ -132,7 +132,7 @@ at start:
 | `model_path` | the Qwen3.5 9B Q4_K_M GGUF | The model file |
 | `cli_bin` | `"llama"` | Run as `llama server` |
 | `cli_subcommand` | `"cli"` | `""` for older builds: `cli_bin = "llama-cli"` then runs `llama-server` |
-| `system_prompt` | `""` | Added to Aurora's own |
+| `system_prompt` | `""` | Added to Maia's own |
 | `temperature` | `0.3` | Higher made the model claim things it had not done |
 | `max_tokens` | unset | Most tokens per reply |
 | `context_size` | `32768` | In tokens; `0` is the model's maximum (more VRAM) |
@@ -145,11 +145,11 @@ at start:
 | `memory`, `memory_budget_chars` | `true`, `1200` | Remembered facts, and the most they may add to the prompt |
 | `chat_summaries`, `summary_budget_chars` | `true`, `800` | Summaries of past chats, likewise |
 | `save_chats`, `history_budget_chars` | `true`, `6000` | Saved chats, and how much of one is given back |
-| `memory_path`, `about_path`, `chats_path`, `permissions_path` | in `~/.local/share/aurora` | Where these live |
+| `memory_path`, `about_path`, `chats_path`, `permissions_path` | in `~/.local/share/maia` | Where these live |
 
-Write anything the model should always know about you in `~/.local/share/aurora/about-me.md`.
+Write anything the model should always know about you in `~/.local/share/maia/about-me.md`.
 
-Aurora always passes `-fa on -ctk q8_0 -ctv q8_0`: the context at 8 bits, which nearly halves its
+Maia always passes `-fa on -ctk q8_0 -ctv q8_0`: the context at 8 bits, which nearly halves its
 VRAM. Your own flags come later, so they win. A model that needs its own flags gets a table:
 
 ```toml
@@ -164,26 +164,27 @@ An Electron window starts a Python core and talks to it over stdin and stdout. T
 `llama server` on a private socket file. [The architecture document](docs/architecture.md) covers the
 processes, messages, approvals, voice and security, and where to change what.
 
-    aurora/app.py         the `aurora` command: builds and opens the window
+    maia/app.py         the `maia` command: builds and opens the window
     window/electron/      the window's main process, and its bridge to the page
     window/ui/            the page: main.ts (interface), scene.ts (3D core), hud.ts (dials),
                           audio.ts (sound), artifact.ts, dom.ts
-    aurora/bridge.py      started by the window; messages over stdin and stdout, no port
-    aurora/core.py        the chat, approvals, reminders and speech
-    aurora/engine.py      runs `llama server`, streams its replies and runs the tool rounds
-    aurora/thinking.py    separates the model's thinking from its answer
-    aurora/models.py      finds the models on this computer
-    aurora/tools.py       files and commands, with the read-only checks
-    aurora/permissions.py what you have always allowed
-    aurora/abilities/     what else Aurora can do: web, sandbox, desktop, artifacts, tasks, ideas
-    aurora/voice.py       Kokoro speaks, Parakeet or Whisper writes down what you say
-    aurora/qwen.py        the natural voices, in a process of their own
-    aurora/listen.py      the open microphone: her name, when you are done, when you interrupt
-    aurora/memory.py, chats.py, history.py, relevance.py   what it remembers
-    aurora/config.py      the settings file
+    maia/bridge.py      started by the window; messages over stdin and stdout, no port
+    maia/core.py        the chat, approvals, reminders and speech
+    maia/engine.py      runs `llama server`, streams its replies and runs the tool rounds
+    maia/thinking.py    separates the model's thinking from its answer
+    maia/models.py      finds the models on this computer
+    maia/tools.py       files and commands, with the read-only checks
+    maia/permissions.py what you have always allowed
+    maia/abilities/     what else Maia can do: web, sandbox, desktop, artifacts, tasks, ideas
+    maia/voice.py       Kokoro speaks, Parakeet or Whisper writes down what you say
+    maia/qwen.py        the natural voices, in a process of their own
+    maia/listen.py      the open microphone: her name, when you are done, when you interrupt
+    maia/memory.py, chats.py, history.py, relevance.py   what it remembers
+    maia/config.py      the settings file
 
-What it saves is in `~/.local/share/aurora`: chats, memories, tasks, ideas and artifacts are
-plain files. Settings are in `~/.config/aurora`. `docs/inspiration` has the pictures the window is
+What it saves is in `~/.local/share/maia`: chats, memories, tasks, ideas and artifacts are
+plain files. Settings are in `~/.config/maia`. Maia used to be called Aurora: the
+first start moves the old `aurora` folders to these. `docs/inspiration` has the pictures the window is
 modelled on.
 
 ## Tests
@@ -199,4 +200,4 @@ node tests/voices.mjs                  # changing the voice and the model; needs
 node tests/perf.mjs                    # frame times in each state
 ```
 
-They use throwaway data, never yours. `AURORA_DEBUG=1 aurora` prints the core's log.
+They use throwaway data, never yours. `MAIA_DEBUG=1 maia` prints the core's log.

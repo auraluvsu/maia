@@ -21,7 +21,7 @@ try {
   hz = await page.evaluate(() => new Promise((r) => { let n = 0, s = performance.now(); const f = () => (++n < 200 ? requestAnimationFrame(f) : r(Math.round(200000 / (performance.now() - s)))); f() }))
   console.log('refresh', hz, 'Hz')
   await measure('idle', 5000)
-  await page.evaluate(() => window.aurora.call('set', { changes: { voice: false } }))
+  await page.evaluate(() => window.maia.call('set', { changes: { voice: false } }))
   await page.fill('#input', 'Write a detailed 400 word essay about the history of robots.')
   await page.press('#input', 'Enter')
   await page.waitForTimeout(1200)
@@ -36,7 +36,7 @@ try {
   console.log('GPU + CPU ms for one frame while generating', JSON.stringify(cost), 'budget', +(1000 / hz).toFixed(1))
   if (cost.median > 1000 / hz) bad++
   await page.press('#input', 'Escape')
-  await page.evaluate(() => window.aurora.call('set', { changes: { voice: true } }))
+  await page.evaluate(() => window.maia.call('set', { changes: { voice: true } }))
   await page.fill('#input', 'Tell me a short story in 8 sentences.')
   await page.press('#input', 'Enter')
   await t.mood('speaking')

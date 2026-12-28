@@ -5,7 +5,7 @@ import asyncio
 import numpy as np
 import pytest
 
-from aurora.listen import FRAME, Listener, is_echo, meaning, named, without_name
+from maia.listen import FRAME, Listener, is_echo, meaning, named, without_name
 
 
 class Ears:
@@ -60,18 +60,19 @@ async def room():
 
 
 @pytest.mark.parametrize("text, yes", [
-    ("Aurora, what's the time?", True), ("Hey Aurora.", True), ("OK, Arora", True), ("aurora", True),
-    ("Her aura is great", False), ("Flora adores Dora.", False), ("I like Aurora", False),
-    ("Aurora borealis is pretty", False), ("Or are we all right?", False), ("", False)])
+    ("Maia, what's the time?", True), ("Hey Maia.", True), ("OK, Maya", True), ("maia", True),
+    ("My answer is no", False), ("Mayor Johnson spoke.", False), ("Maria, come here", False), ("Mia said so", False), ("I like Maia", False),
+    ("Maya's late", False), ("Maybe we should", False), ("", False)])
 def test_name(text, yes):
     assert named(text) is yes
 
 
 def test_what_was_meant():
-    assert without_name("Hey Aurora, what's the time?") == "What's the time?"
-    assert without_name("What's the time, Aurora?") == "What's the time?"
-    for text, kind in {"Stop.": "stop", "Aurora, stop!": "stop", "Okay, hold on.": "stop", "Goodbye, Aurora.": "bye",
-                       "That's all, thanks.": "bye", "Mm-hmm.": "nod", "Yeah, okay.": "nod", "Aurora?": "", "": "",
+    assert without_name("Hey Maia, what's the time?") == "What's the time?"
+    assert without_name("What's the time, Maia?") == "What's the time?"
+    assert without_name("What's the time, Maya?") == "What's the time?"
+    for text, kind in {"Stop.": "stop", "Maia, stop!": "stop", "Okay, hold on.": "stop", "Goodbye, Maia.": "bye",
+                       "That's all, thanks.": "bye", "Mm-hmm.": "nod", "Yeah, okay.": "nod", "Maia?": "", "": "",
                        "Stop the music": "say", "Yes, do it": "say", "Say goodbye to Tom for me": "say"}.items():
         assert meaning(text) == kind, text
 
@@ -87,15 +88,24 @@ async def test_only_her_name_starts_it(room):
     room.li.set("wake")
     await room.say("I think we should order a pizza tonight.", 6)
     assert room.got("heard") == [] and room.li.mode == "wake" and not room.li.talking
-    await room.say("Aurora, what's the time?", 1.5)
+    await room.say("Maia, what's the time?", 1.5)
     assert room.got("heard") == ["What's the time?"] and room.li.mode == "live"
     await room.say("And tomorrow?")
     assert room.got("heard")[-1] == "And tomorrow?"
 
 
+async def test_her_name_is_dropped_when_it_is_misspelt(room):
+    room.ears.called = lambda audio: True  # recognised by its sound
+    room.li.set("wake")
+    await room.say("Hey Mayor, what's the time?", 1.5)
+    assert room.got("heard") == ["What's the time?"]
+    await room.say("Mayor Johnson spoke.")
+    assert room.got("heard")[-1] == "Mayor Johnson spoke."
+
+
 async def test_name_alone_then_question(room):
     room.li.set("wake")
-    await room.say("Aurora.", 0.6)
+    await room.say("Maia.", 0.6)
     assert room.li.mode == "live" and room.got("heard") == []
     await room.say("What's the time?")
     assert room.got("heard") == ["What's the time?"]

@@ -3,8 +3,8 @@
 import os
 import stat
 
-from aurora.permissions import Permissions
-from aurora.tools import Workspace, call, edit_file, specs, unified_diff, write_file
+from maia.permissions import Permissions
+from maia.tools import Workspace, call, edit_file, specs, unified_diff, write_file
 
 
 class Reviewer:
@@ -46,7 +46,7 @@ async def test_write_replaces_and_keeps_the_files_permissions(tmp_path):
     assert result.summary == "wrote run.sh (+1 -1)"
     assert script.read_text() == "echo new\n" and stat.S_IMODE(script.stat().st_mode) == 0o755
     assert not reviewer.seen[0][2]  # not new
-    assert not [f for f in os.listdir(ws.root) if f.endswith(".aurora")]  # no temp files left
+    assert not [f for f in os.listdir(ws.root) if f.endswith(".maia")]  # no temp files left
 
 
 async def test_a_refused_change_writes_nothing(tmp_path):

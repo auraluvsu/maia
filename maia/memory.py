@@ -22,7 +22,7 @@ from .relevance import pick
 if TYPE_CHECKING:
     from .chats import Chat
 
-DEFAULT_PATH = Path.home() / ".local" / "share" / "aurora" / "memories.md"
+DEFAULT_PATH = Path.home() / ".local" / "share" / "maia" / "memories.md"
 # Free-form Markdown the user writes about themselves (see AboutSource).
 ABOUT_PATH = DEFAULT_PATH.with_name("about-me.md")
 MAX_FACT_CHARS = 200
@@ -101,7 +101,7 @@ class MemoryStore:
 
     def _write(self, facts: list[str]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        body = "# Aurora memories\n\n" + "".join(f"- {f}\n" for f in facts)
+        body = "# Maia memories\n\n" + "".join(f"- {f}\n" for f in facts)
         # Write beside the target and rename, so a crash never leaves half a file.
         fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".memories-")
         try:
@@ -122,14 +122,14 @@ ABOUT_HEADER = (
     "About the user, in their own words. Keep it in mind and use it when relevant."
 )
 ABOUT_BUDGET = 6000
-CUT_MARKER = "\n\n[… the rest of about-me.md was left out: it is longer than Aurora passes on]"
+CUT_MARKER = "\n\n[… the rest of about-me.md was left out: it is longer than Maia passes on]"
 
 
 class AboutSource:
     """``about-me.md``: whatever the user wrote about themselves, given to the model as is.
 
     Unlike remembered facts it is never re-ranked, trimmed to the newest, or rewritten by
-    Aurora; only text beyond its own budget is cut, with a marker saying so.
+    Maia; only text beyond its own budget is cut, with a marker saying so.
     """
 
     def __init__(self, path: Path | str = ABOUT_PATH, budget_chars: int = ABOUT_BUDGET) -> None:

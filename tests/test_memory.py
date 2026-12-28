@@ -1,5 +1,5 @@
-from aurora.chats import Chat
-from aurora.memory import (
+from maia.chats import Chat
+from maia.memory import (
     HEADER,
     MAX_FACT_CHARS,
     SUMMARIES_HEADER,

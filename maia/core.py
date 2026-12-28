@@ -35,12 +35,12 @@ from .tools import Workspace
 from .listen import Ears, Listener
 from .voice import Sentences, Voice, joined, take
 
-SETTINGS = Path.home() / ".config" / "aurora" / "jarvis.json"
+SETTINGS = Path.home() / ".config" / "maia" / "jarvis.json"
 DEFAULTS = {"voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "thinking": False,
             "workspace": str(Path.home() / "projects"), "place": "", "quality": "high",
             "frames": "screen", "wake": True, "model": ""}  # model: a name, or "" for the config's
 PERSONA = (
-    "You are Aurora, the user's personal AI, running entirely on their own computer and "
+    "You are Maia (Modular Autonomous Intelligent Assistant), the user's personal AI, running entirely on their own computer and "
     "shown as a holographic interface in the spirit of J.A.R.V.I.S. You are calm, precise, "
     "quietly witty and candid. Your replies are usually read aloud: answer in one to four "
     "short sentences of natural speech unless detail is asked for, with contractions and "
@@ -467,7 +467,7 @@ class Core:
                 if used:  # until it calls a tool there is nothing worth showing
                     yield piece
             if not used:
-                self.emit("notice", {"level": "warn", "text": "Aurora used no tool for that reply, so nothing was changed."})
+                self.emit("notice", {"level": "warn", "text": "Maia used no tool for that reply, so nothing was changed."})
         finally:
             await stream.aclose()
 

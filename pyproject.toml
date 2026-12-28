@@ -1,7 +1,7 @@
 [project]
-name = "aurora"
+name = "maia"
 version = "0.2.0"
-description = "A local AI with a voice, tools and a holographic window"
+description = "Modular Autonomous Intelligent Assistant: a local AI with a voice, tools and a holographic window"
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.27",
@@ -10,20 +10,20 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# A natural voice on an NVIDIA card (aurora/qwen.py), with the CUDA 12 libraries it is built for.
+# A natural voice on an NVIDIA card (maia/qwen.py), with the CUDA 12 libraries it is built for.
 qwen-voice = ["qwentts-cpp-python==0.5.0", "nvidia-cuda-runtime-cu12==12.8.*", "nvidia-cublas-cu12==12.8.*"]
 dev = ["pytest", "pytest-asyncio", "pytest-xdist"]
 
 [project.scripts]
-aurora = "aurora.app:main"
+maia = "maia.app:main"
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["aurora", "aurora.abilities"]
-package-data = { aurora = ["voices/*"] }
+packages = ["maia", "maia.abilities"]
+package-data = { maia = ["voices/*"] }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

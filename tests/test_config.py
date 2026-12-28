@@ -1,6 +1,6 @@
 import pytest
 
-from aurora.config import (
+from maia.config import (
     Config,
     load_config,
     model_catalog,
@@ -9,7 +9,7 @@ from aurora.config import (
     parse_temperature,
     resolve_model,
 )
-from aurora.models import Model, named_models
+from maia.models import Model, named_models
 
 
 def test_parse_temperature():
@@ -75,10 +75,10 @@ def test_models_table_loads_from_toml(tmp_path):
     assert load_config(path).models == {"small": "~/m/small.gguf"}
 
 
-from aurora.config import toml_value, update_config_file  # noqa: E402
+from maia.config import toml_value, update_config_file  # noqa: E402
 
 EXISTING = '''\
-# My Aurora settings
+# My Maia settings
 temperature = 0.8   # a bit creative
 system_prompt = """
 Be brief.
@@ -109,7 +109,7 @@ def test_update_keeps_comments_tables_and_other_keys(tmp_path):
         "max_tokens": None,
     })
     text = path.read_text()
-    assert text.startswith("# My Aurora settings\ntemperature = 0.3\n")
+    assert text.startswith("# My Maia settings\ntemperature = 0.3\n")
     assert 'system_prompt = "Answer like a \\"pirate\\".\\nAlways."' in text
     assert "Use metric units" not in text  # the whole old multi-line string went
     assert 'reasoning = "off"\n\n[models]' in text  # new keys go above the first table
@@ -138,3 +138,17 @@ def test_a_file_it_cannot_edit_safely_is_left_alone(tmp_path):
             update_config_file(path, {"temperature": 0.3})
         assert path.read_text() == odd
     assert [p.name for p in tmp_path.iterdir()] == ["config.toml"]
+
+
+def test_what_aurora_saved_moves_to_maia_once(tmp_path):
+    from maia.config import move_old_folders
+
+    old, new = tmp_path / ".local/share/aurora", tmp_path / ".local/share/maia"
+    old.mkdir(parents=True)
+    (old / "memories.md").write_text("- likes tea\n")
+    move_old_folders(tmp_path)
+    assert (new / "memories.md").read_text() == "- likes tea\n" and not old.exists()
+    old.mkdir()
+    (old / "memories.md").write_text("older\n")
+    move_old_folders(tmp_path)  # never over what is there
+    assert (new / "memories.md").read_text() == "- likes tea\n" and old.exists()

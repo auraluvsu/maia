@@ -1,4 +1,4 @@
-# Aurora's architecture
+# Maia's architecture
 
 How the parts fit together, why they are split this way, and where to change things. For setup and
 settings see the [README](../README.md); for problems see [troubleshooting](troubleshooting.md).
@@ -21,7 +21,7 @@ settings see the [README](../README.md); for problems see [troubleshooting](trou
 
 ## 1. Overview
 
-Aurora is a desktop app in two halves. An Electron window (TypeScript, three.js) draws everything and
+Maia is a desktop app in two halves. An Electron window (TypeScript, three.js) draws everything and
 handles sound. A Python core holds the conversation, runs the tools and manages the model. The model
 itself runs in llama.cpp's server, which the core starts and stops.
 
@@ -42,7 +42,7 @@ flowchart LR
   main -->|"artifact://"| frame
   main <-->|"JSON lines, stdin and stdout"| bridge
   engine <-->|"HTTP on a Unix socket"| llama[llama server]
-  voice <-->|"JSON lines, stdin and stdout"| qwen["aurora.qwen<br/>optional"]
+  voice <-->|"JSON lines, stdin and stdout"| qwen["maia.qwen<br/>optional"]
   abilities --> sandbox["bwrap sandbox"]
   abilities --> desktop["hyprctl, grim, playerctl…"]
   abilities --> web["Web search, pages, weather"]
@@ -60,12 +60,12 @@ Three ideas explain most of the design:
 
 | Process | Started by | Lives | Job |
 |---|---|---|---|
-| `aurora` (`app.py`) | You | Until it becomes Electron (`execv`) | Checks the setup, builds the page if its source changed |
+| `maia` (`app.py`) | You | Until it becomes Electron (`execv`) | Checks the setup, builds the page if its source changed |
 | Electron main (`main.cjs`) | `app.py` | The whole session | The window, `app://` and `artifact://`, permissions, relaying messages |
 | Page (`window/ui`) | Electron | The whole session | The interface, 3D core, playback, microphone |
-| Core (`python -m aurora.bridge`) | Electron main | The whole session; Reload starts it again if it died | Everything else |
+| Core (`python -m maia.bridge`) | Electron main | The whole session; Reload starts it again if it died | Everything else |
 | `llama server` | `engine.py` | While a model is loaded | The language model |
-| `python -m aurora.qwen` | `qwen.py` | While a "natural" voice is chosen | Speech that can crash, or be freed from VRAM, by itself |
+| `python -m maia.qwen` | `qwen.py` | While a "natural" voice is chosen | Speech that can crash, or be freed from VRAM, by itself |
 | `bwrap`, commands, desktop helpers | The tools | One call | Work for a single tool call |
 
 Kokoro, Parakeet, Whisper and the small listening models run on the CPU, in threads of the core.
@@ -74,7 +74,7 @@ Kokoro, Parakeet, Whisper and the small listening models run on the CPU, in thre
 
 1. `app.py` compares the newest file in `window/ui` with `window/dist/index.html`, runs
    `npm run build` if needed, then replaces itself with Electron.
-2. Electron takes a single-instance lock. A second `aurora` only focuses the open window, or with
+2. Electron takes a single-instance lock. A second `maia` only focuses the open window, or with
    `--talk` starts or stops the microphone there.
 3. The main process starts the core with the repo's `.venv/bin/python`, then opens the page.
 4. The core loads the settings, picks the model and its flags, and starts three loops: telemetry,
@@ -91,7 +91,7 @@ error lines. Reload starts it again and gives the conversation back as text.
 
 ## 4. The window and the core: messages
 
-One JSON object per line. The page calls `window.aurora.call(method, params)` (`preload.cjs`), which the
+One JSON object per line. The page calls `window.maia.call(method, params)` (`preload.cjs`), which the
 main process forwards with an `id`:
 
 ```json
@@ -124,7 +124,7 @@ the stream.
 | Approvals | `approval`, `approval_done` |
 | Voice | `audio`, `hush`, `listen`, `duck`, `hearing` |
 
-`talk` comes from the main process instead (`aurora --talk`). The core also emits `log` and
+`talk` comes from the main process instead (`maia --talk`). The core also emits `log` and
 `voice_ready`, which the page ignores.
 
 The core's state is `booting`, `idle`, `thinking`, `working`, `speaking` or `offline`. The page adds
@@ -175,10 +175,10 @@ a socket file in a new directory with mode 0700, and streams `/v1/chat/completio
 
 - **Two slots, one context pool** (`-np 2 -kvu`): the chat, and one side job such as summarising a
   finished chat. The model is never loaded twice.
-- **Flags, in order:** Aurora's own, `cli_args`, the ones `core.py` adds for this computer, then the
+- **Flags, in order:** Maia's own, `cli_args`, the ones `core.py` adds for this computer, then the
   model's own `args`. Later flags win.
 - **Thinking** arrives separately and is put between markers, which `thinking.py` takes apart again.
-- **Tool rounds** stop after `max_tool_steps` (40), and Aurora asks whether to carry on. The same call
+- **Tool rounds** stop after `max_tool_steps` (40), and Maia asks whether to carry on. The same call
   with the same result gets a warning the third time and ends the turn the fifth time.
 - **A full context** is trimmed and tried again. First to go is the history given back after a reload,
   then the oldest exchange, then older tool results of the current job (the newest three stay).
@@ -235,7 +235,7 @@ flowchart LR
 `Listener` (`listen.py`) is a state machine that gets 32 ms of sound at a time:
 
 - **off:** the microphone is closed.
-- **wake:** waiting for "Aurora". Sound that doesn't start with her name is dropped.
+- **wake:** waiting for "Maia". Sound that doesn't start with her name is dropped.
 - **live:** in a conversation. It decides when you have finished and whether you are interrupting. It
   ignores "mm-hm", and her own voice coming back through the microphone.
 
@@ -272,17 +272,20 @@ facts don't all fit, the newest are kept.
 
 | Path | What | Written by |
 |---|---|---|
-| `~/.config/aurora/config.toml` | Model, limits and paths (optional) | You |
-| `~/.config/aurora/jarvis.json` | The Settings view | `core.py` |
-| `~/.local/share/aurora/about-me.md` | About you, in your words | You |
-| `~/.local/share/aurora/memories.md` | Remembered facts | `memory.py` |
-| `~/.local/share/aurora/permissions.json` | Folders and commands you always allow | `permissions.py` |
-| `~/.local/share/aurora/chats/` | One JSON file per chat | `chats.py` |
-| `~/.local/share/aurora/{tasks,reminders,ideas}.json` | Lists | `abilities/store.py` |
-| `~/.local/share/aurora/artifacts/` | One JSON file each, with earlier versions | `abilities/artifacts.py` |
-| `~/.local/share/aurora/voice/` | Speech and listening models | You; Whisper downloads itself |
+| `~/.config/maia/config.toml` | Model, limits and paths (optional) | You |
+| `~/.config/maia/jarvis.json` | The Settings view | `core.py` |
+| `~/.local/share/maia/about-me.md` | About you, in your words | You |
+| `~/.local/share/maia/memories.md` | Remembered facts | `memory.py` |
+| `~/.local/share/maia/permissions.json` | Folders and commands you always allow | `permissions.py` |
+| `~/.local/share/maia/chats/` | One JSON file per chat | `chats.py` |
+| `~/.local/share/maia/{tasks,reminders,ideas}.json` | Lists | `abilities/store.py` |
+| `~/.local/share/maia/artifacts/` | One JSON file each, with earlier versions | `abilities/artifacts.py` |
+| `~/.local/share/maia/voice/` | Speech and listening models | You; Whisper downloads itself |
 
-There is no database. Files Aurora writes are replaced in one step (a temporary file, then a rename), so
+Maia was called Aurora until December 2026. `move_old_folders` (`config.py`) renames the old `aurora`
+folders at the first start, unless the new ones already exist.
+
+There is no database. Files Maia writes are replaced in one step (a temporary file, then a rename), so
 a crash leaves the old version. A list that can't be read is moved aside as `.broken`.
 
 ## 11. Security boundaries
@@ -290,7 +293,7 @@ a crash leaves the old version. A list that can't be read is moved aside as `.br
 | Boundary | How it is kept |
 |---|---|
 | Page and internet | Requests other than `app:`, `artifact:`, `data:`, `blob:` and `devtools:` are cancelled, and a strict content security policy applies |
-| Page and system | Context isolation, the Electron sandbox, no Node; only `call`, `open`, `save` and `on` are exposed, and callers are checked to be `app://aurora` |
+| Page and system | Context isolation, the Electron sandbox, no Node; only `call`, `open`, `save` and `on` are exposed, and callers are checked to be `app://maia` |
 | Artifacts and page | Their own `artifact://` origin in a sandboxed frame, with no network, storage or bridge. Pictures can't run scripts |
 | Model's code and computer | `bwrap` with no home folder, network or other processes; limits on time, memory and output |
 | Model and your files | Writes only inside the project folder, each with a diff to approve |
@@ -329,15 +332,15 @@ The model, a Qwen voice and the window compete for VRAM, and the defaults suit a
 Run the `npm` and `node` ones in `window/`.
 
 `tests/conftest.py` redirects the config, memory, permissions and chat paths, so pytest never touches
-your data. The window tests set `AURORA_DATA`, which moves everything the core saves to another folder.
-`AURORA_NO_MODEL` starts it without a model. A script of your own that builds a `Core` needs the same
+your data. The window tests set `MAIA_DATA`, which moves everything the core saves to another folder.
+`MAIA_NO_MODEL` starts it without a model. A script of your own that builds a `Core` needs the same
 care. There is no CI: run these before opening a pull request.
 
 ## 14. Where to change what
 
 | To… | Change |
 |---|---|
-| Add something Aurora can do | An `@ability` function in `abilities/__init__.py`, and its label in `DOING` in `main.ts` |
+| Add something Maia can do | An `@ability` function in `abilities/__init__.py`, and its label in `DOING` in `main.ts` |
 | Add a sandbox language | `_LANGUAGES` in `abilities/sandbox.py` |
 | Allow another read-only command | `READ_ONLY` and `why_not_read_only` in `tools.py`, with tests for flags that write |
 | Make a command always ask | `_RISKY` in `tools.py` |
@@ -354,10 +357,10 @@ care. There is no CI: run these before opening a pull request.
 - **Linux and Hyprland.** Window control needs `hyprctl`, and screenshots need `grim`.
 - **Runs from a checkout.** `app.py` expects `window/` and `.venv/` beside the package, so it must be
   installed with `--editable`.
-- **Reminders ring only while Aurora is open.** Missed ones are announced at the next start.
+- **Reminders ring only while Maia is open.** Missed ones are announced at the next start.
 - **"Always allow" has no screen to undo it.** Edit `permissions.json`.
 - **Some errors are hidden.** Failures in telemetry, reminders and speech are sent as `log` events, which
-  the page ignores and `AURORA_DEBUG` doesn't print.
+  the page ignores and `MAIA_DEBUG` doesn't print.
 - **A killed core can leave `llama server` running.** The server has its own session, so if the core is
   killed outright nothing stops it.
 - **The public-address check looks a name up separately from the request.** A site that changes its DNS

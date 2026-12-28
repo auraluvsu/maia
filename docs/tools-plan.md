@@ -1,11 +1,11 @@
-# Plan: giving Aurora's model tools
+# Plan: giving Maia's model tools
 
 > **Status: done.** Phase 1 was #40, phase 2 #41 (#36). Phase 3 (#37), phase 4 (#38) and
 > phase 5 (#39) were the last three PRs. The README's Tools section describes what was built;
 > this page is kept as the reasoning behind it.
 
 Goal: let the model **read files**, **run shell commands** and **write or edit code** in the
-directory you started Aurora from, with your approval before anything runs or changes.
+directory you started Maia from, with your approval before anything runs or changes.
 Web search is out of scope for now.
 
 ---
@@ -21,7 +21,7 @@ Measured on your RTX 5060 with Gemma 4 E4B Q4_K_M and llama.cpp build 10826:
 | Context (KV cache), global layers | **16 KiB per token** of `-c` | 4 of the model's layers keep the whole context |
 | Compute buffer | 110–230 MiB | Grows a little with `-c` |
 
-Aurora doesn't set `-c` today, so `llama cli` uses the model's maximum, **131072 tokens**:
+Maia doesn't set `-c` today, so `llama cli` uses the model's maximum, **131072 tokens**:
 
 - 2884 (weights) + 2048 (global KV) + 40 (window KV) + 230 (compute) ≈ **5.2 GB**, which is the
   5–5.5 GB you see.
@@ -36,8 +36,8 @@ Aurora doesn't set `-c` today, so `llama cli` uses the model's maximum, **131072
 
 ### The tools themselves cost no VRAM
 
-- The tools are ordinary Python code inside Aurora. They run on your **CPU and use system RAM**,
-  as Aurora's Python process already does, so the "run tool calls from RAM" part you asked for is
+- The tools are ordinary Python code inside Maia. They run on your **CPU and use system RAM**,
+  as Maia's Python process already does, so the "run tool calls from RAM" part you asked for is
   already how it works.
 - The GPU's only part is the model deciding to call a tool and then reading the result.
 - What tools do use is **context space**. VRAM for the context is reserved up front for the full
@@ -52,9 +52,9 @@ Aurora doesn't set `-c` today, so `llama cli` uses the model's maximum, **131072
 | Writing or editing code (the model's own output plus a diff) | ~0.5–3k | ~10–50 MiB |
 
 **Recommendation:**
-- Set `-c 32768` as Aurora's default. That's plenty for reading several files, and the whole
+- Set `-c 32768` as Maia's default. That's plenty for reading several files, and the whole
   setup drops to **~3.6 GB, about 1.6 GB less than today, with tools included**.
-- Aurora caps how much of a tool result reaches the model (for example 8k tokens per result,
+- Maia caps how much of a tool result reaches the model (for example 8k tokens per result,
   with `read_file` taking line ranges) so one big file can't fill the context.
 
 ### If VRAM is still tight: move the context to system RAM
@@ -71,14 +71,14 @@ It saves the whole context column above. Generation gets slower, more so as the 
 
 ### Switch from `llama cli` to `llama server` (the big change)
 
-`llama cli` is a text chat. It has no way to tell Aurora "the model wants to call
+`llama cli` is a text chat. It has no way to tell Maia "the model wants to call
 `read_file`".
 
 `llama server` (same `llama` binary, already installed) speaks the OpenAI chat API:
-- Aurora sends the tool definitions with each request.
+- Maia sends the tool definitions with each request.
 - The server uses the model's own chat template (Jinja, on by default) to turn Gemma 4's native
   function-calling output into structured `tool_calls`.
-- Aurora runs the tool, sends the result back, and the model continues.
+- Maia runs the tool, sends the result back, and the model continues.
 
 This also helps beyond tools:
 - **No more pty or turn detection.** The prompt-marker, idle-timer and `/proc/<pid>/syscall`
@@ -87,26 +87,26 @@ This also helps beyond tools:
 - **Stats come back in each response** (tokens, tok/s).
 - **Changing settings needs no reload**, because temperature, system prompt and so on are
   sent with each request.
-- **History is under Aurora's control**, which replaces `/read` replays after `/reload`.
+- **History is under Maia's control**, which replaces `/read` replays after `/reload`.
 
 Shape:
 
-- **Same TUI, still fully local.** You keep using Aurora in the terminal exactly as now; the
-  server is a hidden background process Aurora starts and stops itself. Started with
-  `--no-webui` (no browser page) and `--host $XDG_RUNTIME_DIR/aurora-<pid>.sock`, it listens on
+- **Same TUI, still fully local.** You keep using Maia in the terminal exactly as now; the
+  server is a hidden background process Maia starts and stops itself. Started with
+  `--no-webui` (no browser page) and `--host $XDG_RUNTIME_DIR/maia-<pid>.sock`, it listens on
   a **Unix socket file** only you can open, not a network port, so nothing else on the machine
   or the network can talk to it.
-- `aurora/server.py`: start `llama server --no-webui --host <socket> -m … -c 32768`, wait for
+- `maia/server.py`: start `llama server --no-webui --host <socket> -m … -c 32768`, wait for
   `/health`, delete the socket on exit. Keep the existing exit watcher and stderr capture (#13).
-- `aurora/engine.py`: same public interface (`start`, `send`, `stop`, events for text,
+- `maia/engine.py`: same public interface (`start`, `send`, `stop`, events for text,
   reasoning, stats, finished, error), but implemented as a streaming
-  `POST /v1/chat/completions`. Aurora keeps the message list itself.
+  `POST /v1/chat/completions`. Maia keeps the message list itself.
 - Background summaries and `/learn` send requests to the same server instead of loading the
   model a second time. That's **less** VRAM than today's second `llama cli`.
 - HTTP client: `httpx` (one new dependency), which talks over the Unix socket directly.
 
 llama server also has experimental built-in tools (`--tools read_file,exec_shell_command,…`). We
-won't use them: they run without asking you, and Aurora couldn't show approval prompts or limit
+won't use them: they run without asking you, and Maia couldn't show approval prompts or limit
 them to one folder.
 
 ### The tools
@@ -126,9 +126,9 @@ list and the flags that are refused.
 ### Safety rules
 
 - **Working directory boundary.** All paths are resolved, symlinks included. Inside the folder
-  Aurora was started in, reading needs no approval. Outside it, Aurora asks, and approving with
+  Maia was started in, reading needs no approval. Outside it, Maia asks, and approving with
   "always" is **remembered across sessions** for that folder
-  (`~/.local/share/aurora/permissions.json`), so it never asks again there. Grants are listed
+  (`~/.local/share/maia/permissions.json`), so it never asks again there. Grants are listed
   and revocable in a `/permissions` screen.
 - **Approval prompt** (a modal, like `/settings`):
   - It shows the exact command, or the diff.
@@ -145,7 +145,7 @@ list and the flags that are refused.
 
 ### In the chat
 
-- Each tool call shows as a compact, collapsible line, for example `▸ read_file aurora/app.py
+- Each tool call shows as a compact, collapsible line, for example `▸ read_file maia/app.py
   (1–120)` and `▸ ran: pytest -q (exit 0)`. Expand it to see the output.
 - Tool calls and results are saved with the chat, so `/resume` restores them.
 
@@ -162,7 +162,7 @@ work well:
 Writing code will be hit-and-miss: small edits and single functions are realistic, but
 multi-file refactors aren't.
 - The approval-with-diff step is what makes this safe to try.
-- Because Aurora talks to `llama server` through a standard API, a bigger model later is just a
+- Because Maia talks to `llama server` through a standard API, a bigger model later is just a
   `/model` switch.
 
 ---
@@ -184,7 +184,7 @@ multi-file refactors aren't.
    (`/changes`).
 5. **Docs:** a README section, troubleshooting notes on `-c` and `-nkvo`, and safety guidance.
 
-Each phase leaves Aurora working, so they can be merged one at a time.
+Each phase leaves Maia working, so they can be merged one at a time.
 
 ---
 

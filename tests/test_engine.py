@@ -9,8 +9,8 @@ import textwrap
 
 import pytest
 
-from aurora.config import Config
-from aurora.engine import (
+from maia.config import Config
+from maia.engine import (
     THINK_END,
     THINK_START,
     EngineError,
@@ -23,7 +23,7 @@ from aurora.engine import (
     server_program,
     sse_data,
 )
-from aurora.history import build as build_history
+from maia.history import build as build_history
 from fake_env import Env
 
 
@@ -134,12 +134,12 @@ async def test_settings_go_with_each_request(env):
 
 async def test_the_system_prompt_is_read_at_start(env):
     eng = env.engine
-    eng.system_prompt = "You are Aurora."
+    eng.system_prompt = "You are Maia."
     await eng.start()
     (n, prime), = env.requests()
-    assert prime["messages"][0] == {"role": "system", "content": "You are Aurora."}
+    assert prime["messages"][0] == {"role": "system", "content": "You are Maia."}
     assert not prime.get("stream")
-    assert env.starts()[0][-2:] == ["-sys", "You are Aurora."]
+    assert env.starts()[0][-2:] == ["-sys", "You are Maia."]
 
 
 async def test_no_system_prompt_means_nothing_to_read(env):
@@ -390,7 +390,7 @@ async def test_chatty_log_does_not_block_the_server(env):
 
 # ---- in the app --------------------------------------------------------------
 # ---- tools -------------------------------------------------------------------
-from aurora.engine import IN_CIRCLES, OUT_OF_STEPS, REMOVED, REPEATS_STOP, ToolCall, ToolDone  # noqa: E402
+from maia.engine import IN_CIRCLES, OUT_OF_STEPS, REMOVED, REPEATS_STOP, ToolCall, ToolDone  # noqa: E402
 
 SPECS = [{"type": "function", "function": {"name": "run_command", "parameters": {}}}]
 

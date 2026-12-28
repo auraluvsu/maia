@@ -13,7 +13,7 @@ from . import memory as _memory
 from . import models as _models
 from . import permissions as _permissions
 
-CONFIG_PATH = Path.home() / ".config" / "aurora" / "config.toml"
+CONFIG_PATH = Path.home() / ".config" / "maia" / "config.toml"
 
 DEFAULT_MODEL = (
     "~/.cache/huggingface/hub/models--unsloth--Qwen3.5-9B-GGUF/snapshots/"
@@ -21,10 +21,18 @@ DEFAULT_MODEL = (
 )
 
 
+def move_old_folders(home: Path) -> None:
+    """Maia was called Aurora until December 2026: bring what was saved then along, once."""
+    for parent in (home / ".config", home / ".local" / "share"):
+        old, new = parent / "aurora", parent / "maia"
+        if old.is_dir() and not new.exists():
+            old.rename(new)
+
+
 @dataclass
 class Config:
     model_path: str = DEFAULT_MODEL
-    # Aurora runs `<cli_bin> server` (i.e. `llama server`). With cli_subcommand = "" it
+    # Maia runs `<cli_bin> server` (i.e. `llama server`). With cli_subcommand = "" it
     # runs cli_bin itself, with "llama-cli" in its name changed to "llama-server".
     cli_bin: str = "llama"
     cli_subcommand: str = "cli"

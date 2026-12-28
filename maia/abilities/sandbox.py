@@ -95,7 +95,7 @@ def command(language: str = "python") -> list[str]:
             # Its own time limit, so that a slow build does not eat the program's time.
             steps.append(f"{{ timeout {BUILD_TIMEOUT} {_BUILD} {build} || {{ echo '(it did not compile)' >&2; exit 1; }}; }}")
         return [*cmd, "sh", "-c", " && ".join([*steps, f"exec timeout {TIMEOUT} {run}"])]
-    spec = importlib.util.find_spec("numpy")  # offered when Aurora itself has it
+    spec = importlib.util.find_spec("numpy")  # offered when Maia itself has it
     if spec and spec.origin:
         site = Path(spec.origin).parent.parent
         for name in ("numpy", "numpy.libs"):

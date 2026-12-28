@@ -1,4 +1,4 @@
-// Aurora's voice and your microphone, with the loudness of each for the graphics.
+// Maia's voice and your microphone, with the loudness of each for the graphics.
 async function microphone() {
   // Echo cancellation takes her own voice out, so that you can talk while she does.
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
