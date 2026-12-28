@@ -5,7 +5,7 @@ import asyncio
 import numpy as np
 import pytest
 
-from maia.listen import FRAME, Listener, is_echo, meaning, named, without_name
+from maia.listen import FRAME, Ears as RealEars, Listener, is_echo, meaning, named, without_name
 
 
 class Ears:
@@ -101,6 +101,34 @@ async def test_her_name_is_dropped_when_it_is_misspelt(room):
     assert room.got("heard") == ["What's the time?"]
     await room.say("Mayor Johnson spoke.")
     assert room.got("heard")[-1] == "Mayor Johnson spoke."
+
+
+async def test_her_own_name_from_her_is_not_you_calling(room):
+    room.spoken = "Hello, I'm Maia."
+    room.li.set("wake")
+    await room.say("Maia.", 0.8, playing=True)
+    assert room.li.mode == "wake"  # the microphone hears her say it
+    await room.say("Maia.", 0.8)
+    assert room.li.mode == "live"  # she is quiet, so that was you
+
+
+def test_the_detector_starts_afresh_after_a_long_quiet():
+    class Vad:
+        p = 0.0
+
+        def run(self, _, given):
+            return [[self.p]], given["h"] + 1, given["c"] + 1
+    ears = RealEars(None)
+    ears._vad, frame = Vad(), np.zeros(FRAME, "float32")
+    for _ in range(ears.FORGET - 1):
+        ears.speech(frame)
+    assert ears._h.max() == ears.FORGET - 1
+    ears.speech(frame)
+    assert ears._h.max() == 0
+    ears._vad.p = 0.9
+    for _ in range(ears.FORGET + 5):
+        ears.speech(frame)
+    assert ears._h.max() == ears.FORGET + 5  # never in the middle of speech
 
 
 async def test_name_alone_then_question(room):
