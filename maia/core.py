@@ -279,10 +279,16 @@ class Core:
         self.state, self.state_note = state, note
         self.emit("state", {"state": state, "note": note})
 
-    def _system(self) -> str:
+    def _topic(self, text: str) -> str:
+        """What the chat is about, to choose facts by when they don't all fit: what you said, or
+        before that what recent chats were about."""
+        said = [t for role, t in self.turns if role == "user"] + [text]
+        return " ".join(said).strip() or " ".join(c.summary for c in self.chats.all()[:5])
+
+    def _system(self, text: str = "") -> str:
         sources = []
         if self.cfg.memory:
-            sources = [AboutSource(self.cfg.about_path), FactsSource(self.memory, lambda: "")]
+            sources = [AboutSource(self.cfg.about_path), FactsSource(self.memory, lambda: self._topic(text))]
             if self.cfg.chat_summaries:
                 sources.append(ChatSummarySource(self.chats.all, lambda: self.chat.id if self.chat else None,
                                                  self.cfg.summary_budget_chars))
@@ -600,8 +606,11 @@ class Core:
             await self.halt()
             if not self.engine.ready:
                 raise ValueError("The model is not running yet.")
-            if self._day != datetime.now().date():  # it turned midnight since
-                self.engine.system_prompt = self._system()
+            # It turned midnight since, or this says what the chat is about and only some facts fit.
+            if self._day != datetime.now().date() or (
+                    not self.turns and self.cfg.memory
+                    and not FactsSource(self.memory).fits(self.cfg.memory_budget_chars)):
+                self.engine.system_prompt = self._system(text)
             self._more_until = 0.0
             self.can.seen.add_text(text)
             self.turns.append(("user", text))

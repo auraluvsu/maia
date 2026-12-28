@@ -183,12 +183,22 @@ class FactsSource:
         self.store = store
         self.query = query
 
+    @staticmethod
+    def _cost(fact: str) -> int:
+        return len(fact) + 3  # "- " and a newline
+
+    @staticmethod
+    def _room(budget_chars: int) -> int:
+        return budget_chars - len(HEADER) - 1
+
+    def fits(self, budget_chars: int) -> bool:
+        """Whether every fact fits."""
+        return sum(map(self._cost, self.store.all())) <= self._room(budget_chars)
+
     def prompt_block(self, budget_chars: int) -> str:
         facts = self.store.all()
-        room = budget_chars - len(HEADER) - 1
-        cost = lambda fact: len(fact) + 3  # noqa: E731  ("- " and a newline)
-        if sum(cost(f) for f in facts) > room:  # only rank when something must go
-            facts = [facts[i] for i in pick(facts, self.query(), room, cost)]
+        if not self.fits(budget_chars):  # only rank when something must go
+            facts = [facts[i] for i in pick(facts, self.query(), self._room(budget_chars), self._cost)]
         if not facts:
             return ""
         return HEADER + "\n" + "\n".join(f"- {f}" for f in facts)

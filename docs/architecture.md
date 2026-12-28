@@ -265,8 +265,9 @@ at the first message after midnight.
 An opened or reloaded chat is given back as a transcript after the prompt (`history.py`), newest messages
 first, up to `history_budget_chars`. A chat is summarised when you start a new one.
 
-`relevance.py` can rank facts by BM25 against a query. The core passes an empty query today, so when
-facts don't all fit, the newest are kept.
+When the facts don't all fit, `relevance.py` ranks them by BM25 against what the chat is about: what you
+said in it or, before that, the summaries of recent chats. Ties go to the newest. They are chosen once more
+at the first message of a chat, and then stay, so the model need not read its prompt again.
 
 ## 10. What is stored where
 

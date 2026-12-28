@@ -18,7 +18,7 @@ class Model:
     """Stands in for the engine: plays back a scripted reply."""
 
     ready, exit_reason, last_timings, on_exit = True, None, None, None
-    system_prompt, history = "", ""
+    system_prompt, history, tools = "", "", None
 
     def __init__(self):
         self.script, self.messages, self.asked, self.interrupted = [], [], [], 0
@@ -334,3 +334,20 @@ async def test_a_failure_is_shown_once_until_it_works_again(core, capfd):
         await asyncio.sleep(0.05)
     assert [n["text"] for n in events(core, "notice")] == ["Speech stopped working: no speaker"]
     assert "OSError: no speaker" in capfd.readouterr().err  # for MAIA_DEBUG
+
+
+async def test_the_first_message_chooses_the_facts(core):
+    core.memory.add("Has a cat called Miso, who is eleven years old and sleeps on the warm end of the keyboard")
+    core.engine.system_prompt = same = core._system()
+    await core.do_send("How is my cat?")
+    assert core.engine.system_prompt is same  # they all fit: the prompt the model has read stays
+    await core.do_new_chat()
+    for i in range(60):
+        core.memory.add(f"Filler fact number {i} about nothing in particular")
+    core.engine.system_prompt = core._system()
+    assert "Miso" not in core.engine.system_prompt
+    await core.do_send("How is my cat?")
+    assert "Miso" in core.engine.system_prompt
+    before = core.engine.system_prompt
+    await core.do_send("And the weather?")
+    assert core.engine.system_prompt is before
