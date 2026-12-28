@@ -111,7 +111,7 @@ the stream.
 |---|---|
 | Chat | `hello`, `send`, `regenerate`, `stop`, `new_chat`, `open_chat` |
 | Approvals | `answer` |
-| Voice | `mic`, `live`, `transcribe`, `hush` |
+| Voice | `mic`, `live`, `transcribe`, `hush` (stop only the voice), `read` (a reply, aloud) |
 | Lists | `add_task`, `update`, `remove`, `artifact` |
 | Other | `set`, `reload`, `media`, `weather` |
 

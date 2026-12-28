@@ -80,6 +80,20 @@ try {
   await page.evaluate(() => window.maia.call('set', { changes: { voice_speed: 1 } }))
   check('settings are saved', (await page.evaluate(() => window.maia.call('hello'))).result.settings.voice_speed === 1)
   check('bad settings are refused', !!(await page.evaluate(() => window.maia.call('set', { changes: { voice_name: '../x' } }))).error)
+  // Her voice, with the volume at 0 so that the test is silent.
+  await page.evaluate(() => jarvis.show('settings'))
+  await page.fill('[aria-label="Voice volume"]', '0')
+  await page.waitForFunction(() => jarvis.S.settings.voice_volume === 0)
+  if (await page.evaluate(() => jarvis.S.canSpeak)) {
+    await page.evaluate(() => { jarvis.on.text({ text: 'This is a reply to read aloud, with enough words in it to take a moment to say.' }); jarvis.on.turn_done({ ok: true }) })
+    check('a reply can be read again', (await page.locator('.msg .read').count()) === 1)
+    const speaks = (yes) => page.waitForFunction((y) => jarvis.sound.speaking === y, yes, { timeout: 15000 }).then(() => true, () => false)
+    await page.press('body', 'F3'); check('F3 reads it', await speaks(true))
+    await page.press('body', 'F3'); check('F3 stops her voice', await speaks(false))
+    await page.click('.msg .read'); check('its button reads it', await speaks(true))
+    await page.type('#input', 'w'); check('typing quiets her', await speaks(false))
+    await page.fill('#input', '')
+  }
   await page.press('body', 'Escape')
   if (!(await page.locator('#tasks').isVisible())) await page.click('nav .narrow')
   await page.fill('#tasks input', 'Buy milk'); await page.press('#tasks input', 'Enter')

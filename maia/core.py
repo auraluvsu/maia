@@ -37,7 +37,7 @@ from .listen import Ears, Listener
 from .voice import Sentences, Voice, joined, take
 
 SETTINGS = Path.home() / ".config" / "maia" / "jarvis.json"
-DEFAULTS = {"voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "thinking": False,
+DEFAULTS = {"voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "voice_volume": 1.0, "thinking": False,
             "workspace": str(Path.home() / "projects"), "place": "", "quality": "high",
             "frames": "screen", "wake": True, "model": ""}  # model: a name, or "" for the config's
 PERSONA = (
@@ -121,6 +121,7 @@ class Core:
         self.waiting: dict[str, tuple[dict, asyncio.Future]] = {}
         self.turn: asyncio.Task | None = None
         self.speech: asyncio.Queue = asyncio.Queue()
+        self._muted = False  # don't speak the rest of this reply
         self.speech_id = 0  # sentences queued under an older id are dropped
         self._jobs: set[asyncio.Task] = set()
         self._troubles: dict[str, str] = {}  # what isn't working, and why
@@ -496,6 +497,11 @@ class Core:
         raw, shown, thought = "", "", ""
         log: list[dict] = []
         cut = Sentences()
+        self._muted = False
+
+        def say(sentences: list[str]) -> None:
+            for s in sentences if not self._muted else ():
+                self._say(s)
         ok, error = False, ""
         self._state("thinking")
         loop = asyncio.get_running_loop()
@@ -503,8 +509,7 @@ class Core:
         try:
             async for piece in stream:
                 if isinstance(piece, ToolCall):
-                    for s in cut.feed("", final=True):
-                        self._say(s)
+                    say(cut.feed("", final=True))
                     self._said()
                     self.emit("tool", {"id": piece.id, "name": piece.name, "args": piece.arguments[:4000]})
                     self._state("working", piece.name)
@@ -525,10 +530,8 @@ class Core:
                         if self.state != "speaking":
                             self._state("speaking")
                         self.emit("text", {"text": new})
-                        for s in cut.feed(new):
-                            self._say(s)
-            for s in cut.feed("", final=True):
-                self._say(s)
+                        say(cut.feed(new))
+            say(cut.feed("", final=True))
             self._said()
             ok = True
         except EngineError as e:
@@ -638,7 +641,21 @@ class Core:
         await self.halt()
 
     async def do_hush(self) -> None:
+        """Only stop talking: a reply that is being written goes on."""
+        self._muted = True
         self._hush()
+
+    async def do_read(self, text: str) -> None:
+        """Read a reply aloud, whether or not replies are spoken by themselves."""
+        if not self.voice.can_speak:
+            raise ValueError("The voice files are missing.")
+        sentences = Sentences().feed(str(text), final=True)
+        if not sentences:
+            raise ValueError("There is nothing to read aloud in that reply.")
+        await self.do_hush()
+        for s in sentences:
+            self.speech.put_nowait((self.speech_id, s))
+        self._said()
 
     async def do_answer(self, id: str, answer: str, text: str = "") -> bool:
         card, future = self.waiting.get(id, (None, None))
@@ -744,6 +761,8 @@ class Core:
             raise ValueError("no such model")
         if "voice_speed" in changes:
             changes["voice_speed"] = max(0.6, min(1.6, changes["voice_speed"]))
+        if "voice_volume" in changes:
+            changes["voice_volume"] = max(0.0, min(1.0, changes["voice_volume"]))
         if "workspace" in changes:
             root = Path(changes["workspace"]).expanduser()
             if not root.is_dir():

@@ -53,12 +53,13 @@ function mood() {
   else if (m === 'booting') $('#doing').textContent = S.note
   else if (m === 'listening' && !sound.listening) $('#doing').textContent = 'Just talk. Say “goodbye” when you are done'
   else if (m === 'listening') $('#doing').textContent = 'Click the mic again, or let go of F2, when you are done'
+  else if (m === 'speaking') $('#doing').textContent = 'F3 stops only her voice, Esc stops everything'
   else if (!thinkingOfText) $('#doing').textContent = ears === 'wake' && m === 'idle' ? 'Say “Maia” to talk' : ''
   input.placeholder = m === 'offline' ? 'Maia is offline' : m === 'booting' ? 'One moment' : MODES[mode].hint
 }
 
 // ---- conversation ---------------------------------------------------------------------------------
-type Live = { box: HTMLElement; text: HTMLElement | null; raw: string; thought: HTMLElement | null; steps: Map<string, HTMLDetailsElement>; drawn: number }
+type Live = { all: string; box: HTMLElement; text: HTMLElement | null; raw: string; thought: HTMLElement | null; steps: Map<string, HTMLDetailsElement>; drawn: number }
 let live: Live | null = null
 const atEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 60
 function keepEnd(fn: () => void) { const stick = atEnd(); fn(); if (stick) log.scrollTop = log.scrollHeight }
@@ -73,6 +74,7 @@ function intro() {
 }
 function showChat(view: any) {
   live = null
+  last = { box: null, text: '' }
   S.chat = view.id
   log.replaceChildren()
   if (!view.messages.length) log.append(intro())
@@ -83,13 +85,24 @@ function showChat(view: any) {
     const text = h('div.md')
     markdown(text, m.text)
     box.append(text)
+    readable(box, m.text)
     log.append(box)
   }
   log.scrollTop = log.scrollHeight
 }
+let last = { box: null as HTMLElement | null, text: '' }, reading: HTMLElement | null = null
+/** Give a finished reply its button, and make it the one F3 reads. */
+function readable(box: HTMLElement, text: string) {
+  if (!S.canSpeak || !text.trim()) return
+  last = { box, text }
+  box.append(h('button.read', { title: 'Read this aloud, or stop (F3 for the last reply)', onclick: () => (sound.speaking && reading === box ? quiet() : read(box, text)) }, 'Read aloud'))
+}
+async function read(box: HTMLElement, text: string) { reading = box; await go('read', { text }) }
+/** Stop her voice, but not what she is writing. */
+function quiet() { sound.hush(); go('hush') }
 function reply(): Live {
   if (!live) {
-    live = { box: h('div.msg'), text: null, raw: '', thought: null, steps: new Map(), drawn: 0 }
+    live = { all: '', box: h('div.msg'), text: null, raw: '', thought: null, steps: new Map(), drawn: 0 }
     keepEnd(() => log.append(live!.box))
   }
   return live
@@ -269,6 +282,7 @@ async function drawView() {
     box.replaceChildren(top('Settings'), h('div.scroll', {},
       row('Speak replies', S.canSpeak ? 'Read out on this computer' : 'The voice files are missing', toggle('voice')), row('Voice', 'Changing to or from a natural voice reloads the model', pick('voice_name', S.voices)),
       row('Speaking speed', s.voice_name.startsWith('qwen_') ? 'Natural voices set their own pace' : `${s.voice_speed}×`, h('input', { type: 'range', min: '0.7', max: '1.5', step: '0.01', value: String(s.voice_speed), 'aria-label': 'Speaking speed', onchange: (e: any) => save({ voice_speed: +e.target.value }) })),
+      row('Voice volume', `${Math.round(s.voice_volume * 100)}%`, h('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(s.voice_volume), 'aria-label': 'Voice volume', oninput: (e: any) => sound.setVolume(+e.target.value), onchange: (e: any) => save({ voice_volume: +e.target.value }) })),
       row('Answer to “Maia”', 'Keeps the microphone open. What it hears stays on this computer, and is dropped unless you say her name first.', toggle('wake')),
       row('Think before answering', 'Slower, better at hard questions. Reloads the model.', toggle('thinking')),
       row('Project folder', 'Where files can be read freely, and changed when you approve', text('workspace', '')), row('Your town', 'For the weather panel', text('place', 'Not set')),
@@ -320,8 +334,9 @@ const on: Record<string, (d: any) => void> = {
   },
   text(d) {
     const l = reply()
-    if (!l.text) { l.text = h('div.md'); l.raw = ''; l.box.append(l.text) }
+    if (!l.text) { l.text = h('div.md'); l.raw = ''; l.all += '\n\n'; l.box.append(l.text) }
     l.raw += d.text
+    l.all += d.text
     drawText()
     if (!S.settings.voice) say(l.raw.replace(/[*_`#]/g, '').split(/(?<=[.!?])\s+/).slice(-2).join(' ').slice(-170), 5000)
   },
@@ -354,6 +369,7 @@ const on: Record<string, (d: any) => void> = {
     drawText(true)
     if (d.error) keepEnd(() => reply().box.append(h('p.fail', {}, `That failed: ${d.error}`)))
     else if (live && d.tps) keepEnd(() => live!.box.append(h('div.stats', {}, `${d.seconds} s, ${d.tokens} tokens at ${d.tps}/s`)))
+    if (live) { const { box, all } = live; reading = box; keepEnd(() => readable(box, all)) }
     live = null
   },
   model(d) { showModel(d.name); if (S.view === 'settings') drawView() },
@@ -386,7 +402,7 @@ window.maia.on((e, d) => on[e]?.(d))
 const halt = () => { sound.hush(); go('stop') }
 $('#composer').addEventListener('submit', (e) => { e.preventDefault(); if (body.classList.contains('busy') && !input.value.trim()) halt(); else send() })
 input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send() } })
-input.addEventListener('input', grow)
+input.addEventListener('input', () => { grow(); if (sound.speaking) quiet() })
 $('#mic').addEventListener('click', () => talk())
 $('#live').addEventListener('click', () => converse())
 $('#fresh').addEventListener('click', async () => { const v = await go('new_chat'); if (v) showChat(v); input.focus() })
@@ -394,6 +410,7 @@ $('#again').addEventListener('click', () => go('regenerate'))
 $('#tasks form').addEventListener('submit', async (e) => { e.preventDefault(); const i = $<HTMLInputElement>('#tasks input'); if (i.value.trim()) { set('tasks', await go('add_task', { title: i.value.trim() })); i.value = '' } })
 addEventListener('keydown', (e) => {
   if (e.key === 'F2' && !e.repeat) talk(true)
+  if (e.key === 'F3' && !e.repeat) { e.preventDefault(); if (sound.speaking) quiet(); else if (last.box) read(last.box, last.text) }
   if (e.key === 'F4' && !e.repeat) converse()
   if (e.key === 'Escape') { if (body.classList.contains('busy')) halt(); else if (sound.listening) sound.finish().then(mood); else if (ears === 'live') converse(false); else if (S.view) S.open ? show(S.view) : show('') }
   if (e.ctrlKey && /^[1-6]$/.test(e.key)) { e.preventDefault(); show(VIEWS[+e.key - 1].id) }
@@ -419,6 +436,7 @@ async function start() {
     drawDials(dt)
     if (S.shown === 'listening') drawWave($('#wave') as HTMLCanvasElement, wave)
   })
+  sound.setVolume(S.settings.voice_volume)
   showModel(d.model)
   drawModes()
   showChat(d.chat)

@@ -360,3 +360,36 @@ async def test_the_first_message_chooses_the_facts(core):
     before = core.engine.system_prompt
     await core.do_send("And the weather?")
     assert core.engine.system_prompt is before
+
+
+def queued(core):
+    out = []
+    while not core.speech.empty():
+        id_, text = core.speech.get_nowait()
+        if text and id_ == core.speech_id:
+            out.append(text)
+    return out
+
+
+async def test_hushing_her_does_not_stop_the_reply(core, monkeypatch):
+    monkeypatch.setattr(Voice, "can_speak", True)
+    core.settings["voice"] = True
+    core.engine.script = ["The first sentence is here. ", 0.1, "The second sentence is here. ", "And the third one."]
+    await core.do_send("hi")
+    await until(lambda: core.speech.qsize())
+    await core.do_hush()
+    await until(lambda: events(core, "turn_done"))
+    assert core.turns[-1][1].endswith("And the third one.") and queued(core) == []
+    core.engine.script = ["The next reply is spoken again."]
+    await core.do_send("hi")
+    await until(lambda: len(events(core, "turn_done")) == 2)
+    assert queued(core) == ["The next reply is spoken again."]
+
+
+async def test_reading_a_reply_again(core, monkeypatch):
+    monkeypatch.setattr(Voice, "can_speak", True)
+    await core.do_read("**Hello** there, this is one.\n\n```\ncode\n```\nAnd this is two.")  # even with speech off
+    assert queued(core) == ["Hello there, this is one.", "And this is two."]
+    with pytest.raises(ValueError, match="nothing to read"):
+        await core.do_read("```\ncode\n```")
+    assert (await core.do_set({"voice_volume": 7}))["voice_volume"] == 1.0
