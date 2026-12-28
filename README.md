@@ -2,12 +2,13 @@
 
 A local AI in a holographic window: talk or type to it, watch it think, and let it do things.
 The model, the speech and the graphics all run on this computer. Only web searches, web pages
-and the weather go online.
+and the weather go online, and Whisper once, to download itself.
 
 It runs llama.cpp's `llama server` privately (on a socket file, not a port) with
 `unsloth/Qwen3.5-9B-GGUF` (Q4_K_M) by default, and is built and tested on Fedora + Hyprland with
 an 8 GB GPU. Something not working, slow, or out of memory? See
-[troubleshooting](docs/troubleshooting.md).
+[troubleshooting](docs/troubleshooting.md). To see how it works inside, read the
+[architecture](docs/architecture.md).
 
     aurora            # open it
     aurora --talk     # tell the open window to listen, or to stop and answer
@@ -22,7 +23,7 @@ To talk from anywhere, bind the second one in `hyprland.lua`, for example:
 | say "Aurora" | Start a conversation, or go straight on: "Aurora, what's the weather?" |
 | `F4`, or click the sound wave | Start or end a conversation without her name |
 | hold `F2`, or click the mic | Say one thing |
-| `Esc` | Stop the reply, or close what is open |
+| `Esc` | Stop the reply, end the conversation, or close what is open |
 | `Ctrl+1` to `Ctrl+6` | Core, Artifacts, Ideas, History, Memory, Settings |
 | `/` | Jump to the message box |
 | `F11` | Full screen |
@@ -40,7 +41,10 @@ likely it is and save it to the idea board. *Project* turns an idea into a plan.
 ## Set up
 
 Needs Linux, Python 3.11+, Node, [uv](https://docs.astral.sh/uv/) and `llama` on your `PATH`.
-`bwrap` runs the sandbox; without it Aurora can't run code.
+`bwrap` runs the sandbox; without it Aurora can't run code. The desktop abilities use `hyprctl`
+(windows), `grim` (the screen), `playerctl` (media), `wpctl` (volume), `gtk-launch` and `xdg-open`
+(apps and links), `notify-send` (reminders) and `nvidia-smi` (the GPU dial). If one is missing, only
+its ability stops working.
 
 ```sh
 uv venv --python 3 .venv && uv pip install --python .venv/bin/python -e '.[dev]'
@@ -49,7 +53,8 @@ uv tool install --editable .          # the `aurora` command, from any folder
 ```
 
 - **The model:** `llama server -hf unsloth/Qwen3.5-9B-GGUF:Q4_K_M` downloads it once. If its path
-  differs from the default, set `model_path` (below).
+  differs from the default, set `model_path` (below). To look at the screen, it needs its vision file
+  (`mmproj*.gguf`) in the same folder.
 - **The voice:** save `kokoro-v1.0.onnx` and `voices-v1.0.bin` from the kokoro-onnx releases as
   `kokoro.onnx` and `voices.bin` in `~/.local/share/aurora/voice`. Whisper, which
   listens, downloads itself the first time.
@@ -89,11 +94,12 @@ The window is built on first start, and again whenever its source changes.
 | Tasks, reminders, ideas, artifacts | |
 
 Artifacts are documents, apps, charts, diagrams, SVG pictures and code. Apps run in a sandboxed
-frame with no network and no access to the rest of the window. Every version is kept.
+frame with no network and no access to the rest of the window. The last 30 earlier versions are kept.
 
 An approved command runs as you, with everything you could do, so read it first. The project
-folder is in Settings. Commands that delete, use `sudo`, push and the like always ask, even after
-"always".
+folder is in Settings. Risky commands (`rm -r` or `rm -f`, `sudo`, `git push` and the like) always
+ask, even after "Always allow". To take back an "Always allow", edit
+`~/.local/share/aurora/permissions.json`.
 
 The window draws at your screen's refresh rate. That takes some of the graphics card from the
 model: at 280 Hz, replies came about 10% slower than at 70 frames a second. Settings, Frame rate,
@@ -132,7 +138,8 @@ at start:
 | `context_size` | `32768` | In tokens; `0` is the model's maximum (more VRAM) |
 | `low_vram` | `false` | Keep the context in system RAM (slower) |
 | `cli_args` | `[]` | Extra `llama server` flags, e.g. `["-ngl", "99"]` |
-| `models` | `{}` | Flags for one model only, below |
+| `models` | `{}` | Names for models, and flags for one model only, below |
+| `model_dirs` | `[]` | More folders to look for models in, besides the Hugging Face and llama.cpp caches |
 | `tool_timeout` | `30` | Seconds a command may run |
 | `max_tool_steps` | `40` | Most tool steps for one message; then she stops and asks whether to carry on |
 | `memory`, `memory_budget_chars` | `true`, `1200` | Remembered facts, and the most they may add to the prompt |
@@ -153,21 +160,31 @@ args = ["-ngl", "99", "-ot", '\.ffn_.*_exps\.=CPU']   # single quotes keep the b
 
 ## How it fits together
 
+An Electron window starts a Python core and talks to it over stdin and stdout. The core runs
+`llama server` on a private socket file. [The architecture document](docs/architecture.md) covers the
+processes, messages, approvals, voice and security, and where to change what.
+
     aurora/app.py         the `aurora` command: builds and opens the window
-    window/               Electron and three.js: scene.ts (3D core), hud.ts (dials), audio.ts, main.ts
+    window/electron/      the window's main process, and its bridge to the page
+    window/ui/            the page: main.ts (interface), scene.ts (3D core), hud.ts (dials),
+                          audio.ts (sound), artifact.ts, dom.ts
     aurora/bridge.py      started by the window; messages over stdin and stdout, no port
     aurora/core.py        the chat, approvals, reminders and speech
+    aurora/engine.py      runs `llama server`, streams its replies and runs the tool rounds
+    aurora/thinking.py    separates the model's thinking from its answer
+    aurora/models.py      finds the models on this computer
+    aurora/tools.py       files and commands, with the read-only checks
+    aurora/permissions.py what you have always allowed
+    aurora/abilities/     what else Aurora can do: web, sandbox, desktop, artifacts, tasks, ideas
     aurora/voice.py       Kokoro speaks, Parakeet or Whisper writes down what you say
     aurora/qwen.py        the natural voices, in a process of their own
     aurora/listen.py      the open microphone: her name, when you are done, when you interrupt
-    aurora/abilities/     what Aurora can do: web, sandbox, desktop, artifacts, tasks
-    aurora/tools.py       files and commands, with the read-only checks and approvals
-    aurora/engine.py      runs `llama server` and streams its replies
     aurora/memory.py, chats.py, history.py, relevance.py   what it remembers
-    aurora/config.py, models.py, permissions.py, thinking.py
+    aurora/config.py      the settings file
 
-Everything it saves is in `~/.local/share/aurora`: chats, memories, tasks, ideas and artifacts are
-plain files. `docs/inspiration` has the pictures the window is modelled on.
+What it saves is in `~/.local/share/aurora`: chats, memories, tasks, ideas and artifacts are
+plain files. Settings are in `~/.config/aurora`. `docs/inspiration` has the pictures the window is
+modelled on.
 
 ## Tests
 
@@ -178,6 +195,7 @@ node tests/offline.mjs                 # the window and the artifact sandbox, no
 node tests/live.mjs a                  # voice, reminders, theories, with the real model
 node tests/live.mjs b                  # building an app, seeing the screen, crash recovery
 node tests/talk.mjs                    # her name and a conversation, on a speaker and mic of its own
+node tests/voices.mjs                  # changing the voice and the model; needs the Qwen voices
 node tests/perf.mjs                    # frame times in each state
 ```
 
