@@ -50,14 +50,24 @@ READ_ONLY = (
     "comm", "paste", "join", "cmp", "od", "strings", "md5sum", "sha1sum", "sha256sum",
     "sha512sum", "cksum", "basename", "dirname", "realpath", "readlink", "seq", "true",
     "false", "ps", "df", "free", "uptime", "uname", "hostname", "whoami", "id", "nproc",
-    "date",
+    "date", "gh",
 )
 GIT_READ = ("status", "log", "diff", "show", "blame", "branch", "rev-list", "rev-parse",
             "ls-files", "ls-tree", "shortlog", "describe", "grep", "cat-file",
             "for-each-ref", "show-ref", "merge-base", "name-rev", "check-ignore",
             "count-objects", "tag", "remote", "config", "stash", "reflog", "worktree")
+# What gh may do without asking: only what reads. Never "auth", which can print the login token,
+# nor "api", which can change anything.
+GH_READ = {
+    "issue": ("list", "view", "status"), "pr": ("list", "view", "status", "diff", "checks"),
+    "repo": ("list", "view"), "release": ("list", "view"), "run": ("list", "view"),
+    "workflow": ("list", "view"), "label": ("list",), "ruleset": ("list", "view", "check"),
+    "project": ("list", "view", "item-list", "field-list"),
+    "search": ("code", "commits", "issues", "prs", "repos"),
+}
+_GH_SHOWN = "; ".join(f"{k} {'/'.join(v)}" for k, v in GH_READ.items())
 # Commands whose words are never files they read, so they need no permission.
-_NO_FILES = {"echo", "printf", "which", "basename", "dirname", "seq"}
+_NO_FILES = {"echo", "printf", "which", "basename", "dirname", "seq", "gh"}
 
 # ---- what the model may do -----------------------------------------------------------
 MODES = ("off", "read", "all")  # the `tools` setting
@@ -88,7 +98,7 @@ SPECS = [
             "name": "run_command",
             "description": (
                 "Run a read-only command in the project folder and return its output. "
-                f"Allowed: {', '.join(READ_ONLY)} (git: {', '.join(GIT_READ)}). "
+                f"Allowed: {', '.join(READ_ONLY)} (git: {', '.join(GIT_READ)}; gh: {_GH_SHOWN}). "
                 "|, &&, ||, ; and cd work (cd src && cat a.json | jq .name), and so do "
                 "2>/dev/null, 2>&1 and < file. There is no shell: no writing with > and "
                 "no variables or $(...). Use find, fd or rg -g to match file names."
@@ -105,7 +115,7 @@ SPECS = [
 
 _RUN_ANY = (
     "Run a command in the project folder and return its output. Read-only commands "
-    f"({', '.join(READ_ONLY)}; git: {', '.join(GIT_READ)}) run at once. Anything else "
+    f"({', '.join(READ_ONLY)}; git: {', '.join(GIT_READ)}; gh: {_GH_SHOWN}) run at once. Anything else "
     "runs in a shell (bash) only after the user approves it; they may refuse or edit it, "
     "so say why you need it first. Prefer read-only commands when they are enough."
 )
@@ -443,8 +453,24 @@ def why_not_read_only(argv: list[str]) -> str | None:
             return "hostname can only show the name here"
     elif name == "git":
         return _why_not_read_only_git(args)
+    elif name == "gh":
+        return _why_not_read_only_gh(args)
     if name in ("sort", "wc", "du") and _has_long(args, "--files0-from"):
         return f"{name} --files0-from reads files that the command doesn't name"
+    return None
+
+
+def _why_not_read_only_gh(args: list[str]) -> str | None:
+    if len(args) < 2 or args[1] not in GH_READ.get(args[0], ()):
+        return f"gh {' '.join(args[:2])} is not one of: {_GH_SHOWN}"
+    rest = args[2:]
+    if _has_long(rest, "--web") or any("w" in _short_flags(a) for a in rest):
+        return "gh --web opens the browser"
+    for a in rest:  # a repository can be named with its server: only GitHub's own
+        a = re.sub(r"^(?:--repo=|-R=?)", "", a)
+        elsewhere = "://" in a and not a.startswith("https://github.com/")
+        if elsewhere or re.match(r"[\w.-]+@[\w.-]+:", a) or re.fullmatch(r"[\w.-]+/[\w.-]+/[\w.-]+", a):
+            return "gh can only read from github.com here"
     return None
 
 

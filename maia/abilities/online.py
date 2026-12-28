@@ -27,6 +27,7 @@ def prompt(on: dict[str, bool]) -> str:
     lines = []
     if on.get("github"):
         lines.append("You can read the user's GitHub. For what is open or needs attention, call github_open. "
+                     "Use the github tools rather than the gh command. "
                      "You can also change things there, only when the user asks for it. They approve each one.")
     if on.get("google"):
         lines.append("You can read the user's Gmail and Google Calendar. You can save a draft with draft_mail but "
@@ -47,7 +48,7 @@ async def github_open(a: Abilities) -> Result:
     items = await a.accounts.waiting()
     a.seen.add(*(i["url"] for i in items if i["url"].startswith("https://github.com/")))
     lines = [f"{i['kind']} {i['repo']}#{i['number']}: {_one(i['title'])} "
-             f"(by {i['by']}, updated {i['updated']}{', draft' if i['draft'] else ''}) {i['url']}" for i in items]
+             f"(by {i['by']}, opened {i['created']}, updated {i['updated']}{', draft' if i['draft'] else ''}) {i['url']}" for i in items]
     return Result(cap(OTHERS.format("GitHub") + "\n".join(lines)) if lines else "Nothing is open.",
                   f"GitHub: {count(items)}")
 
@@ -58,7 +59,7 @@ async def github_issues(a: Abilities, repo: str, state: str = "open") -> Result:
     owner, name = _repo(repo)
     r = await a.accounts.github.call("list_issues", {
         "owner": owner, "repo": name, "state": "CLOSED" if state == "closed" else "OPEN", "perPage": 50,
-        "fields": ["number", "title", "user", "labels", "updated_at"]})
+        "fields": ["number", "title", "user", "labels", "created_at", "updated_at"]})
     return Result(OTHERS.format("GitHub") + cap(_lean(r)), f"read the {state} issues of {repo}")
 
 

@@ -94,7 +94,7 @@ The window is built on first start, and again whenever its source changes.
 | Look at the screen when you ask | Remember a fact about you |
 | Tasks, reminders, ideas, artifacts | Save a mail draft or add a calendar event |
 | | Create, comment on or close an issue; open or merge a pull request; change a project board |
-| Read your GitHub, Gmail and calendar, once connected | |
+| Read your GitHub, Gmail and calendar, once connected; `gh` commands that only read | |
 
 Artifacts are documents, apps, charts, diagrams, SVG pictures and code. Apps run in a sandboxed
 frame with no network and no access to the rest of the window. The last 30 earlier versions are kept.

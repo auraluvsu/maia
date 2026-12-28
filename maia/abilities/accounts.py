@@ -191,7 +191,7 @@ class Accounts:
 
     async def waiting(self) -> list[dict]:
         """Open pull requests and issues in your repositories, or that wait for you elsewhere."""
-        fields = ["number", "title", "html_url", "user", "draft", "updated_at", "author_association", "repository_url"]
+        fields = ["number", "title", "html_url", "user", "draft", "created_at", "updated_at", "author_association", "repository_url"]
         asks = [("search_pull_requests", "is:open archived:false user:@me"),
                 ("search_pull_requests", "is:open archived:false review-requested:@me"),
                 ("search_issues", "is:open archived:false user:@me"),
@@ -219,7 +219,8 @@ class Accounts:
                         "kind": "pull request" if tool == "search_pull_requests" else "issue", "url": url,
                         "repo": "/".join(urlsplit(url).path.split("/")[1:3]), "number": i.get("number"),
                         "title": str(i.get("title") or ""), "by": (i.get("user") or {}).get("login", ""),
-                        "draft": bool(i.get("draft")), "updated": str(i.get("updated_at") or "")[:10],
+                        "draft": bool(i.get("draft")), "created": str(i.get("created_at") or "")[:10],
+                        "updated": str(i.get("updated_at") or "")[:10],
                         "yours": i.get("author_association") == "OWNER"}
         return list(items.values())
 

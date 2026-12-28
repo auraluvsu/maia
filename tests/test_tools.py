@@ -1,5 +1,6 @@
 """The model's tools: the read-only check, paths and permissions, and running things."""
 
+import shlex
 import json
 import os
 import shutil
@@ -464,3 +465,22 @@ def test_the_model_is_told_to_search_before_giving_up(root):
 
     text = system_prompt(root)
     assert "don't give up" in text and "fd -i" in text and "find" in text
+
+
+@pytest.mark.parametrize("line", [
+    "gh pr list --state open --json number,title,createdAt,url --limit 100", "gh issue list --repo me/app",
+    "gh issue view 3 -R me/app --comments", "gh pr checks 5", "gh search prs --author @me", "gh project item-list 4 --owner me",
+    "gh pr view https://github.com/me/app/pull/5", "gh issue list --search 'assignee:@me is:open'"])
+def test_gh_commands_that_read_are_allowed(line):
+    assert why_not_read_only(shlex.split(line)) is None
+
+
+@pytest.mark.parametrize("line", [
+    "gh", "gh pr", "gh pr merge 5", "gh pr close 5", "gh issue create -t x", "gh issue delete 3", "gh repo delete me/app",
+    "gh pr --repo me/app merge 5", "gh -R me/app pr list", "gh auth token", "gh auth status --show-token",
+    "gh api repos/me/app -X DELETE", "gh api user", "gh release download v1", "gh run rerun 1", "gh secret list",
+    "gh alias set x y", "gh extension install a/b", "gh project item-delete 4", "gh pr view 5 --web", "gh pr view 5 -cw",
+    "gh pr list -R evil.example/a/b", "gh pr list --repo=evil.example/a/b", "gh pr list -Revil.example/a/b",
+    "gh pr view https://evil.example/a/b/pull/1", "gh pr list -R git@evil.example:a/b", "gh repo view evil.example/a/b"])
+def test_other_gh_commands_ask(line):
+    assert why_not_read_only(shlex.split(line))
