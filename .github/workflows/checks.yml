@@ -1,0 +1,60 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+# Actions are pinned to a commit: a tag could be moved to other code.
+jobs:
+  python:
+    name: Python tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - name: Install the programs the tools use
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends bubblewrap fd-find g++-14 jq ripgrep
+          sudo ln -s "$(command -v fdfind)" /usr/local/bin/fd
+          sudo ln -sf g++-14 /usr/bin/g++  # the default is too old for C++23's <print>
+          # Ubuntu doesn't let bwrap make its sandbox otherwise.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install Maia
+        run: uv venv --python 3.14 .venv && uv pip install --python .venv/bin/python -e '.[dev]'
+      - name: Test
+        run: .venv/bin/python -m pytest -q -n auto -rs
+
+  window:
+    name: Window build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: window
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: window/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm run build
