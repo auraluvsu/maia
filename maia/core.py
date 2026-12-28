@@ -32,7 +32,7 @@ from .memory import (SUMMARY_PROMPT, AboutSource, ChatSummarySource, FactsSource
                            MemoryStore, compose_system_prompt, parse_summary)
 from .permissions import Permissions
 from .thinking import parse_reply
-from .tools import Workspace
+from .tools import Workspace, always_label, line_kinds
 
 from .listen import Ears, Listener
 from .voice import Sentences, Voice, joined, take
@@ -100,7 +100,7 @@ class Core:
                             ask=self._ask_folder, approve=self._ask_command, review=self._ask_change)
         self.ws.run_any = True
         self.ws.permissions.changed = lambda: [
-            self.emit("changed", {"what": k, "id": "", "items": self._list(k)}) for k in ("folders", "commands")]
+            self.emit("changed", {"what": k, "id": "", "items": self._list(k)}) for k in ("kinds", "folders", "commands")]
         self.ws.timeout = self.cfg.tool_timeout
         self.accounts = Accounts(data_dir / "accounts.json")
         self.can = Abilities(self.ws, accounts=self.accounts, data_dir=data_dir, memory=self.memory, confirm=self._ask_confirm,
@@ -457,15 +457,17 @@ class Core:
         return r["answer"]
 
     async def _ask_command(self, command: str, danger: str | None) -> tuple[str, str]:
-        r = await self._ask("command", "Run this command", command, danger=danger, always=not danger, editable=True)
+        r = await self._ask("command", "Run this command", command, danger=danger, editable=True,
+                            always=always_label(line_kinds(command)) or not danger)
         return r["answer"], r.get("text") or command
 
     async def _ask_change(self, path: Path, diff: str, new: bool) -> bool:
         r = await self._ask("change", f"{'Create' if new else 'Change'} {path}", diff)
         return r["answer"] == "once"
 
-    async def _ask_confirm(self, kind: str, title: str, detail: str) -> bool:
-        return (await self._ask(kind, title, detail))["answer"] == "once"
+    async def _ask_confirm(self, kind: str, title: str, detail: str, always: str = "") -> bool | str:
+        answer = (await self._ask(kind, title, detail, always=always))["answer"]
+        return "always" if answer == "always" else answer == "once"
 
     async def _look(self, picture: bytes, question: str) -> str:
         url = "data:image/jpeg;base64," + base64.b64encode(picture).decode()
@@ -601,7 +603,7 @@ class Core:
             return [{"id": c.id, "title": c.title, "updated": c.updated} for c in self.chats.all()[:60]]
         if what == "memories":
             return self.memory.all()
-        if what in ("folders", "commands"):
+        if what in ("folders", "commands", "kinds"):
             return getattr(self.ws.permissions, what)()
         if what == "artifacts":
             return self.can.artifacts.all()
@@ -623,7 +625,7 @@ class Core:
                 "workspace": str(self.ws.root), "tools": len(self.engine.tools or []),
                 "waiting": [card for card, _ in self.waiting.values()],
                 "chat": self._chat_view(), "accounts": self.accounts.view(),
-                **{k: self._list(k) for k in ("tasks", "reminders", "ideas", "artifacts", "chats", "memories", "folders", "commands")}}
+                **{k: self._list(k) for k in ("tasks", "reminders", "ideas", "artifacts", "chats", "memories", "folders", "commands", "kinds")}}
 
     def _chat_view(self) -> dict:
         return {"id": self.chat.id if self.chat else None,
@@ -728,6 +730,8 @@ class Core:
                 self.memory.forget(facts.index(id) + 1)
         elif what == "folders":
             self.ws.permissions.revoke(id)
+        elif what == "kinds":
+            self.ws.permissions.revoke_kind(id)
         elif what == "commands":
             self.ws.permissions.revoke_command(id)
         elif what in ("tasks", "reminders", "ideas", "artifacts"):

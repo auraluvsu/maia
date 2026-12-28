@@ -460,6 +460,82 @@ def why_not_read_only(argv: list[str]) -> str | None:
     return None
 
 
+# What "Always allow" can cover as a whole, whatever the words, and what the button says.
+KINDS = {"comment": "Always allow comments", "close": "Always allow closing and reopening"}
+
+
+def always_label(kinds: set[str]) -> str:
+    if len(kinds) > 1:
+        return "Always allow comments, closing and reopening"
+    return KINDS[next(iter(kinds))] if kinds else ""
+
+
+def _gh_elsewhere(name: str) -> bool:
+    """Whether a repository, issue or address names another server than GitHub's own."""
+    return bool("://" in name and not name.startswith("https://github.com/")
+                or re.match(r"[\w.-]+@[\w.-]+:", name) or re.fullmatch(r"[\w.-]+/[\w.-]+/[\w.-]+", name))
+
+
+def gh_kinds(argv: list[str]) -> set[str]:
+    """The KINDS that a gh command consists of, or none when it is, or could be, anything else.
+
+    Only options that carry plain text are known here. The others post a file (-F), delete
+    (--delete-last, --delete-branch) or open something.
+    """
+    if len(argv) < 4 or argv[0] != "gh" or argv[1] not in ("issue", "pr") or argv[2] not in ("comment", "close", "reopen"):
+        return set()
+    kinds = {"comment" if argv[2] == "comment" else "close"}
+    options = {"-R": "repo", "--repo": "repo"}
+    if argv[2] == "comment":
+        options |= {"-b": "text", "--body": "text"}
+    else:
+        options |= {"-c": "comment", "--comment": "comment"}
+        if argv[1:3] == ["issue", "close"]:
+            options |= {"-r": "text", "--reason": "text"}
+    named, given, i = 0, set(), 3
+    while i < len(argv):
+        word, value = argv[i], None
+        i += 1
+        if not word.startswith("-"):
+            named += 1
+            if _gh_elsewhere(word):
+                return set()
+            continue
+        if word.startswith("--") and "=" in word:
+            word, value = word.split("=", 1)
+        elif not word.startswith("--") and len(word) > 2:
+            word, value = word[:2], word[2:].removeprefix("=")
+        if word not in options:
+            return set()
+        if value is None:
+            if i >= len(argv):
+                return set()
+            value = argv[i]
+            i += 1
+        given.add(options[word])
+        if options[word] == "repo" and _gh_elsewhere(value):
+            return set()
+    if named != 1 or argv[2] == "comment" and "text" not in given:
+        return set()
+    return kinds | ({"comment"} if "comment" in given else set())
+
+
+def line_kinds(command: str) -> set[str]:
+    """The KINDS a whole line needs, when the rest of it only reads. Otherwise none."""
+    kinds: set[str] = set()
+    try:
+        for pipeline in split_command(command):
+            for stage in pipeline.stages:
+                argv = [w.text for w in stage.words]
+                if why_not_read_only(argv):
+                    if not (found := gh_kinds(argv)):
+                        return set()
+                    kinds |= found
+    except CommandError:
+        return set()
+    return kinds
+
+
 def _why_not_read_only_gh(args: list[str]) -> str | None:
     if len(args) < 2 or args[1] not in GH_READ.get(args[0], ()):
         return f"gh {' '.join(args[:2])} is not one of: {_GH_SHOWN}"
@@ -468,8 +544,7 @@ def _why_not_read_only_gh(args: list[str]) -> str | None:
         return "gh --web opens the browser"
     for a in rest:  # a repository can be named with its server: only GitHub's own
         a = re.sub(r"^(?:--repo=|-R=?)", "", a)
-        elsewhere = "://" in a and not a.startswith("https://github.com/")
-        if elsewhere or re.match(r"[\w.-]+@[\w.-]+:", a) or re.fullmatch(r"[\w.-]+/[\w.-]+/[\w.-]+", a):
+        if _gh_elsewhere(a):
             return "gh can only read from github.com here"
     return None
 
@@ -900,7 +975,7 @@ async def run_command(ws: Workspace, command: str, timeout: float | None = None)
         pipelines = split_command(command)
         for pipeline in pipelines:
             for stage in pipeline.stages:
-                _check_read_only([w.text for w in stage.words])
+                _check_read_only(ws, [w.text for w in stage.words])
         return await _run_read_only(ws, pipelines, short, timeout)
     except CommandError as e:
         if ws.run_any:
@@ -908,8 +983,11 @@ async def run_command(ws: Workspace, command: str, timeout: float | None = None)
         return Result(f"Error: {e}.", f"refused: {short}", ok=False)
 
 
-def _check_read_only(argv: list[str]) -> None:
+def _check_read_only(ws: Workspace, argv: list[str]) -> None:
+    """Let through what only reads, and the kinds of action that you always allow."""
     if reason := why_not_read_only(argv):
+        if ws.run_any and (kinds := gh_kinds(argv)) and kinds <= set(ws.permissions.kinds()):
+            return
         raise CommandError(f"{reason}, so it can't run in read-only mode. Read-only "
                            f"commands: {', '.join(READ_ONLY)}")
 
@@ -947,7 +1025,7 @@ async def _run_read_only(ws: Workspace, pipelines: list[Pipeline], short: str,
         data: bytes | None = None
         for stage in pipeline.stages:
             argv = [arg for w in stage.words for arg in ws.expand(w, cwd)]
-            _check_read_only(argv)
+            _check_read_only(ws, argv)
             name = argv[0]
             source = None
             if stage.stdin is not None:
@@ -1063,7 +1141,9 @@ async def run_approved(ws: Workspace, command: str, timeout: float | None = None
             "that; ask them what they would like instead.",
             f"not allowed: {_short(command)}", ok=False,
         )
-    if answer == "always" and not risky(final):
+    if answer == "always" and (kinds := line_kinds(final)):
+        ws.permissions.grant_kinds(kinds)  # every one like it, not only this line
+    elif answer == "always" and not risky(final):
         ws.permissions.grant_command(final)
     note = f"(The user changed the command to: {final})\n" if final != command else ""
     shell = shutil.which("bash") or "/bin/sh"

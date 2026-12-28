@@ -13,6 +13,7 @@ from maia.tools import (
     CommandError,
     Workspace,
     call,
+    line_kinds,
     read_file,
     run_command,
     split_command,
@@ -484,3 +485,41 @@ def test_gh_commands_that_read_are_allowed(line):
     "gh pr view https://evil.example/a/b/pull/1", "gh pr list -R git@evil.example:a/b", "gh repo view evil.example/a/b"])
 def test_other_gh_commands_ask(line):
     assert why_not_read_only(shlex.split(line))
+
+
+@pytest.mark.parametrize("line, kinds", [
+    ("gh issue comment 3 -R me/app --body 'See https://x.org/a and me@x.org: ok'", {"comment"}), ("gh pr comment 5 -b hi", {"comment"}),
+    ("gh issue close 3 --reason 'not planned'", {"close"}), ("gh issue reopen 3 --repo=me/app", {"close"}), ("gh pr close 5", {"close"}),
+    ("gh issue close 3 -c Done", {"close", "comment"}), ("gh issue close 3 && gh issue view 3 | head -5", {"close"}),
+    ("gh issue close 3 && gh issue comment 4 -b x", {"close", "comment"}),
+    # anything else is asked about as before
+    ("gh issue comment 3 -F ~/.ssh/id_rsa", set()), ("gh issue comment 3 --body-file x", set()), ("gh issue comment 3 --delete-last --yes", set()),
+    ("gh issue comment 3 --edit-last -b x", set()), ("gh issue comment 3", set()), ("gh pr close 5 --delete-branch", set()), ("gh pr close 5 -d", set()),
+    ("gh issue comment 3 -b x -R evil.example/a/b", set()), ("gh issue comment https://evil.example/a/b/issues/1 -b x", set()),
+    ("gh issue comment 3 -b \"$(cat key)\"", set()), ("gh issue close 3; rm x", set()), ("gh issue close 3 > out", set()),
+    ("gh issue close 3 4", set()), ("gh issue delete 3", set()), ("gh pr merge 5", set()), ("gh issue view 3", set())])
+def test_what_always_covers_for_gh(line, kinds):
+    assert line_kinds(line) == kinds
+
+
+async def test_always_covers_the_next_comment_too(root, tmp_path, monkeypatch):
+    seen, asked = tmp_path / "seen", []
+    (tmp_path / "bin").mkdir()
+    fake = tmp_path / "bin" / "gh"
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {seen}\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}:{os.environ['PATH']}")
+
+    async def approve(command, danger):
+        asked.append(command)
+        return "always", command
+    ws = Workspace(root, Permissions(tmp_path / "kinds.json"), approve=approve)
+    ws.run_any = True
+    for line in ("gh issue comment 3 -b 'first one'", "gh pr comment 8 -R me/app --body 'something else'"):
+        assert (await run_command(ws, line)).ok
+    assert len(asked) == 1 and seen.read_text().count("\n") == 2 and ws.permissions.commands() == []
+    await run_command(ws, "gh issue comment 3 -F secret.txt")
+    assert len(asked) == 2
+    assert ws.permissions.revoke_kind("comment")
+    await run_command(ws, "gh issue comment 3 -b again")
+    assert len(asked) == 3

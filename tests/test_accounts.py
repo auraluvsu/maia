@@ -74,8 +74,9 @@ def a(tmp_path, world):
                         accounts=acc.Accounts(tmp_path / "accounts.json", transport=world))
     made.asked, made.yes = [], True
 
-    async def confirm(*card):
+    async def confirm(*card, always=""):
         made.asked.append(card)
+        made.always = always
         return made.yes
     made.confirm = confirm
     return made
@@ -260,6 +261,23 @@ async def test_a_change_without_an_answer_may_have_worked(a, hub):
     hub.handle_async_request = lost
     r = await use(a, "github_create_pull", repo="me/app", title="x", head="a", base="b")
     assert not r.ok and "may have worked" in r.output
+
+
+async def test_one_always_covers_every_comment(a, hub):
+    a.yes = "always"
+    assert (await use(a, "github_comment", repo="me/app", number=3, body="One")).ok and "comments" in a.always
+    a.yes = False
+    assert (await use(a, "github_comment", repo="me/other", number=9, body="Another")).ok and len(a.asked) == 1
+    assert not (await use(a, "github_set_issue", repo="me/app", number=3, state="done")).ok  # a kind of its own
+    a.yes = "always"
+    for name, args, *_ in WRITES:
+        await use(a, name, **args)
+    assert sorted(a.ws.permissions.kinds()) == ["close", "comment"]  # creating and merging can't be granted
+    a.asked.clear()
+    await use(a, "github_set_issue", repo="me/app", number=3, state="open")
+    assert a.asked == []
+    await use(a, "github_merge_pull", repo="me/app", number=5)
+    assert len(a.asked) == 1 and a.always == ""
 
 
 async def test_closing_needs_an_issue(a, hub):

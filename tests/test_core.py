@@ -100,6 +100,19 @@ async def test_a_change_waits_for_approval(core):
         assert (core.ws.root / "a.txt").exists() is exists
 
 
+async def test_always_says_what_it_covers(core):
+    core.engine.script = [ToolCall("1", "run_command", '{"command": "gh issue close 3"}')]
+    await core.do_send("close it")
+    await until(lambda: events(core, "approval"))
+    card = events(core, "approval")[0]
+    assert card["always"] == "Always allow closing and reopening"
+    await core.do_answer(card["id"], "deny")
+    await core.turn
+    core.ws.permissions.grant_kinds({"close"})
+    assert (await core.do_hello())["kinds"] == ["close"]
+    assert await core.do_remove("kinds", "close") == []
+
+
 async def test_risky_commands_never_get_always(core):
     core.engine.script = [ToolCall("1", "run_command", '{"command": "rm -rf stuff"}')]
     await core.do_send("clean")

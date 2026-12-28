@@ -27,8 +27,8 @@ from .accounts import AccountError
 from . import desktop, sandbox, web
 from .store import DATA_DIR, Store
 
-# (kind, title, detail) -> True to go ahead
-Confirm = Callable[[str, str, str], Awaitable[bool]]
+# (kind, title, detail) -> True to go ahead. With always="what the button says", also "always".
+Confirm = Callable[..., Awaitable[bool | str]]
 S, I, B = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
 REGISTRY: dict[str, tuple[dict, Callable]] = {}
 

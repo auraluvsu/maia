@@ -217,6 +217,10 @@ too, so the model can react to them.
 2. **Anything else: in bash, after you approve the exact line.** You can edit it first. "Always" remembers
    that exact line, except for ones matched by `risky()`, which ask every time.
 
+For GitHub comments, and for closing and reopening, "Always" covers the kind of action instead (`KINDS`), for
+the GitHub tools and for `gh` alike. `gh_kinds` accepts plain text options only, and the line then runs
+without a shell, so `$(...)`, a file as the text, or deleting still asks.
+
 **Approvals** are futures. `Core._ask` shows a card and waits for `answer`. The kinds are `folder`,
 `command`, `change` (with a diff), `link`, `memory`, `mail`, `event` and `github`. In a conversation you can decline by voice but
 only approve with a click, because anyone in the room could say yes.
@@ -290,7 +294,7 @@ at the first message of a chat, and then stay, so the model need not read its pr
 | `~/.config/maia/jarvis.json` | The Settings view | `core.py` |
 | `~/.local/share/maia/about-me.md` | About you, in your words | You |
 | `~/.local/share/maia/memories.md` | Remembered facts | `memory.py` |
-| `~/.local/share/maia/permissions.json` | Folders and commands you always allow | `permissions.py` |
+| `~/.local/share/maia/permissions.json` | Folders, commands and kinds of action you always allow | `permissions.py` |
 | `~/.local/share/maia/chats/` | One JSON file per chat | `chats.py` |
 | `~/.local/share/maia/{tasks,reminders,ideas}.json` | Lists | `abilities/store.py` |
 | `~/.local/share/maia/artifacts/` | One JSON file each, with earlier versions | `abilities/artifacts.py` |

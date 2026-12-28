@@ -1,6 +1,6 @@
 """What Maia can do in your accounts (accounts.py): read GitHub, mail and the calendar. Each time
 you approve it she can also change something: GitHub issues, pull requests and project boards, a
-mail draft, an event. There is no "always". Offered only while the account is connected.
+mail draft, an event. Only comments, and closing and reopening, can be always allowed. Offered only while the account is connected.
 
 Everything read here was written by other people, so it is marked as data. Addresses in it are not
 added to the ones Maia may open without asking.
@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta
 
-from ..tools import Result, cap
+from ..tools import Result, always_label, cap
 from . import Abilities, B, I, S, ability, d, one_of
 from .accounts import AccountError, NoAnswer, count
 
@@ -28,7 +28,7 @@ def prompt(on: dict[str, bool]) -> str:
     if on.get("github"):
         lines.append("You can read the user's GitHub. For what is open or needs attention, call github_open. "
                      "Use the github tools rather than the gh command. "
-                     "You can also change things there, only when the user asks for it. They approve each one.")
+                     "You can also change things there, only when the user asks for it. Maia asks them when needed.")
     if on.get("google"):
         lines.append("You can read the user's Gmail and Google Calendar. You can save a draft with draft_mail but "
                      "never send mail: say that the draft is waiting in Gmail.")
@@ -109,8 +109,15 @@ async def _write(a: Abilities, tool: str, arguments: dict) -> dict:
     return r
 
 
-async def _asked(a: Abilities, title: str, *lines: str) -> bool:
-    return bool(a.confirm and await a.confirm("github", title, "\n".join(x for x in lines if x)))
+async def _asked(a: Abilities, title: str, *lines: str, kind: str = "") -> bool:
+    """Ask, unless you always allow this ``kind`` (tools.KINDS). Without one it asks every time."""
+    if kind and kind in a.ws.permissions.kinds():
+        return True
+    more = {"always": always_label({kind})} if kind else {}
+    answer = a.confirm and await a.confirm("github", title, "\n".join(x for x in lines if x), **more)
+    if kind and answer == "always":
+        a.ws.permissions.grant_kinds({kind})
+    return bool(answer)
 
 
 DECLINED = Result("Error: the user declined this on GitHub.", "declined", False)
@@ -142,7 +149,7 @@ async def github_comment(a: Abilities, repo: str, number: int, body: str) -> Res
     about = await _issue(a, repo, number)
     if not body.strip():
         raise ValueError("the comment is empty")
-    if not await _asked(a, f"Comment on {repo}#{number}", f"On: {_one(about['title'])}", f"\n{body}"):
+    if not await _asked(a, f"Comment on {repo}#{number}", f"On: {_one(about['title'])}", f"\n{body}", kind="comment"):
         return DECLINED
     r = await _write(a, "add_issue_comment", {"owner": owner, "repo": name, "issue_number": int(number), "body": body})
     return Result(f"Commented.{r.get('at', '')}", f"commented on {repo}#{number}")
@@ -158,7 +165,7 @@ async def github_set_issue(a: Abilities, repo: str, number: int, state: str) -> 
     if "/pull/" in str(about.get("html_url")):
         raise ValueError(f"#{number} is a pull request, not an issue")
     verb = "Reopen" if state == "open" else "Close"
-    if not await _asked(a, f"{verb} {repo}#{number}", _one(about["title"]), verb == "Close" and f"As: {state}"):
+    if not await _asked(a, f"{verb} {repo}#{number}", _one(about["title"]), verb == "Close" and f"As: {state}", kind="close"):
         return DECLINED
     await _write(a, "issue_write", {
         "method": "update", "owner": owner, "repo": name, "issue_number": int(number),

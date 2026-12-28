@@ -115,7 +115,8 @@ Both are off until you connect them in Settings, Accounts. Maia uses GitHub's an
 pull requests and project boards, says at start what is open, and looks every 10 minutes for what others
 opened. When you ask, she can create issues, comment, close or reopen issues, open and merge pull requests,
 create boards, put things on them, set a field such as Status, and post status updates. You approve each
-one on a card. A merge covers only the version on the card: if someone pushes after that, it fails.
+one on a card. For comments, and for closing and reopening, one "Always allow" covers them all, also when she
+uses `gh`; the rest asks every time. A merge covers only the version on the card: if someone pushes after that, it fails.
 
 `gh` itself may do more than this, such as delete things. It is Maia, not GitHub, that keeps to the list.
 
