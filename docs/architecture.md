@@ -300,7 +300,7 @@ a crash leaves the old version. A list that can't be read is moved aside as `.br
 | Model and your files | Writes only inside the project folder, each with a diff to approve |
 | Model and your shell | Read-only list, or your approval of the exact line |
 | Web pages and private data | Addresses the model made up need approval. Only ones from you, a search or a page already read open freely |
-| Web pages and local network | Every address and redirect must resolve to public IPs |
+| Web pages and local network | Every address and redirect must resolve to public IPs, and the connection goes to the IP that was checked (`PublicOnly`) |
 | Text the model reads | Pages, files and the screen are labelled as data, not instructions |
 | Other users and the model | The server's socket is in a 0700 directory |
 
@@ -359,6 +359,4 @@ care. There is no CI: run these before opening a pull request.
 - **Runs from a checkout.** `app.py` expects `window/` and `.venv/` beside the package, so it must be
   installed with `--editable`.
 - **Reminders ring only while Maia is open.** Missed ones are announced at the next start.
-- **The public-address check looks a name up separately from the request.** A site that changes its DNS
-  answer in between could get around it.
 - **`reasoning` in `config.toml` does nothing.** The Settings view decides whether the model thinks first.
