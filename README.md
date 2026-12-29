@@ -2,7 +2,9 @@
 
 **M**odular **A**utonomous **I**ntelligent **A**ssistant: a local AI in a holographic window: talk or type to it, watch it think, and let it do things.
 The model, the speech and the graphics all run on this computer. Only web searches, web pages
-and the weather go online, and Whisper once, to download itself.
+and the weather go online, and Whisper once, to download itself. So do two things you choose to use:
+[GitHub and Google accounts](#connect-your-accounts), and [`/claude`](#hand-a-job-to-claude), which sends
+code to Anthropic.
 
 It runs llama.cpp's `llama server` privately (on a socket file, not a port) with
 `unsloth/Qwen3.5-9B-GGUF` (Q4_K_M) by default, and is built and tested on Fedora + Hyprland with

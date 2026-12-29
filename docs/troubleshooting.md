@@ -121,7 +121,8 @@ grows with the context size.
 
   Gemma 4 E4B reserves 16 KiB per token of context. Qwen3.5 keeps most of its layers'
   memory a fixed size, so its context grows slowly; the weights are most of its 6 GB.
-  `8192` is plenty for chat; raise it if you paste long documents or use tools a lot.
+  `8192` is enough for chat with `/tools off`; [the tools](#what-tools-add-to-the-context) need more, and so do
+  long documents.
 - **Mixture-of-experts models** such as Qwen3.6-35B-A3B are bigger than VRAM, but only a
   few "experts" work on each token. Keep the experts in system RAM and the rest on the GPU,
   with flags for that model only (see the end of the README's [Settings](../README.md#settings)):
@@ -161,12 +162,15 @@ Tools cost no VRAM of their own: they run in Maia, on the CPU. They use context 
 
 | Use | Tokens, about |
 |---|---|
-| Describing the tools to the model (every request while on) | 600–1000 |
+| Describing the tools to the model (every request while on) | 3.2k, or 5.1k with GitHub and Google connected |
 | One `read_file` (400 lines at most) | 2–5k |
 | One command's output (capped at 12000 characters) | up to 3k |
 | A `write_file` or `edit_file`, with its diff | 0.5–3k |
 
-A few rounds of reading files fill an 8k context quickly; 32k is comfortable. When it does
+The first row was measured with Qwen3.5 9B and `/tools all`. `/tools read` offers fewer tools, and `/tools off` none.
+
+The descriptions alone take 40 to 60% of an 8k context, and a few rounds of reading files fill the
+rest; 32k is comfortable. When it does
 fill, the oldest exchanges are dropped first. A new chat starts fresh.
 
 ## 6. Choosing a quantization for Gemma 4
