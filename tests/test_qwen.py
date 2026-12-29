@@ -115,3 +115,60 @@ async def test_choosing_a_model(core, tmp_path, monkeypatch):
     assert loads[0].endswith("Big-Q4.gguf") and "--mmproj" in core.cfg.cli_args and core.can.look
     await core.do_set({"model": ""})
     assert core.cfg.model_path == own and "--mmproj" not in core.cfg.cli_args and core.can.look is None
+
+
+async def test_turning_the_voice_off(core, voice):
+    core.voice, core.settings["voice_name"] = voice, "qwen_emma"
+    voice._stt = voice._tts = object()
+    await voice.use("qwen_emma")
+    process = voice.qwen._proc
+    core.listener.wake = True
+    core.listener.set("live", "button")
+    assert not (await core.do_set({"voice_on": False}))["voice_on"]
+    assert process.returncode is not None and voice._stt is voice._tts is None
+    assert core.listener.mode == "off" and not voice.trouble
+    for request in (core.do_read("Hello there."), core.do_live(True), core.do_transcribe("")):
+        with pytest.raises(ValueError, match="voice is off"):
+            await request
+    core.settings["voice"] = True
+    core._say("Nothing.")
+    assert core.speech.empty() and await said(voice, "Hi.") == []
+    # Nothing else loads it: a reload, another voice, or waiting for her name.
+    reloads = []
+
+    async def reload(): reloads.append(1); await voice.use(core.settings["voice_name"])
+
+    core.do_reload = reload
+    await core.do_set({"voice_name": "qwen_heart", "wake": False})
+    await core.do_set({"wake": True})
+    await voice.use("qwen_heart")
+    assert not reloads and not voice.qwen.running and core.listener.mode == "off"
+
+
+@pytest.mark.parametrize("on_gpu", [True, False])
+async def test_turning_the_voice_back_on(core, voice, on_gpu):
+    core.voice, voice.on_gpu = voice, on_gpu
+    core.settings.update(voice_name="qwen_emma", wake=False)
+    reloads = []
+
+    async def reload(): reloads.append(1); await voice.use("qwen_emma")
+
+    core.do_reload = reload
+    await core.do_set({"voice_on": False})
+    await core.do_set({"voice_on": True})
+    await until(lambda: voice.ready_for("qwen_emma"))
+    assert len(reloads) == on_gpu  # the model only has to make room on the graphics card
+
+
+async def test_turning_it_off_while_it_loads_or_speaks(voice):
+    loading = asyncio.create_task(voice.use("qwen_emma"))
+    await until(lambda: voice.qwen._proc)
+    await voice.switch_off()
+    await loading
+    assert not voice.qwen.running and not voice.trouble
+    voice.off = False
+    await voice.use("qwen_emma")
+    stream = voice.stream("Something long.", "qwen_emma", 1.0)
+    await anext(stream)
+    await voice.switch_off()
+    assert len([p async for p in stream]) < 49 and not voice.trouble  # and Kokoro doesn't take over

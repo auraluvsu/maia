@@ -113,6 +113,8 @@ class Voice:
         self.qwen = qwen.Qwen()
         self.on_gpu = True  # where a Qwen voice should run
         self.trouble = ""  # why Kokoro is speaking instead of the chosen voice
+        self.off = False  # switched off: nothing is loaded, to leave the memory to others
+        self._loading = asyncio.Lock()
 
     @property
     def can_speak(self) -> bool:
@@ -145,25 +147,45 @@ class Voice:
 
     def ready_for(self, voice: str) -> bool:
         """Whether this voice can be used without loading or unloading anything."""
+        if self.off:
+            return not self.qwen.running
         kind = qwen.kind_of(voice)
         return kind == (self.qwen.kind if self.qwen.running else "") and (not kind or self.qwen.on_gpu == self.on_gpu)
 
     async def use(self, voice: str) -> None:
         """Load what this voice needs, and free what it doesn't."""
-        if self.ready_for(voice):
-            return
+        async with self._loading:
+            if self.ready_for(voice):
+                return
+            await self.qwen.stop()
+            if (kind := qwen.kind_of(voice)) and not self.off:
+                try:
+                    await self.qwen.start(kind, self.on_gpu)
+                except (qwen.QwenError, OSError) as e:
+                    if not self.off:
+                        self.trouble = f"The natural voice could not start, so Kokoro speaks: {e}"
+            if self.off:  # switched off while it was loading
+                await self.qwen.stop()
+
+    async def switch_off(self) -> None:
+        """Give back the memory of all speech models, until ``off`` is cleared."""
+        self.off = True
         await self.qwen.stop()
-        if kind := qwen.kind_of(voice):
-            try:
-                await self.qwen.start(kind, self.on_gpu)
-            except (qwen.QwenError, OSError) as e:
-                self.trouble = f"The natural voice could not start, so Kokoro speaks: {e}"
+        await asyncio.to_thread(self._forget)
+
+    def _forget(self) -> None:
+        with self._tts_lock:  # not while one is in use
+            self._tts = None
+        with self._stt_lock:
+            self._stt = None
 
     async def stop(self) -> None:
         await self.qwen.stop()
 
     async def stream(self, text: str, voice: str, speed: float) -> AsyncIterator[tuple[str, int]]:
         """Speech in one or more pieces to play without a gap (base64 of 16-bit audio, and its rate)."""
+        if self.off:
+            return
         if qwen.kind_of(voice):
             began = False
             try:
@@ -174,6 +196,8 @@ class Voice:
                             yield pcm, qwen.RATE
                     return
             except qwen.QwenError as e:
+                if self.off:
+                    return
                 self.trouble = f"The natural voice stopped, so Kokoro speaks: {e}"
                 if began:
                     return
