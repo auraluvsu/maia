@@ -357,7 +357,11 @@ Run the `npm` and `node` ones in `window/`.
 `tests/conftest.py` redirects the config, memory, permissions and chat paths, so pytest never touches
 your data. The window tests set `MAIA_DATA`, which moves everything the core saves to another folder.
 `MAIA_NO_MODEL` starts it without a model. A script of your own that builds a `Core` needs the same
-care. There is no CI: run these before opening a pull request.
+care.
+
+GitHub runs pytest, `npm run check` and the window build on every pull request and on every push to
+`master` (`.github/workflows/checks.yml`). The `node` tests need a desktop, and most need the model, so
+run those yourself before opening a pull request.
 
 ## 14. Where to change what
 
