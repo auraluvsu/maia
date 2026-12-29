@@ -39,6 +39,14 @@ it. Things that need approval still need a click, so that nobody else in the roo
 Waiting for her name keeps the microphone open. What it hears is checked on this computer and
 dropped unless it starts with her name. Settings, Answer to "Maia" turns it off.
 
+### Turn the voice off
+
+`/voice off`, or Settings, Voice on, unloads the speech models. With a natural voice on the graphics card that
+frees 2 to 3 GB of VRAM at once. The mic and conversation buttons turn red and do nothing, Maia stops listening
+for her name, and you type instead. It stays off until `/voice on`, also after a restart. A natural voice on the
+card then reloads the model, which keeps the chat. To keep the microphone but have silent replies, turn off
+Speak replies instead.
+
 **Ask / Theory / Project** above the message box: *Theory* asks Maia to test a claim, estimate how
 likely it is and save it to the idea board. *Project* turns an idea into a plan.
 
@@ -57,6 +65,7 @@ fills in, `Esc` closes. After a command and a space, the list shows what can fol
 | `/model [name\|path]` | Switch model, by name or to any `.gguf` file; `default` is the one in the config file |
 | `/reasoning [auto\|on\|off]` | Whether the model thinks first; `auto` leaves it to the model |
 | `/tools [all\|read\|off]` | `all`: also change things, when you approve. `read`: only look things up. `off`: none |
+| `/voice [on\|off]` | Turn the voice [off](#turn-the-voice-off) to free memory, or on again. Alone: switch |
 | `/system [text]` | Show or replace your own system prompt. It is added to Maia's |
 | `/about` | Write what Maia should always know about you |
 | `/memories`, `/forget <number>` | List what is remembered, forget one |
