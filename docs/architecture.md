@@ -114,6 +114,7 @@ the stream.
 | Approvals | `answer` |
 | Voice | `mic`, `live`, `transcribe`, `hush` (stop only the voice), `read` (a reply, aloud) |
 | Lists | `add_task`, `update`, `remove`, `artifact` |
+| Memory | `about` (read or write it), `suggest` (facts from this chat), `accept` (save facts) |
 | Accounts | `connect`, `disconnect` |
 | Other | `set`, `reload`, `media`, `weather` |
 
@@ -293,7 +294,7 @@ at the first message of a chat, and then stay, so the model need not read its pr
 |---|---|---|
 | `~/.config/maia/config.toml` | Model, limits and paths (optional) | You |
 | `~/.config/maia/jarvis.json` | The Settings view | `core.py` |
-| `~/.local/share/maia/about-me.md` | About you, in your words | You |
+| `~/.local/share/maia/about-me.md` | About you, in your words | You, also with `/about` |
 | `~/.local/share/maia/memories.md` | Remembered facts | `memory.py` |
 | `~/.local/share/maia/permissions.json` | Folders, commands and kinds of action you always allow | `permissions.py` |
 | `~/.local/share/maia/chats/` | One JSON file per chat | `chats.py` |
@@ -313,7 +314,7 @@ a crash leaves the old version. A list that can't be read is moved aside as `.br
 | Boundary | How it is kept |
 |---|---|
 | Page and internet | Requests other than `app:`, `artifact:`, `data:`, `blob:` and `devtools:` are cancelled, and a strict content security policy applies |
-| Page and system | Context isolation, the Electron sandbox, no Node; only `call`, `open`, `save` and `on` are exposed, and callers are checked to be `app://maia` |
+| Page and system | Context isolation, the Electron sandbox, no Node; only `call`, `open`, `save`, `quit` and `on` are exposed, and callers are checked to be `app://maia` |
 | Artifacts and page | Their own `artifact://` origin in a sandboxed frame, with no network, storage or bridge. Pictures can't run scripts |
 | Model's code and computer | `bwrap` with no home folder, network or other processes; limits on time, memory and output |
 | Model and your files | Writes only inside the project folder, each with a diff to approve |
@@ -366,6 +367,8 @@ care. There is no CI: run these before opening a pull request.
 | Add a sandbox language | `_LANGUAGES` in `abilities/sandbox.py` |
 | Allow another read-only command | `READ_ONLY` and `why_not_read_only` in `tools.py`, with tests for flags that write |
 | Make a command always ask | `_RISKY` in `tools.py` |
+| Add a `/` command | `LIST` in `main.ts`; `commands.ts` draws the list and finds the command in what is typed |
+| Let a tool work with `/tools read` | `READS` in `abilities/__init__.py` |
 | Add a request | A `do_*` method on `Core` |
 | Add an event | `self.emit(...)`, and a handler in `on` in `main.ts` |
 | Add a setting to the window | `DEFAULTS` in `core.py`, and a row in `drawView` in `main.ts` |

@@ -131,6 +131,7 @@ app.whenReady().then(() => {
     try { return { result: await call(String(method), params ?? {}) } } catch (err) { return { error: err.message } }
   })
   ipcMain.handle('open', (e, url) => { if (mine(e.senderFrame?.url) && /^https?:\/\//.test(url)) shell.openExternal(url) })
+  ipcMain.handle('quit', (e) => { if (mine(e.senderFrame?.url)) app.quit() })
   ipcMain.handle('save', async (e, name, text) => {
     if (!mine(e.senderFrame?.url)) return false
     const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('downloads'), path.basename(String(name))) })

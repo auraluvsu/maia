@@ -25,17 +25,21 @@
     <div id="stage"></div>
     <div id="view" class="panel" hidden></div>
     <div id="caption" aria-hidden="true"></div>
+    <div id="popup" class="panel" role="dialog" hidden></div>
     <div id="approvals" aria-live="assertive"></div>
     <div id="activity"><span id="mood"></span><span id="doing"></span></div>
-    <form id="composer" class="panel">
-      <div class="modes" role="radiogroup" aria-label="Kind of message"></div>
-      <div class="row">
-        <button type="button" id="mic" title="Talk: click, or hold F2" aria-label="Talk"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button>
-        <button type="button" id="live" aria-pressed="false" title="Conversation: talk back and forth (F4)" aria-label="Conversation"><svg viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg></button>
-        <div class="field"><textarea id="input" rows="1" aria-label="Message" autofocus></textarea><canvas id="wave" aria-hidden="true"></canvas></div>
-        <button id="go" aria-label="Send"><svg viewBox="0 0 24 24"><path class="send" d="M4 12h14M12 6l6 6-6 6"/><rect class="stop" x="7" y="7" width="10" height="10"/></svg></button>
-      </div>
-    </form>
+    <div id="dock">
+      <ul id="commands" role="listbox" aria-label="Commands" hidden></ul>
+      <form id="composer" class="panel">
+        <div class="modes" role="radiogroup" aria-label="Kind of message"></div>
+        <div class="row">
+          <button type="button" id="mic" title="Talk: click, or hold F2" aria-label="Talk"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button>
+          <button type="button" id="live" aria-pressed="false" title="Conversation: talk back and forth (F4)" aria-label="Conversation"><svg viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg></button>
+          <div class="field"><textarea id="input" rows="1" aria-label="Message" aria-controls="commands" aria-autocomplete="list" autofocus></textarea><canvas id="wave" aria-hidden="true"></canvas></div>
+          <button id="go" aria-label="Send"><svg viewBox="0 0 24 24"><path class="send" d="M4 12h14M12 6l6 6-6 6"/><rect class="stop" x="7" y="7" width="10" height="10"/></svg></button>
+        </div>
+      </form>
+    </div>
   </main>
   <aside id="right" class="panel">
     <h2>Conversation <span><button id="again" title="Answer again">Retry</button><button id="fresh" title="Start a new chat">New chat</button></span></h2>
