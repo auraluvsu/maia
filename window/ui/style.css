@@ -89,6 +89,7 @@ body[data-mood=listening] #wave{opacity:1}body.live[data-mood=listening] #wave{o
 #mic,#live,#go{flex:none;width:42px;height:42px;padding:9px;background:#0b3550;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)}
 #mic:hover,#live:hover,#go:hover{background:#13608d}#mic svg,#live svg,#go svg{display:block;fill:none;stroke:var(--hot);stroke-width:1.8;stroke-linecap:round}
 body[data-mood=listening]:not(.live) #mic,body.live #live{background:var(--green)}body[data-mood=listening]:not(.live) #mic svg,body.live #live svg{stroke:#02150e}
+#mic:disabled,#live:disabled{background:#5a1a1a;cursor:not-allowed}#mic:disabled svg,#live:disabled svg{stroke:var(--red)}body.voiceless .read{display:none}
 #go{background:var(--cyan)}#go:hover{background:var(--hot)}#go svg{stroke:#02121d;stroke-width:2.2}#go .stop{display:none;fill:#1c0f00;stroke:none}
 body.busy #go{background:var(--amber)}body.busy #go .stop{display:block}body.busy #go .send{display:none}
 #right{padding-right:6px}#right h2{padding-right:10px;margin-bottom:0}#right h2 button{padding:3px 9px;font-size:13px;color:var(--soft)}#right h2 button:hover{color:var(--ink);background:#0b3550}

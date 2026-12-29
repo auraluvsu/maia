@@ -100,6 +100,18 @@ function showChat(view: any) {
 }
 let written = '' // the last reply, for /copy
 let last = { box: null as HTMLElement | null, text: '' }, reading: HTMLElement | null = null
+const VOICE_OFF = 'The voice is off. Turn it on with /voice on, or in Settings.'
+/** Show whether the voice is on. While it is off, its buttons are red and do nothing. */
+function showVoice() {
+  const off = !S.settings.voice_on
+  body.classList.toggle('voiceless', off)
+  for (const [id, title] of [['#mic', 'Talk: click, or hold F2'], ['#live', 'Conversation: talk back and forth (F4)']]) {
+    const b = $<HTMLButtonElement>(id)
+    b.disabled = off
+    b.title = off ? VOICE_OFF : title
+  }
+  if (off && sound.listening) sound.finish().then(mood)
+}
 /** Give a finished reply its button, and make it the one F3 reads. */
 function readable(box: HTMLElement, text: string) {
   if (!S.canSpeak || !text.trim()) return
@@ -148,6 +160,7 @@ function grow() { input.style.height = 'auto'; input.style.height = `${Math.min(
 // ---- the / commands -----------------------------------------------------------------------------------
 const THINKING = { off: 'Answer at once', on: 'Slower, better at hard questions', auto: 'As the model prefers' } as Record<string, string>
 const TOOLS = { all: 'Look things up and, when you approve, change them', read: 'Only look things up', off: 'No tools' } as Record<string, string>
+const VOICE = { on: 'Talk and be read to. A natural voice on the graphics card reloads the model', off: 'Frees the memory of the speech models. You can still type' } as Record<string, string>
 const now = (is: boolean, text = '') => (is ? ['In use', text].filter(Boolean).join('. ') : text)
 const choices = (k: string, from: Record<string, string>) => () => Object.entries(from).map(([value, does]) => ({ value, does: now(S.settings[k] === value, does) }))
 const LIST: Command[] = [
@@ -165,6 +178,8 @@ const LIST: Command[] = [
   { name: 'model', args: '[name|path]', does: 'Switch to another model', needs: 'There is nothing to choose from.', anywhere: true, run: useModel,
     values: () => Object.entries(S.models).map(([id, label]) => ({ value: id || 'default', does: now(id === S.settings.model, id && label.startsWith(`${id}, `) ? label.slice(id.length + 2) : label), id })) },
   { name: 'tools', args: '[all|read|off]', does: 'What the model may do', needs: 'There is nothing to choose from.', values: choices('tools', TOOLS), run: (v) => choose('tools', v, TOOLS) },
+  { name: 'voice', args: '[on|off]', does: 'Turn the voice on, or off to free memory', run: voice,
+    values: () => Object.entries(VOICE).map(([value, does]) => ({ value, does: now(S.settings.voice_on === (value === 'on'), does) })) },
   { name: 'permissions', args: '[revoke <n>]', does: 'See or take back what is always allowed', run: permissions,
     values: () => allowed().map((a, i) => ({ value: `revoke ${i + 1}`, does: a.text, fill: true })) },
   { name: 'settings', also: ['config'], does: 'See and change the settings', run: () => show('settings') },
@@ -205,11 +220,17 @@ async function save(changes: any) {
   const r = await go('set', { changes })
   if (!r) return false
   S.settings = r
+  showVoice()
   if (r.model) S.models[r.model] ??= r.model // a file, given by its path
   if ('place' in changes) weather()
   scene!.calm = r.frames === 'calm'
   if (S.view === 'settings') drawView()
   return true
+}
+function voice(v: string) {
+  v = v.toLowerCase() || (S.settings.voice_on ? 'off' : 'on')
+  if (!(v in VOICE)) { notice('/voice can be on or off.', 'warn'); return false }
+  saved({ voice_on: v === 'on' }, `Voice ${v}. ${VOICE[v]}.`)
 }
 async function saved(changes: any, text: string) { const ok = await save(changes); if (ok) notice(text, '', 4000); return ok }
 function choose(k: string, v: string, from: Record<string, string>) {
@@ -333,6 +354,7 @@ sound.onQuiet = () => { say('', 1); mood() }
 let micBusy = false
 async function talk(on = !sound.listening) {
   if (micBusy || on === sound.listening) return
+  if (on && !S.settings.voice_on) { notice(VOICE_OFF, 'warn'); return }
   micBusy = true
   try {
     if (on) {
@@ -366,6 +388,7 @@ async function hear() {
 }
 sound.onLost = () => { if (ears !== 'off') setTimeout(hear, 1500) }
 async function converse(on = ears !== 'live') {
+  if (on && !S.settings.voice_on) { notice(VOICE_OFF, 'warn'); return }
   if (on && (S.mood === 'offline' || S.mood === 'booting')) return
   if (on && sound.listening) await sound.finish()
   await go('live', { on })
@@ -483,6 +506,7 @@ async function drawView() {
     const always = allowed()
     const button = (text: string, name: string, onclick: () => void) => h('button.btn', { style: 'justify-self:start', 'aria-label': name, onclick }, text)
     box.replaceChildren(top('Settings'), h('div.scroll', {},
+      row('Voice on', 'Turn it off to free the memory of the speech models. Then you can only type. Turning a natural voice back on may reload the model', toggle('voice_on')),
       row('Speak replies', S.canSpeak ? 'Read out on this computer' : 'The voice files are missing', toggle('voice')), row('Voice', 'Changing to or from a natural voice reloads the model', pick('voice_name', S.voices)),
       row('Speaking speed', s.voice_name.startsWith('qwen_') ? 'Natural voices set their own pace' : `${s.voice_speed}×`, h('input', { type: 'range', min: '0.7', max: '1.5', step: '0.01', value: String(s.voice_speed), 'aria-label': 'Speaking speed', onchange: (e: any) => save({ voice_speed: +e.target.value }) })),
       row('Voice volume', `${Math.round(s.voice_volume * 100)}%`, h('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(s.voice_volume), 'aria-label': 'Voice volume', oninput: (e: any) => sound.setVolume(+e.target.value), onchange: (e: any) => save({ voice_volume: +e.target.value }) })),
@@ -566,7 +590,7 @@ const on: Record<string, (d: any) => void> = {
     l.raw += d.text
     l.all += d.text
     drawText()
-    if (!S.settings.voice) say(l.raw.replace(/[*_`#]/g, '').split(/(?<=[.!?])\s+/).slice(-2).join(' ').slice(-170), 5000)
+    if (!S.settings.voice || !S.settings.voice_on) say(l.raw.replace(/[*_`#]/g, '').split(/(?<=[.!?])\s+/).slice(-2).join(' ').slice(-170), 5000)
   },
   writing(d) {
     thinkingOfText = true
@@ -681,6 +705,7 @@ async function start() {
     if (S.shown === 'listening') drawWave($('#wave') as HTMLCanvasElement, wave)
   })
   sound.setVolume(S.settings.voice_volume)
+  showVoice()
   showModel(d.model)
   drawModes()
   showChat(d.chat)
