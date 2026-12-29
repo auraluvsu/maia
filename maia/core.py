@@ -40,12 +40,14 @@ from .voice import Sentences, Voice, joined, take
 
 WATCH_EVERY = 600  # seconds between looks at GitHub
 SETTINGS = Path.home() / ".config" / "maia" / "jarvis.json"
-DEFAULTS = {"voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "voice_volume": 1.0, "reasoning": "off",
+DEFAULTS = {"voice_on": True, "voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "voice_volume": 1.0, "reasoning": "off",
             "workspace": str(Path.home() / "projects"), "place": "", "quality": "high",
             "frames": "screen", "wake": True, "model": "",
             "tools": "all", "system": ""}
+# voice_on: whether the speech models may be loaded at all. voice: whether replies are read aloud.
 # model: a name or a .gguf file, or "" for the config's. system: your own system prompt, or "" for the config's.
 CHOICES = {"reasoning": ("off", "on", "auto"), "tools": MODES}
+VOICE_OFF = "The voice is off. Turn it on with /voice on, or in Settings."
 PERSONA = (
     "You are Maia (Modular Autonomous Intelligent Assistant), the user's personal AI, running entirely on their own computer and "
     "shown as a holographic interface in the spirit of J.A.R.V.I.S. You are calm, precise, "
@@ -94,6 +96,7 @@ class Core:
         self.cfg.reasoning = self.settings["reasoning"]
         self._vram = vram()
         self.voice = Voice()
+        self.voice.off = not self.settings["voice_on"]
         self._own_model, self._own_args = self.cfg.model_path, list(self.cfg.cli_args)  # as configured
         eyes = self._pick_model()
         self.engine = LlamaServer(self.cfg)
@@ -193,10 +196,24 @@ class Core:
         for loop in (self._telemetry(), self._ring(), self._talk(), self._watch()):
             self.job(loop)
         await self._load()
-        if self.settings["voice"] and self.voice.can_speak:
+        if self.settings["voice"] and self.settings["voice_on"] and self.voice.can_speak:
             self.job(self._warm())
-        if self.settings["wake"]:
+        if self._waits_for_name():
             self.job(self._listen())
+
+    def _waits_for_name(self) -> bool:
+        return self.settings["wake"] and self.settings["voice_on"]
+
+    async def _voice_back(self) -> None:
+        """Load the voice again after it was switched off."""
+        if not self.voice.ready_for(self.settings["voice_name"]):
+            if self.voice.on_gpu:
+                await self.do_reload()  # the model may have taken the VRAM meanwhile
+            else:
+                await self.voice.use(self.settings["voice_name"])
+                self._voice_trouble()
+        if self.settings["voice"] and self.settings["voice_on"] and self.voice.can_speak:
+            await self._warm()
 
     async def _warm(self) -> None:
         try:  # the first sentence then comes without a wait
@@ -212,11 +229,13 @@ class Core:
         """Open the ears: to wait for the name, or (``by``) to start talking at once."""
         try:
             await asyncio.to_thread(self.ears.load)
+            if not self.settings["voice_on"]:
+                return  # switched off meanwhile
             self.job(self.voice.hear(b""))  # ready for the first words
         except Exception as e:
             self.emit("notice", {"level": "warn", "text": f"Listening is unavailable: {e}"})
             return
-        self.listener.wake = self.settings["wake"]
+        self.listener.wake = self._waits_for_name()
         if by or self.listener.mode != "live":
             self.listener.set("live" if by else "off", by)
 
@@ -446,7 +465,7 @@ class Core:
                 self._trouble("Speech", e)
 
     def _say(self, text: str) -> None:
-        if (self.settings["voice"] or self.listener.mode == "live") and self.voice.can_speak:
+        if self.settings["voice_on"] and (self.settings["voice"] or self.listener.mode == "live") and self.voice.can_speak:
             self.speech.put_nowait((self.speech_id, text))
 
     def _said(self) -> None:
@@ -786,6 +805,8 @@ class Core:
 
     async def do_read(self, text: str) -> None:
         """Read a reply aloud, whether or not replies are spoken by themselves."""
+        if not self.settings["voice_on"]:
+            raise ValueError(VOICE_OFF)
         if not self.voice.can_speak:
             raise ValueError("The voice files are missing.")
         sentences = Sentences().feed(str(text), final=True)
@@ -889,12 +910,16 @@ class Core:
         return self.can.artifacts.load(id)
 
     async def do_transcribe(self, pcm: str) -> str:
+        if not self.settings["voice_on"]:
+            raise ValueError(VOICE_OFF)
         return await self.voice.hear(base64.b64decode(pcm))
 
     async def do_mic(self, pcm: str, playing: bool = False) -> None:
         self.listener.feed(base64.b64decode(pcm), playing is True)
 
     async def do_live(self, on: bool) -> None:
+        if on and not self.settings["voice_on"]:
+            raise ValueError(VOICE_OFF)
         if on:
             await self._listen("button")
         else:
@@ -947,23 +972,33 @@ class Core:
             if not root.is_dir():
                 raise ValueError(f"{root} is not a folder")
             self.ws.root = root.resolve()
-        before = dict(self.settings)
+        before, waited = dict(self.settings), self._waits_for_name()
         self.settings.update(changes)
         write_json(self.settings_path, self.settings)
         if not self.settings["voice"] and self.listener.mode != "live":
             self._hush()
-        if self.settings["wake"] != before["wake"]:
-            self.listener.wake = self.settings["wake"]
-            if self.settings["wake"]:
+        went_off = before["voice_on"] and not self.settings["voice_on"]
+        came_back = self.settings["voice_on"] and not before["voice_on"]
+        if came_back:
+            self.voice.off = False
+        if self._waits_for_name() != waited:
+            self.listener.wake = self._waits_for_name()
+            if self.listener.wake:
                 self.job(self._listen())
             elif self.listener.mode == "wake":
                 self.listener.set("off")
+        if went_off:
+            self.listener.set("off")
+            self._hush()
+            await self.voice.switch_off()
         self.cfg.reasoning = self.settings["reasoning"]
         if self.settings["model"] != before["model"]:
             self.can.look = self._look if self._pick_model() else None
         self._use_tools()
+        if came_back:
+            self.job(self._voice_back())
         if (any(self.settings[k] != before[k] for k in ("reasoning", "model"))
-                or not self.voice.ready_for(self.settings["voice_name"]) and self.settings["voice_name"] != before["voice_name"]):
+                or not came_back and not self.voice.ready_for(self.settings["voice_name"]) and self.settings["voice_name"] != before["voice_name"]):
             self.job(self.do_reload())
         elif self.engine.ready and {"workspace", "place", "tools", "system"} & set(changes):
             self.engine.system_prompt = self._system()

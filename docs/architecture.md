@@ -267,6 +267,10 @@ On the way out, `Sentences` leaves out code blocks and Markdown, and `take` grou
 speech flows without gaps. Every item carries a `speech_id`. Raising that number is how speech is
 silenced, since anything older is dropped. If a Qwen voice fails, Kokoro takes over.
 
+`voice_on` is the switch for all of it. Off, `Voice.switch_off` ends the Qwen process and drops Kokoro and the
+transcriber, the listener closes, and requests that need speech are refused. Only the small listening models stay in
+RAM. On again, `Core._voice_back` reloads the model only if the voice goes on the graphics card.
+
 ## 9. Memory and the system prompt
 
 `Core._system` builds the prompt from these parts, in order:
