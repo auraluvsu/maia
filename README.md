@@ -26,7 +26,9 @@ To talk from anywhere, bind the second one in `hyprland.lua`, for example:
 | `F3` | Stop only her voice, or read the last reply again |
 | `Esc` | Stop the reply, end the conversation, or close what is open |
 | `Ctrl+1` to `Ctrl+6` | Core, Artifacts, Ideas, History, Memory, Settings |
-| `/` | Jump to the message box |
+| `/` | Jump to the message box. At the start of a message: list the [commands](#commands) |
+| `Ctrl+L` / `Ctrl+Y` / `Ctrl+Q` | New chat / copy the last reply / stop the reply |
+| `Ctrl+C` twice, with nothing selected | Quit |
 | `/claude` | Hand a coding job to [Claude](#hand-a-job-to-claude) |
 | `F11` | Full screen |
 
@@ -39,6 +41,32 @@ dropped unless it starts with her name. Settings, Answer to "Maia" turns it off.
 
 **Ask / Theory / Project** above the message box: *Theory* asks Maia to test a claim, estimate how
 likely it is and save it to the idea board. *Project* turns an idea into a plan.
+
+## Commands
+
+Type `/` at the start of a message for the list, or `/help` to print it. `↑` `↓` choose, `Enter` runs, `Tab` only
+fills in, `Esc` closes. After a command and a space, the list shows what can follow it: chats, models, numbers.
+
+| Command | Does |
+|---|---|
+| `/clear`, `/new` | Start a new chat |
+| `/chats`, `/sessions`, `/history` | Browse saved chats: `Enter` opens, `d` twice deletes |
+| `/resume <chat>` | Bring back a saved chat |
+| `/stop`, `/regen`, `/copy` | Stop the reply, replace it, copy it as Markdown |
+| `/reload` | Restart the model, keeping the chat |
+| `/model [name\|path]` | Switch model, by name or to any `.gguf` file; `default` is the one in the config file |
+| `/reasoning [auto\|on\|off]` | Whether the model thinks first; `auto` leaves it to the model |
+| `/tools [all\|read\|off]` | `all`: also change things, when you approve. `read`: only look things up. `off`: none |
+| `/system [text]` | Show or replace your own system prompt. It is added to Maia's |
+| `/about` | Write what Maia should always know about you |
+| `/memories`, `/forget <number>` | List what is remembered, forget one |
+| `/accept [numbers\|all]` | Alone: suggest facts from this chat to remember. With numbers: save those |
+| `/permissions [revoke <n>]` | See or take back what is always allowed |
+| `/settings`, `/config` | The settings |
+| `/claude` | Hand over a [coding job](#hand-a-job-to-claude) |
+| `/quit`, `/exit` | Quit |
+
+These settings are kept between sessions, in `jarvis.json`.
 
 ## Set up
 
@@ -183,7 +211,7 @@ at start:
 | `model_path` | the Qwen3.5 9B Q4_K_M GGUF | The model file |
 | `cli_bin` | `"llama"` | Run as `llama server` |
 | `cli_subcommand` | `"cli"` | `""` for older builds: `cli_bin = "llama-cli"` then runs `llama-server` |
-| `system_prompt` | `""` | Added to Maia's own |
+| `system_prompt` | `""` | Added to Maia's own, unless you set another with `/system` |
 | `temperature` | `0.3` | Higher made the model claim things it had not done |
 | `max_tokens` | unset | Most tokens per reply |
 | `context_size` | `32768` | In tokens; `0` is the model's maximum (more VRAM) |

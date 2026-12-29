@@ -3,8 +3,9 @@ import { Sound } from './audio'
 import { $, h, markdown, when } from './dom'
 import { drawDials, drawWave, telemetry } from './hud'
 import { showArtifact } from './artifact'
+import { Commands, type Command } from './commands'
 
-declare global { interface Window { maia: { call(m: string, p?: any): Promise<{ result?: any; error?: string }>; open(u: string): void; save(n: string, t: string): Promise<string | false>; on(f: (e: string, d: any) => void): void }; jarvis: any } }
+declare global { interface Window { maia: { call(m: string, p?: any): Promise<{ result?: any; error?: string }>; open(u: string): void; save(n: string, t: string): Promise<string | false>; quit(): void; on(f: (e: string, d: any) => void): void }; jarvis: any } }
 
 // ---- talking to the core -----------------------------------------------------------------
 async function call(method: string, params: any = {}) {
@@ -15,7 +16,7 @@ async function call(method: string, params: any = {}) {
 const go = (method: string, params: any = {}) => call(method, params).catch((e) => { notice(e.message, 'warn'); return undefined })
 
 const S = {
-  mood: 'booting' as Mood, shown: 'booting' as Mood, note: '', settings: {} as any, voices: {} as Record<string, string>, models: {} as Record<string, string>, view: '', open: '', chat: null as string | null, workspace: '', model: '', canSpeak: false,
+  mood: 'booting' as Mood, shown: 'booting' as Mood, note: '', settings: {} as any, voices: {} as Record<string, string>, models: {} as Record<string, string>, view: '', open: '', ownSystem: '', chat: null as string | null, workspace: '', model: '', canSpeak: false,
   tasks: [] as any[], reminders: [] as any[], ideas: [] as any[], artifacts: [] as any[], chats: [] as any[], memories: [] as string[], folders: [] as string[], commands: [] as string[], kinds: [] as string[], accounts: { github: false, google: false },
 }
 const body = document.body
@@ -79,6 +80,8 @@ function intro() {
 function showChat(view: any) {
   live = null
   last = { box: null, text: '' }
+  written = ''
+  suggested = []
   S.chat = view.id
   log.replaceChildren()
   if (!view.messages.length) log.append(intro())
@@ -90,10 +93,12 @@ function showChat(view: any) {
     markdown(text, m.text)
     box.append(text)
     readable(box, m.text)
+    if (m.text.trim()) written = m.text.trim()
     log.append(box)
   }
   log.scrollTop = log.scrollHeight
 }
+let written = '' // the last reply, for /copy
 let last = { box: null as HTMLElement | null, text: '' }, reading: HTMLElement | null = null
 /** Give a finished reply its button, and make it the one F3 reads. */
 function readable(box: HTMLElement, text: string) {
@@ -118,7 +123,7 @@ function drawText(force = false) {
 }
 
 const MODES = {
-  ask: { name: 'Ask', hint: 'Ask Maia anything, or type /claude to hand over a coding job', wrap: (t: string) => t },
+  ask: { name: 'Ask', hint: 'Ask Maia anything, or type / for commands', wrap: (t: string) => t },
   theory: { name: 'Theory', hint: 'State your theory, and Maia will try to break it', wrap: (t: string) => `I propose a theory. Test it properly, tell me how likely it is to be true, and save it to the idea board.\n\n${t}` },
   project: { name: 'Project', hint: 'Describe a project you have in mind', wrap: (t: string) => `I have an idea for a new project. Shape it into a plan with me: goal, smallest useful version, risks and first three steps. Save it to the idea board.\n\n${t}` },
 }
@@ -129,13 +134,190 @@ function drawModes() {
 async function send(text = input.value) {
   text = text.trim()
   if (!text) return
+  const did = commands.take(text)
+  if (did === 'keep') return
+  if (did === 'done') { if (input.value.trim() === text) { input.value = ''; grow() } return }
   const full = /^\/claude\b/i.test(text) ? text : MODES[mode].wrap(text)
   sound.hush()
   try { await call('send', { text: full }) } catch (e: any) { notice(e.message, 'warn'); return }
   if (input.value.trim() === text) { input.value = ''; grow() }
   if (mode !== 'ask') { mode = 'ask'; drawModes(); mood() }
 }
-function grow() { input.style.height = 'auto'; input.style.height = `${Math.min(180, input.scrollHeight)}px` }
+function grow() { input.style.height = 'auto'; input.style.height = `${Math.min(180, input.scrollHeight)}px`; commands.draw() }
+
+// ---- the / commands -----------------------------------------------------------------------------------
+const THINKING = { off: 'Answer at once', on: 'Slower, better at hard questions', auto: 'As the model prefers' } as Record<string, string>
+const TOOLS = { all: 'Look things up and, when you approve, change them', read: 'Only look things up', off: 'No tools' } as Record<string, string>
+const now = (is: boolean, text = '') => (is ? ['In use', text].filter(Boolean).join('. ') : text)
+const choices = (k: string, from: Record<string, string>) => () => Object.entries(from).map(([value, does]) => ({ value, does: now(S.settings[k] === value, does) }))
+const LIST: Command[] = [
+  { name: 'help', does: 'Print this list in the chat', run: help },
+  { name: 'clear', also: ['new'], does: 'Start a new chat (the last one stays saved)', key: 'Ctrl+L', run: newChat },
+  { name: 'chats', also: ['sessions', 'history'], does: 'Browse saved chats', run: () => show('chats') },
+  { name: 'resume', args: '<chat>', does: 'Bring back a saved chat', needs: 'There are no saved chats.', anywhere: true, run: resume,
+    values: () => S.chats.map((c) => ({ value: c.title, does: now(c.id === S.chat, when(c.updated)), id: c.id })) },
+  { name: 'stop', does: 'Stop the reply that is generating', key: 'Ctrl+Q', run: () => { halt() } },
+  { name: 'regen', does: 'Replace the last reply with a new one', run: async () => { if ((await go('regenerate')) === false) notice('There is no reply to replace.') } },
+  { name: 'copy', does: 'Copy the last reply as Markdown', key: 'Ctrl+Y', run: copyLast },
+  { name: 'reload', does: 'Restart the model, keeping the chat', run: () => { go('reload') } },
+  { name: 'system', args: '[text]', does: 'Show or replace the system prompt', run: (t) => { t ? saved({ system: t }, 'Your system prompt is changed.') : editSystem() } },
+  { name: 'reasoning', args: '[auto|on|off]', does: 'Whether the model thinks first', needs: 'There is nothing to choose from.', values: choices('reasoning', THINKING), run: (v) => choose('reasoning', v, THINKING) },
+  { name: 'model', args: '[name|path]', does: 'Switch to another model', needs: 'There is nothing to choose from.', anywhere: true, run: useModel,
+    values: () => Object.entries(S.models).map(([id, label]) => ({ value: id || 'default', does: now(id === S.settings.model, id && label.startsWith(`${id}, `) ? label.slice(id.length + 2) : label), id })) },
+  { name: 'tools', args: '[all|read|off]', does: 'What the model may do', needs: 'There is nothing to choose from.', values: choices('tools', TOOLS), run: (v) => choose('tools', v, TOOLS) },
+  { name: 'permissions', args: '[revoke <n>]', does: 'See or take back what is always allowed', run: permissions,
+    values: () => allowed().map((a, i) => ({ value: `revoke ${i + 1}`, does: a.text, fill: true })) },
+  { name: 'settings', also: ['config'], does: 'See and change the settings', run: () => show('settings') },
+  { name: 'memories', does: 'What Maia remembers about you', run: () => show('memory') },
+  { name: 'about', does: 'Write what Maia should always know about you', run: editAbout },
+  { name: 'forget', args: '<number>', does: 'Forget a remembered fact', needs: 'Nothing is remembered yet.', run: forget,
+    values: () => S.memories.map((m, i) => ({ value: String(i + 1), does: m, fill: true })) },
+  { name: 'accept', args: '<numbers|all>', does: 'Save facts suggested from this chat', run: accept,
+    values: () => (suggested.length ? [{ value: 'all', does: 'Save every one' }, ...suggested.map((f, i) => ({ value: String(i + 1), does: f }))] : []) },
+  { name: 'quit', also: ['exit'], does: 'Quit Maia', key: 'Ctrl+C twice', run: () => window.maia.quit() },
+  // The core does these (claude.py). "discard" can't be undone, so it is only typed out.
+  { name: 'claude', args: 'PROJECT what to do', does: 'Hand a coding job to Claude', values: () => [
+    { value: 'status', does: 'See how the jobs are going' }, { value: 'diff', does: 'See what Claude changed' },
+    { value: 'accept', does: 'Put the changes in your project, after you approve them' }, { value: 'stop', does: 'Stop the job, and keep what it did so far' },
+    { value: 'discard', does: 'Delete the work Claude did', fill: true }] },
+]
+const commands = new Commands(input, $('#commands'), LIST, (text) => notice(text, 'warn'), () => send())
+
+function help() {
+  $('.intro')?.remove()
+  // A note: only on the screen, not part of the chat.
+  log.append(h('div.msg.note', {}, ...LIST.map((c) => h('button', { onclick: () => { input.value = `/${c.name}${c.args ? ' ' : ''}`; grow(); input.focus() } },
+    h('b', {}, [c.name, ...(c.also ?? [])].map((n) => `/${n}`).join(', '), c.args && h('i', {}, ` ${c.args}`)), h('span', {}, c.does, c.key && ` (${c.key})`)))))
+  log.scrollTop = log.scrollHeight
+}
+async function newChat() { const v = await go('new_chat'); if (v) { showChat(v); show('') } input.focus() }
+async function openChat(id: string) { const v = await go('open_chat', { id }); if (v) { showChat(v); show('') } }
+function resume(title: string, id?: string) {
+  const wanted = title.toLowerCase()
+  const chat = S.chats.find((c) => c.id === (id ?? title)) ?? S.chats.find((c) => c.title.toLowerCase() === wanted) ?? S.chats.find((c) => c.title.toLowerCase().includes(wanted))
+  if (!chat) { notice(`No saved chat is called “${title}”.`, 'warn'); return false }
+  openChat(chat.id)
+}
+function copyLast() { written ? navigator.clipboard.writeText(written).then(() => notice('Copied the last reply.', '', 2000), () => notice('That could not be copied.', 'warn')) : notice('There is no reply to copy yet.') }
+
+/** Change settings, here and in the core. */
+async function save(changes: any) {
+  const r = await go('set', { changes })
+  if (!r) return false
+  S.settings = r
+  if (r.model) S.models[r.model] ??= r.model // a file, given by its path
+  if ('place' in changes) weather()
+  scene!.calm = r.frames === 'calm'
+  if (S.view === 'settings') drawView()
+  return true
+}
+async function saved(changes: any, text: string) { const ok = await save(changes); if (ok) notice(text, '', 4000); return ok }
+function choose(k: string, v: string, from: Record<string, string>) {
+  v = v.toLowerCase()
+  if (!(v in from)) { notice(`/${k} can be ${Object.keys(from).join(', ')}.`, 'warn'); return false }
+  saved({ [k]: v }, `${k === 'tools' ? 'Tools' : 'Thinking first'}: ${v}. ${from[v]}.`)
+}
+function useModel(name: string, id?: string) {
+  const wanted = name.toLowerCase()
+  const model = id ?? (wanted === 'default' ? '' : Object.keys(S.models).find((m) => m.toLowerCase() === wanted) ?? name)
+  if (model === S.settings.model) { notice('That model is already in use.'); return }
+  saved({ model }, `Switching to ${model || 'the model in your config file'}.`)
+}
+
+type Allowed = { what: 'folders' | 'commands' | 'kinds'; id: string; text: string }
+const allowed = (): Allowed[] => [
+  ...S.folders.map((id) => ({ what: 'folders' as const, id, text: `Read ${id}` })), ...S.commands.map((id) => ({ what: 'commands' as const, id, text: `Run ${id}` })),
+  ...S.kinds.map((id) => ({ what: 'kinds' as const, id, text: KINDS[id] ?? id }))]
+function permissions(arg: string) {
+  if (!arg) {
+    const draw = () => {
+      const all = allowed()
+      popup('Always allowed', h('div.scroll', {}, ...(all.length ? all.map((a, i) => h('div.rowitem', {}, h('span', {}, `${i + 1}. ${a.text}`), h('button.btn', { 'aria-label': `Revoke ${a.text}`, onclick: async () => { await take(a); draw() } }, 'Revoke')))
+        : [h('p.empty', {}, 'Nothing. What you answer “Always allow” to is listed here.')])))
+    }
+    return draw()
+  }
+  const n = /^revoke\s+(\d+)$/i.exec(arg)?.[1], one = n && allowed()[+n - 1]
+  if (!one) { notice(n ? `There is no number ${n} in /permissions.` : 'Use /permissions, or /permissions revoke and a number.', 'warn'); return false }
+  take(one).then((ok) => ok && notice(`No longer always allowed: ${one.text}`))
+}
+async function take(a: Allowed) { const items = await go('remove', { what: a.what, id: a.id }); set(a.what, items); return !!items }
+
+function forget(arg: string) {
+  const fact = /^\d+$/.test(arg) && S.memories[+arg - 1]
+  if (!fact) { notice(`There is no fact number ${arg}. /memories lists them.`, 'warn'); return false }
+  go('remove', { what: 'memories', id: fact }).then((items) => { if (items) { set('memories', items); notice(`Forgotten: ${fact}`) } })
+}
+let suggested: string[] = []
+async function keep(facts: string[]) {
+  const items = await go('accept', { facts })
+  if (!items) return
+  set('memories', items)
+  suggested = suggested.filter((f) => !facts.includes(f))
+  notice(`Remembered ${facts.length === 1 ? facts[0] : `${facts.length} facts`}`)
+}
+function accept(arg: string) {
+  if (!arg) { suggest(); return }
+  if (!suggested.length) { notice('Nothing is suggested yet. /accept on its own reads this chat for facts.', 'warn'); return false }
+  const words = arg.toLowerCase().split(/[\s,]+/).filter(Boolean)
+  const facts = words[0] === 'all' && words.length === 1 ? [...suggested] : [...new Set(words)].map((w) => (/^\d+$/.test(w) ? suggested[+w - 1] : undefined))
+  if (facts.some((f) => !f)) { notice(`Use numbers from 1 to ${suggested.length}, or all.`, 'warn'); return false }
+  keep(facts as string[])
+}
+async function suggest() {
+  const chat = S.chat
+  if (!suggested.length) {
+    const box = popup('Worth remembering?', h('p.empty', {}, 'Reading this chat for lasting facts about you…'))
+    const facts = await go('suggest')
+    if (chat === S.chat && facts) suggested = facts
+    if (!box.isConnected) return // closed meanwhile
+    if (!facts) return closePopup()
+  }
+  if (!suggested.length) { popup('Worth remembering?', h('p.empty', {}, 'Nothing new in this chat.')); return }
+  const rows = suggested.map((f, i) => ({ f, box: h('input', { type: 'checkbox', checked: true }) as HTMLInputElement, i }))
+  popup('Worth remembering?', h('div.scroll', {}, ...rows.map((r) => h('label.rowitem', {}, r.box, h('span', {}, `${r.i + 1}. ${r.f}`)))),
+    h('button.btn.main', { onclick: () => { const facts = rows.filter((r) => r.box.checked).map((r) => r.f); closePopup(); if (facts.length) keep(facts) } }, 'Remember these'))
+}
+
+// ---- small windows inside the app -----------------------------------------------------------------------
+let unsaved = () => false
+/** Open one, in place of any that is open. Returns its content. */
+function popup(title: string, content: HTMLElement, ...buttons: HTMLElement[]) {
+  unsaved = () => false
+  body.classList.remove('status') // in a narrow window it would cover this
+  drawTabs()
+  $('#popup').replaceChildren(h('h2', {}, title), content, h('div.buttons', {}, ...buttons, h('button.btn', { onclick: () => closePopup(true) }, 'Close')))
+  $('#popup').setAttribute('aria-label', title)
+  $('#popup').hidden = false
+  ;($('#popup textarea') ?? $('#popup .btn')).focus()
+  return content
+}
+function closePopup(ask = false) {
+  if (ask && unsaved() && !confirm('Close without saving what you wrote?')) return
+  unsaved = () => false
+  $('#popup').hidden = true
+  $('#popup').replaceChildren()
+  input.focus()
+}
+function edit(title: string, note: string, text: string, hint: string, done: (text: string) => Promise<boolean>, ...more: HTMLElement[]) {
+  const box = h('textarea', { value: text, placeholder: hint, 'aria-label': title }) as HTMLTextAreaElement
+  const finish = async () => { if (await done(box.value.trim())) closePopup() }
+  box.addEventListener('keydown', (e) => { if (e.ctrlKey && (e.key === 's' || e.key === 'Enter')) { e.preventDefault(); finish() } })
+  popup(title, h('div.edit', {}, h('p.empty', {}, note), box), h('button.btn.main', { title: 'Ctrl+S', onclick: finish }, 'Save'), ...more)
+  unsaved = () => box.value !== text
+  box.setSelectionRange(text.length, text.length)
+}
+function editSystem() {
+  const mine = S.settings.system
+  edit('System prompt', `Added to Maia's own instructions. ${mine || !S.ownSystem ? 'Leave it empty to add nothing' + (S.ownSystem ? ' but what is in your config file.' : '.') : 'This is the one in your config file.'}`, mine || S.ownSystem, 'For example: Answer in British English.',
+    (t) => saved({ system: t === S.ownSystem ? '' : t }, 'Your system prompt is changed.'))
+}
+async function editAbout() {
+  const text = await go('about')
+  if (text === undefined) return
+  edit('About you', 'What Maia should always know about you, in your own words. Markdown is fine.', text, 'My name, what I work on, how I like my answers…',
+    async (t) => { const ok = (await go('about', { text: t })) !== undefined; if (ok) notice('Saved. Maia knows it from now on.', '', 4000); return ok })
+}
 
 let capTimer = 0
 function say(text: string, hold = 0) {
@@ -234,10 +416,27 @@ function show(view: string, open = '') {
   S.view = view
   S.open = open
   if (scene) scene.dim = !!view
-  if (view) caption.classList.remove('on')
+  if (view) { caption.classList.remove('on'); body.classList.remove('status') }
   drawTabs()
   drawView()
+  if (view === 'chats') chatRow(0)
 }
+
+// History by keyboard: the arrows move, Enter opens, d twice deletes.
+const chatRows = () => [...document.querySelectorAll<HTMLElement>('#view .rowitem > button:first-child')]
+function chatRow(i: number) { const rows = chatRows(); rows[Math.max(0, Math.min(i, rows.length - 1))]?.focus() }
+$('#view').addEventListener('keydown', async (e) => {
+  if (S.view !== 'chats' || e.ctrlKey || e.altKey || e.metaKey) return
+  const i = chatRows().indexOf(document.activeElement as HTMLElement), sure = $('#view .sure')
+  sure?.classList.remove('sure')
+  if (i < 0) return
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); chatRow(i + (e.key === 'ArrowDown' ? 1 : -1)) }
+  if (e.key !== 'd' || e.repeat) return
+  const row = chatRows()[i].parentElement!
+  if (sure !== row) { row.classList.add('sure'); return }
+  const items = await go('remove', { what: 'chats', id: S.chats[i].id })
+  if (items && S.view === 'chats') { set('chats', items); chatRow(i) }
+})
 
 function top(title: string, ...buttons: (HTMLElement | false)[]) {
   return h('h2', {}, title, h('span', {}, ...buttons, h('button.btn', { onclick: () => (S.open ? show(S.view) : show('')) }, S.open ? 'Back' : 'Close')))
@@ -272,29 +471,32 @@ async function drawView() {
     box.replaceChildren(top('Theories and projects'), h('div.scroll.cards', {}, ...(S.ideas.length ? [...S.ideas].reverse().map((i) => h('div.card', { tabIndex: 0, role: 'button', onclick: () => show('ideas', i.id), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && show('ideas', i.id) }, h('b', {}, i.title), h(`span.tag.${i.kind}`, {}, i.kind), ' ', h(`span.tag.${i.status}`, {}, i.status), h('p', {}, i.summary),
       i.confidence != null && h('div.meter', { title: `${i.confidence}% likely` }, h('i', { style: `width:${i.confidence}%` })), drop('ideas', i.id, i.title))) : [h('p.empty', {}, 'Choose Theory or Project above the message box, then describe your idea.')])))
   } else if (S.view === 'chats') {
-    box.replaceChildren(top('History'), h('div.scroll', {}, ...(S.chats.length ? S.chats.map((c) => h('div.rowitem', {}, h('button', { onclick: async () => { const v = await go('open_chat', { id: c.id }); if (v) { showChat(v); show('') } } }, c.title), h('small.tag', {}, c.id === S.chat ? 'open' : when(c.updated)), drop('chats', c.id, c.title))) : [h('p.empty', {}, 'No saved chats.')])))
+    box.replaceChildren(top('History', S.chats.length > 0 && h('small', {}, 'Enter opens, d twice deletes')), h('div.scroll', {}, ...(S.chats.length ? S.chats.map((c) => h('div.rowitem', {}, h('button', { onclick: () => openChat(c.id) }, c.title), h('small.tag', {}, c.id === S.chat ? 'open' : when(c.updated)), drop('chats', c.id, c.title))) : [h('p.empty', {}, 'No saved chats.')])))
   } else if (S.view === 'memory') {
-    box.replaceChildren(top('What Maia remembers about you'), h('div.scroll', {}, ...(S.memories.length ? S.memories.map((m) => h('div.rowitem', {}, h('span', {}, m), drop('memories', m, m))) : [h('p.empty', {}, 'Nothing yet. Say “remember that…” and approve it.')])))
+    box.replaceChildren(top('What Maia remembers about you'), h('div.scroll', {}, ...(S.memories.length ? S.memories.map((m, i) => h('div.rowitem', {}, h('span', {}, `${i + 1}. ${m}`), drop('memories', m, m))) : [h('p.empty', {}, 'Nothing yet. Say “remember that…” and approve it.')])))
   } else {
     const s = S.settings
-    const save = async (c: any) => { const r = await go('set', { changes: c }); if (r) S.settings = r; if ('place' in c) weather(); scene!.calm = S.settings.frames === 'calm'; drawView() }
     const toggle = (k: string) => h('button.switch', { role: 'switch', 'aria-checked': String(s[k]), 'aria-label': k, onclick: () => save({ [k]: !s[k] }) })
     const row = (name: string, note: string, el: HTMLElement) => h('div.setting', {}, h('div', {}, name, h('small', {}, note)), el)
     const pick = (k: string, from: Record<string, string>) => { const el = h('select', { 'aria-label': k, onchange: (e: any) => save({ [k]: e.target.value }) }, ...Object.entries(from).map(([v, t]) => h('option', { value: v }, t))) as HTMLSelectElement; el.value = s[k]; return el }
     const text = (k: string, hint: string) => h('input', { value: s[k], placeholder: hint, 'aria-label': k, onchange: (e: any) => save({ [k]: e.target.value.trim() }) })
-    const allowed = (what: 'folders' | 'commands', verb: string) => S[what].map((x) => h('div.rowitem', {}, h('span', {}, `${verb} ${x}`), drop(what, x, x, 'Stop allowing')))
+    const always = allowed()
+    const button = (text: string, name: string, onclick: () => void) => h('button.btn', { style: 'justify-self:start', 'aria-label': name, onclick }, text)
     box.replaceChildren(top('Settings'), h('div.scroll', {},
       row('Speak replies', S.canSpeak ? 'Read out on this computer' : 'The voice files are missing', toggle('voice')), row('Voice', 'Changing to or from a natural voice reloads the model', pick('voice_name', S.voices)),
       row('Speaking speed', s.voice_name.startsWith('qwen_') ? 'Natural voices set their own pace' : `${s.voice_speed}×`, h('input', { type: 'range', min: '0.7', max: '1.5', step: '0.01', value: String(s.voice_speed), 'aria-label': 'Speaking speed', onchange: (e: any) => save({ voice_speed: +e.target.value }) })),
       row('Voice volume', `${Math.round(s.voice_volume * 100)}%`, h('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(s.voice_volume), 'aria-label': 'Voice volume', oninput: (e: any) => sound.setVolume(+e.target.value), onchange: (e: any) => save({ voice_volume: +e.target.value }) })),
       row('Answer to “Maia”', 'Keeps the microphone open. What it hears stays on this computer, and is dropped unless you say her name first.', toggle('wake')),
-      row('Think before answering', 'Slower, better at hard questions. Reloads the model.', toggle('thinking')),
+      row('Think before answering', 'Slower, better at hard questions. Reloads the model.', pick('reasoning', { off: 'Off', on: 'On', auto: 'As the model prefers' })),
+      row('Tools', 'What Maia may do. Changes still wait for your approval', pick('tools', { all: 'Look things up and change them', read: 'Only look things up', off: 'None' })),
+      row('System prompt', S.settings.system || S.ownSystem ? 'You added your own instructions' : 'Add your own instructions', button('Edit', 'Edit the system prompt', editSystem)),
+      row('About you', 'What Maia should always know', button('Edit', 'Edit about you', editAbout)),
       row('Project folder', 'Where files can be read freely, and changed when you approve', text('workspace', '')), row('Your town', 'For the weather panel', text('place', 'Not set')),
       row('Frame rate', 'Matching the screen is smoothest; saving power makes replies about 10% faster', pick('frames', { screen: 'Match the screen', calm: 'Save power' })),
       row('Graphics', 'Takes effect the next time you open Maia', pick('quality', { high: 'High', light: 'Light' })),
       row('Model', 'Changing it reloads, and she keeps the thread of the chat', pick('model', S.models)), row('Reload', S.model, h('button.btn', { style: 'justify-self:start', onclick: () => go('reload') }, 'Reload')),
       h('h3', {}, 'Accounts'), ...accounts(row),
-      h('h3', {}, 'Always allowed'), ...allowed('folders', 'Read'), ...allowed('commands', 'Run'), ...S.kinds.map((k) => { const name = KINDS[k] ?? k; return h('div.rowitem', {}, h('span', {}, name), drop('kinds', k, name, 'Stop allowing')) }), !S.folders.length && !S.commands.length && !S.kinds.length && h('p.empty', {}, 'Nothing. What you answer “Always allow” to is listed here.')))
+      h('h3', {}, 'Always allowed'), ...always.map((a) => h('div.rowitem', {}, h('span', {}, a.text), drop(a.what, a.id, a.what === 'kinds' ? a.text : a.id, 'Stop allowing'))), !always.length && h('p.empty', {}, 'Nothing. What you answer “Always allow” to is listed here.')))
   }
 }
 // Kept outside the view, which is drawn again on every change.
@@ -351,8 +553,8 @@ const on: Record<string, (d: any) => void> = {
     mood()
   },
   telemetry(d) { telemetry(d); media(d.playing) },
-  sent(d) { live = null; $('.intro')?.remove(); if (!d.again) log.append(h('div.msg.user', {}, d.text)); else log.lastElementChild?.classList.contains('user') || log.lastElementChild?.remove(); log.scrollTop = log.scrollHeight },
-  taken_back() { live = null; while (log.lastElementChild) { const mine = log.lastElementChild.classList.contains('user'); log.lastElementChild.remove(); if (mine) break } },
+  sent(d) { live = null; suggested = []; $('.intro')?.remove(); if (!d.again) log.append(h('div.msg.user', {}, d.text)); else { const old = [...log.children].filter((x) => !x.classList.contains('note')).at(-1); if (!old?.classList.contains('user')) old?.remove() }; log.scrollTop = log.scrollHeight },
+  taken_back() { live = null; written = ''; while (log.lastElementChild) { const mine = log.lastElementChild.classList.contains('user'); log.lastElementChild.remove(); if (mine) break } },
   thought(d) {
     const l = reply()
     if (!l.thought) { l.thought = h('details.step.thought', {}, h('summary', {}, 'Thinking'), h('pre')); l.box.append(l.thought) }
@@ -395,7 +597,7 @@ const on: Record<string, (d: any) => void> = {
     drawText(true)
     if (d.error) keepEnd(() => reply().box.append(h('p.fail', {}, `That failed: ${d.error}`)))
     else if (live && d.tps) keepEnd(() => live!.box.append(h('div.stats', {}, `${d.seconds} s, ${d.tokens} tokens at ${d.tps}/s`)))
-    if (live) { const { box, all } = live; reading = box; keepEnd(() => readable(box, all)) }
+    if (live) { const { box, all } = live; if (all.trim()) written = all.trim(); reading = box; keepEnd(() => readable(box, all)) }
     live = null
   },
   model(d) { showModel(d.name); if (S.view === 'settings') drawView() },
@@ -427,14 +629,30 @@ window.maia.on((e, d) => on[e]?.(d))
 // ---- input ----------------------------------------------------------------------------------------------------------
 const halt = () => { sound.hush(); go('stop') }
 $('#composer').addEventListener('submit', (e) => { e.preventDefault(); if (body.classList.contains('busy') && !input.value.trim()) halt(); else send() })
-input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send() } })
+input.addEventListener('keydown', (e) => { if (commands.key(e)) return; if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send() } })
+input.addEventListener('blur', () => commands.close())
+input.addEventListener('focus', () => commands.draw())
 input.addEventListener('input', () => { grow(); if (sound.speaking) quiet() })
 $('#mic').addEventListener('click', () => talk())
 $('#live').addEventListener('click', () => converse())
-$('#fresh').addEventListener('click', async () => { const v = await go('new_chat'); if (v) showChat(v); input.focus() })
+$('#fresh').addEventListener('click', newChat)
 $('#again').addEventListener('click', () => go('regenerate'))
 $('#tasks form').addEventListener('submit', async (e) => { e.preventDefault(); const i = $<HTMLInputElement>('#tasks input'); if (i.value.trim()) { set('tasks', await go('add_task', { title: i.value.trim() })); i.value = '' } })
+let leaving = 0
 addEventListener('keydown', (e) => {
+  if (!$('#popup').hidden && e.key === 'Escape') return closePopup(true)
+  if (e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && !e.repeat) {
+    const k = e.key.toLowerCase(), popped = !$('#popup').hidden
+    if (k === 'l' && !popped) { e.preventDefault(); newChat() }
+    if (k === 'q') { e.preventDefault(); halt() }
+    if (k === 'y' && !popped) { e.preventDefault(); copyLast() }
+    // With something selected, Ctrl+C copies as everywhere. Otherwise it quits, the second time.
+    const field = document.activeElement as HTMLTextAreaElement
+    if (k === 'c' && !popped && !getSelection()?.toString() && !(field?.selectionEnd > field?.selectionStart)) {
+      if (performance.now() - leaving < 2000 && leaving) window.maia.quit()
+      else { leaving = performance.now(); notice('Press Ctrl+C again to quit.', '', 2000) }
+    }
+  }
   if (e.key === 'F2' && !e.repeat) talk(true)
   if (e.key === 'F3' && !e.repeat) { e.preventDefault(); if (sound.speaking) quiet(); else if (last.box) read(last.box, last.text) }
   if (e.key === 'F4' && !e.repeat) converse()
@@ -453,7 +671,7 @@ setInterval(weather, 20 * 60_000)
 // ---- start --------------------------------------------------------------------------------------------------------------
 async function start() {
   const d = await call('hello')
-  Object.assign(S, { accounts: d.accounts, settings: d.settings, voices: d.voices, models: d.models, canSpeak: d.can_speak, workspace: d.workspace, model: d.model, tasks: d.tasks, reminders: d.reminders, ideas: d.ideas, artifacts: d.artifacts, chats: d.chats, memories: d.memories, folders: d.folders, kinds: d.kinds, commands: d.commands })
+  Object.assign(S, { accounts: d.accounts, ownSystem: d.own_system, settings: d.settings, voices: d.voices, models: d.models, canSpeak: d.can_speak, workspace: d.workspace, model: d.model, tasks: d.tasks, reminders: d.reminders, ideas: d.ideas, artifacts: d.artifacts, chats: d.chats, memories: d.memories, folders: d.folders, kinds: d.kinds, commands: d.commands })
   scene = new Scene($('#scene') as HTMLCanvasElement, $('#stage'), S.settings.quality === 'high')
   scene.calm = S.settings.frames === 'calm'
   scene.onFrame.push((dt) => {

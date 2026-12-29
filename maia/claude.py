@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .abilities.store import Store
 
+# The window lists these too: LIST in window/ui/main.ts.
 WORDS = ("accept", "diff", "discard", "status", "stop")
 HELP = (
     "**`/claude PROJECT what to do`** hands a job to Claude, in a separate copy of the project. "

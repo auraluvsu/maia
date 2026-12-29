@@ -29,20 +29,23 @@ from .chats import Chat, ChatStore
 from .claude import HELP, WORDS, Claude, ClaudeError, command
 from .config import load_config
 from .engine import EngineError, LlamaServer, ToolCall, ToolDone
-from .memory import (SUMMARY_PROMPT, AboutSource, ChatSummarySource, FactsSource,
-                           MemoryStore, compose_system_prompt, parse_summary)
+from .memory import (MAX_SUGGESTIONS, SUGGEST_PROMPT, SUMMARY_PROMPT, AboutSource, ChatSummarySource, FactsSource,
+                           MemoryStore, compose_system_prompt, parse_suggestions, parse_summary)
 from .permissions import Permissions
 from .thinking import parse_reply
-from .tools import Workspace, always_label, line_kinds
+from .tools import MODES, Workspace, always_label, line_kinds
 
 from .listen import Ears, Listener
 from .voice import Sentences, Voice, joined, take
 
 WATCH_EVERY = 600  # seconds between looks at GitHub
 SETTINGS = Path.home() / ".config" / "maia" / "jarvis.json"
-DEFAULTS = {"voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "voice_volume": 1.0, "thinking": False,
+DEFAULTS = {"voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "voice_volume": 1.0, "reasoning": "off",
             "workspace": str(Path.home() / "projects"), "place": "", "quality": "high",
-            "frames": "screen", "wake": True, "model": ""}  # model: a name, or "" for the config's
+            "frames": "screen", "wake": True, "model": "",
+            "tools": "all", "system": ""}
+# model: a name or a .gguf file, or "" for the config's. system: your own system prompt, or "" for the config's.
+CHOICES = {"reasoning": ("off", "on", "auto"), "tools": MODES}
 PERSONA = (
     "You are Maia (Modular Autonomous Intelligent Assistant), the user's personal AI, running entirely on their own computer and "
     "shown as a holographic interface in the spirit of J.A.R.V.I.S. You are calm, precise, "
@@ -79,14 +82,16 @@ class Core:
         self.settings = dict(DEFAULTS)
         try:
             saved = json.loads(settings_path.read_text())
-            self.settings.update({k: v for k, v in saved.items()
-                                  if k in DEFAULTS and type(v) is type(DEFAULTS[k])})
+            if isinstance(saved.get("thinking"), bool):  # its name until December 2026
+                saved.setdefault("reasoning", "on" if saved["thinking"] else "off")
+            self.settings.update({k: v for k, v in saved.items() if k in DEFAULTS and type(v) is type(DEFAULTS[k])
+                                  and v in CHOICES.get(k, (v,))})
         except (OSError, ValueError, AttributeError):
             pass
         self.cfg = dataclasses.replace(config or load_config())
         if self.cfg.temperature is None:
             self.cfg.temperature = TEMPERATURE
-        self.cfg.reasoning = "on" if self.settings["thinking"] else "off"
+        self.cfg.reasoning = self.settings["reasoning"]
         self._vram = vram()
         self.voice = Voice()
         self._own_model, self._own_args = self.cfg.model_path, list(self.cfg.cli_args)  # as configured
@@ -99,7 +104,6 @@ class Core:
         root = Path(self.settings["workspace"]).expanduser()
         self.ws = Workspace(root if root.is_dir() else Path.home(), Permissions(self.cfg.permissions_path),
                             ask=self._ask_folder, approve=self._ask_command, review=self._ask_change)
-        self.ws.run_any = True
         self.ws.permissions.changed = lambda: [
             self.emit("changed", {"what": k, "id": "", "items": self._list(k)}) for k in ("kinds", "folders", "commands")]
         self.ws.timeout = self.cfg.tool_timeout
@@ -109,7 +113,7 @@ class Core:
                              changed=lambda what, item: self.emit("changed", {
                                  "what": what, "id": item.get("id", ""), "items": self._list(what)}))
         self.claude = Claude(data_dir, lambda: self.ws.root)
-        self.engine.tools = self.can.specs()
+        self._use_tools()
         self.engine.tool_runner = lambda call: self.can.call(call.name, call.arguments)
         self._more_until = 0.0  # what you say before then, and before she speaks, continues your message
         self.spoken: deque = deque(maxlen=6)  # her latest words, to recognise them in the microphone
@@ -135,7 +139,19 @@ class Core:
 
     def _models(self) -> dict[str, models.Model]:
         dirs = [*models.default_dirs(), *(Path(d).expanduser() for d in self.cfg.model_dirs)]
-        return {m.name: m for m in models.catalog(self.cfg.models, dirs)}
+        found = {m.name: m for m in models.catalog(self.cfg.models, dirs)}
+        if (name := self.settings["model"]) not in found and self._is_model_file(name):
+            found[name] = models.Model(name, name)
+        return found
+
+    @staticmethod
+    def _is_model_file(name: str) -> bool:
+        return name.endswith(".gguf") and Path(name).expanduser().is_file()
+
+    def _use_tools(self) -> None:
+        self.can.mode = self.settings["tools"]
+        self.ws.run_any = self.can.mode == "all"
+        self.engine.tools = self.can.specs()
 
     def _pick_model(self) -> bool:
         """Point the engine at the chosen model. Returns whether it can see pictures."""
@@ -300,14 +316,15 @@ class Core:
             if self.cfg.chat_summaries:
                 sources.append(ChatSummarySource(self.chats.all, lambda: self.chat.id if self.chat else None,
                                                  self.cfg.summary_budget_chars))
-        base = compose_system_prompt(f"{PERSONA}\n\n{self.cfg.system_prompt}".strip(), sources,
+        base = compose_system_prompt(f"{PERSONA}\n\n{self.settings['system'] or self.cfg.system_prompt}".strip(), sources,
                                      self.cfg.memory_budget_chars)
         place = f"\nThe user's usual place for weather is {self.settings['place']}." if self.settings["place"] else ""
         claude = ("\nFor coding work bigger than a small edit, suggest that the user types /claude, the project's name and "
                   "the job: Claude, a stronger model online, then does it. You can't start it yourself.") if self.claude.available else ""
         now = datetime.now()
         self._day = now.date()
-        return (f"{base}\n\n{abilities_prompt(self.ws.root)}{online.prompt(self.accounts.view())}{place}{claude}\n"
+        accounts = online.prompt(self.accounts.view()) if self.can.mode == "all" else ""
+        return (f"{base}\n\n{abilities_prompt(self.ws.root, self.can.mode)}{accounts}{place}{claude}\n"
                 f"Today is {now:%A %d %B %Y}. For the time of day, call get_time.")
 
     # ---- background -------------------------------------------------------------------------
@@ -512,7 +529,7 @@ class Core:
                 used = used or not isinstance(piece, str)
                 raw += piece if isinstance(piece, str) else ""
                 yield piece
-            if used or not CLAIM.search(parse_reply(raw).answer[:400]):
+            if used or self.can.mode == "off" or not CLAIM.search(parse_reply(raw).answer[:400]):
                 return
             stream = self.engine.ask(NUDGE)
             async for piece in stream:
@@ -709,7 +726,7 @@ class Core:
                            **{n: f"{n}, {models.size_label(m.path)}" for n, m in self._models().items()}},
                 "can_speak": self.voice.can_speak, "model": Path(self.cfg.model_path).stem,
                 "workspace": str(self.ws.root), "tools": len(self.engine.tools or []),
-                "waiting": [card for card, _ in self.waiting.values()],
+                "own_system": self.cfg.system_prompt, "waiting": [card for card, _ in self.waiting.values()],
                 "chat": self._chat_view(), "accounts": self.accounts.view(),
                 **{k: self._list(k) for k in ("tasks", "reminders", "ideas", "artifacts", "chats", "memories", "folders", "commands", "kinds")}}
 
@@ -846,6 +863,28 @@ class Core:
         getattr(self.can, what).update(id, **fields)
         return self._list(what)
 
+    async def do_about(self, text: str | None = None) -> str:
+        """What you wrote about yourself; with ``text``, that instead."""
+        about = AboutSource(self.cfg.about_path)
+        if text is not None:
+            about.write(str(text))
+            if self.engine.ready:
+                self.engine.system_prompt = self._system()
+        return about.read()
+
+    async def do_suggest(self) -> list[str]:
+        """Facts from this chat that may be worth remembering. Nothing is saved."""
+        if not any(role == "user" for role, _ in self.turns):
+            raise ValueError("There is nothing in this chat yet to remember.")
+        text = history.format_turns(self.turns)[-8000:]
+        raw = await self.engine.oneshot(SUGGEST_PROMPT.format(chat=text, limit=MAX_SUGGESTIONS))
+        return parse_suggestions(raw, self.memory.all())
+
+    async def do_accept(self, facts: list[str]) -> list[str]:
+        for fact in facts:
+            self.memory.add(str(fact))
+        return self._list("memories")
+
     async def do_artifact(self, id: str) -> dict:
         return self.can.artifacts.load(id)
 
@@ -893,9 +932,11 @@ class Core:
                 changes[k] = v = float(v)
             if k not in DEFAULTS or type(v) is not type(DEFAULTS[k]):
                 raise ValueError(f"bad setting: {k}")
+            if v not in CHOICES.get(k, (v,)):
+                raise ValueError(f"{k} can be {', '.join(CHOICES[k])}")
         if "voice_name" in changes and changes["voice_name"] not in self.voice.choices():
             raise ValueError("no such voice")
-        if changes.get("model") and changes["model"] not in self._models():
+        if changes.get("model") and changes["model"] not in self._models() and not self._is_model_file(changes["model"]):
             raise ValueError("no such model")
         if "voice_speed" in changes:
             changes["voice_speed"] = max(0.6, min(1.6, changes["voice_speed"]))
@@ -917,13 +958,13 @@ class Core:
                 self.job(self._listen())
             elif self.listener.mode == "wake":
                 self.listener.set("off")
-        self.cfg.reasoning = "on" if self.settings["thinking"] else "off"
+        self.cfg.reasoning = self.settings["reasoning"]
         if self.settings["model"] != before["model"]:
             self.can.look = self._look if self._pick_model() else None
-            self.engine.tools = self.can.specs()
-        if (any(self.settings[k] != before[k] for k in ("thinking", "model"))
+        self._use_tools()
+        if (any(self.settings[k] != before[k] for k in ("reasoning", "model"))
                 or not self.voice.ready_for(self.settings["voice_name"]) and self.settings["voice_name"] != before["voice_name"]):
             self.job(self.do_reload())
-        elif self.engine.ready and {"workspace", "place"} & set(changes):
+        elif self.engine.ready and {"workspace", "place", "tools", "system"} & set(changes):
             self.engine.system_prompt = self._system()
         return self.settings

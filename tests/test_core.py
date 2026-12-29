@@ -430,3 +430,84 @@ async def test_reading_a_reply_again(core, monkeypatch):
     with pytest.raises(ValueError, match="nothing to read"):
         await core.do_read("```\ncode\n```")
     assert (await core.do_set({"voice_volume": 7}))["voice_volume"] == 1.0
+
+
+# ---- what the / commands use -----------------------------------------------------------------------------
+async def test_tools_can_be_limited(core):
+    names = lambda: {s["function"]["name"] for s in core.engine.tools}
+    await core.do_set({"tools": "read"})
+    assert {"read_file", "run_command", "web_search"} <= names()
+    assert not names() & {"write_file", "edit_file", "add_task", "open_app", "remember", "media"}
+    for name, args in (("add_task", '{"title": "x"}'), ("write_file", '{"path": "a", "content": "b"}')):
+        assert not (await core.engine.tool_runner(ToolCall("1", name, args))).ok
+    assert not core.can.tasks.all() and not core.waiting and not list(core.ws.root.iterdir())
+    refused = await core.engine.tool_runner(ToolCall("1", "run_command", '{"command": "touch a"}'))
+    assert not refused.ok and not core.waiting and not list(core.ws.root.iterdir())
+    assert "/tools all" in core.engine.system_prompt
+    await core.do_set({"tools": "off"})
+    assert not core.engine.tools and "turned your tools off" in core.engine.system_prompt
+    assert not (await core.engine.tool_runner(ToolCall("1", "read_file", '{"path": "a"}'))).ok
+    await core.do_set({"tools": "all"})
+    assert {"write_file", "add_task"} <= names()
+    with pytest.raises(ValueError):
+        await core.do_set({"tools": "some"})
+
+
+async def test_every_tool_is_sorted_into_reading_or_not():
+    from maia.abilities import READS, REGISTRY
+    assert READS <= set(REGISTRY)
+
+
+async def test_your_own_system_prompt(core):
+    core.cfg.system_prompt = "From the file."
+    assert "From the file." in core._system()
+    await core.do_set({"system": "Talk like a pirate."})
+    assert "Talk like a pirate." in core.engine.system_prompt and "From the file." not in core.engine.system_prompt
+    await core.do_set({"system": ""})
+    assert "From the file." in core.engine.system_prompt
+
+
+async def test_about_me_is_written_and_used(core, tmp_path):
+    assert await core.do_about() == ""
+    assert await core.do_about("  I keep bees.\n") == "I keep bees."
+    assert (tmp_path / "a.md").read_text() == "I keep bees.\n" and "I keep bees." in core.engine.system_prompt
+    (tmp_path / "real.md").write_text("old")
+    (tmp_path / "a.md").unlink()
+    (tmp_path / "a.md").symlink_to(tmp_path / "real.md")
+    await core.do_about("new")
+    assert (tmp_path / "a.md").is_symlink() and (tmp_path / "real.md").read_text() == "new\n"
+
+
+async def test_facts_are_suggested_and_only_saved_when_accepted(core):
+    with pytest.raises(ValueError):
+        await core.do_suggest()
+    core.turns = [("user", "I use Fedora"), ("assistant", "Nice.")]
+    core.memory.add("Has a cat")
+    asked = []
+
+    async def oneshot(system, *_):
+        asked.append(system)
+        return "Here:\n- Uses Fedora\n- has a cat\n- none\n- Uses Fedora"
+    core.engine.oneshot = oneshot
+    assert await core.do_suggest() == ["Uses Fedora"] and "I use Fedora" in asked[0]
+    assert core.memory.all() == ["Has a cat"]
+    assert await core.do_accept(["Uses Fedora"]) == ["Has a cat", "Uses Fedora"]
+
+
+async def test_thinking_became_three_choices(core, tmp_path):
+    import json
+    path = tmp_path / "old.json"
+    path.write_text(json.dumps({"thinking": True, "tools": "nonsense"}))
+    c = Core(lambda e, d: None, data_dir=tmp_path / "d2", settings_path=path, config=core.cfg)
+    assert c.settings["reasoning"] == "on" == c.cfg.reasoning and c.settings["tools"] == "all"
+    await core.do_set({"reasoning": "auto"})
+    assert core.cfg.reasoning == "auto"
+
+
+async def test_a_model_can_be_a_file(core, tmp_path):
+    file = tmp_path / "other.gguf"
+    with pytest.raises(ValueError):
+        await core.do_set({"model": str(file)})
+    file.write_text("x")
+    await core.do_set({"model": str(file)})
+    assert core.cfg.model_path == str(file) and str(file) in (await core.do_hello())["models"]
