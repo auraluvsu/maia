@@ -116,13 +116,13 @@ the stream.
 | Lists | `add_task`, `update`, `remove`, `artifact` |
 | Memory | `about` (read or write it), `suggest` (facts from this chat), `accept` (save facts), `learned` (answer a fact she found, or undo it), `pin` |
 | Accounts | `connect`, `disconnect` |
-| Other | `set`, `reload`, `media`, `weather`, `briefing` |
+| Other | `set`, `reload`, `media`, `weather`, `briefing`, `focus`, `held` (tell what is held) |
 
 **Events** are handled by the `on` table in `main.ts`:
 
 | Group | Events |
 |---|---|
-| State | `state`, `model`, `telemetry`, `notice`, `changed`, `reminder`, `learned` |
+| State | `state`, `model`, `telemetry`, `notice`, `changed`, `reminder`, `learned`, `focus` |
 | A reply | `sent`, `thought`, `text`, `writing`, `tool`, `tool_done`, `turn_done`, `taken_back` |
 | Approvals | `approval`, `approval_done` |
 | Voice | `audio`, `hush`, `listen`, `duck`, `hearing` |
@@ -267,11 +267,16 @@ Each is a loop in `core.py`; the work is in `nudges.py` and `abilities/watch.py`
 | `_meet` | 2 min | Asks the calendar what starts within 10 minutes, and ranks what Maia knows against it by BM25 |
 | `_builds` | 5 s | Lists the processes. A known build program in the project folder that is gone after 30 s or more is told |
 | `_window_done` | 10 s | Compares pictures of the window you asked about, and has the model look once nothing new shows for 30 s |
+| `_release` | 10 s | Tells what was held, once you are no longer deep in work |
 | `_branches` | 15 s | Compares the watched branches' tips, here and on the remotes as last fetched |
 
 - **Any window can be seen without going there:** `grim -T` takes a window's `stableId` from `hyprctl clients -j`, in about 35 ms, on whatever
   workspace it is. A terminal on a hidden workspace was up to date; browsers may not be.
 - **A watched window counts as still when it only shows pictures from before**, so a blinking cursor is no news.
+- **Holding back:** `Focus` (`focus.py`) follows Hyprland's event socket (`.socket2.sock`), so the window in front isn't polled. While `active`,
+  `_nudge` puts what isn't `urgent` in `held.json`, which survives a restart. New things to say should go through `_nudge`. Failures and
+  approvals then also send a desktop notification (`_reach`), as Maia's window is likely behind another.
+- **Talking to Maia doesn't end focus**, or one question would bring everything up.
 - **The briefing is written without tools**, as a side job (`oneshot`), because mail and issues are other people's
   text. What it was made from goes into the conversation marked as information, so you can ask on.
 - **`Core._between`** puts it in the chat only when no reply is being written. `/claude` reports use it too.
@@ -370,6 +375,7 @@ facts were merged; the misses keep a repeat, or let a vaguer fact replace a full
 | `~/.local/share/maia/chats/` | One JSON file per chat | `chats.py` |
 | `~/.local/share/maia/{tasks,reminders,ideas}.json` | Lists | `abilities/store.py` |
 | `~/.local/share/maia/nudges.json` | The last briefing and the meetings already told | `nudges.py` |
+| `~/.local/share/maia/held.json` | What waits until you are done working | `core.py` |
 | `~/.local/share/maia/branches.json` | Watched git branches | `abilities/watch.py` |
 | `~/.local/share/maia/artifacts/` | One JSON file each, with earlier versions | `abilities/artifacts.py` |
 | `~/.local/share/maia/claude.json`, `claude/` | Open `/claude` jobs, and their git worktrees | `claude.py` |
@@ -463,5 +469,6 @@ run those yourself before opening a pull request.
   installed with `--editable`.
 - **Reminders ring only while Maia is open.** Missed ones are announced at the next start. The briefing, meetings, builds
   and branches also need Maia open.
+- **Focus needs Hyprland**, and knows apps, not what you do in them: a terminal left in front counts as work until you lock the screen.
 - **How a build ended is unknown.** Only its parent process gets the exit code.
 - **`reasoning` in `config.toml` does nothing.** The Settings view decides whether the model thinks first.

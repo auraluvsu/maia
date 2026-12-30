@@ -64,6 +64,7 @@ fills in, `Esc` closes. After a command and a space, the list shows what can fol
 | `/resume <chat>` | Bring back a saved chat |
 | `/stop`, `/regen`, `/copy` | Stop the reply, replace it, copy it as Markdown |
 | `/briefing` | [What matters today](#what-she-brings-up-herself), now |
+| `/focus [on\|auto\|off]` | Hold back [what can wait](#while-you-are-deep-in-work) from now on, after 30 minutes of work, or never |
 | `/reload` | Restart the model, keeping the chat |
 | `/model [name\|path]` | Switch model, by name or to any `.gguf` file; `default` is the one in the config file |
 | `/reasoning [auto\|on\|off]` | Whether the model thinks first; `auto` leaves it to the model |
@@ -173,6 +174,19 @@ only while Maia is open.
   so what others push shows after you do.
 
 The first three can be turned off in Settings. For a window or a branch, ask her to stop.
+
+### While you are deep in work
+
+After 30 minutes in your work apps, only **approvals, failures and the end of builds** (and of a window you asked her to
+watch) interrupt you. Everything else is held: reminders and timers, meetings, GitHub, branches, the briefing and `/claude` jobs that went
+well. Looking something up elsewhere for under 2 minutes doesn't end it. A longer break or locking the screen does, and
+then you get it all in one message, with the times.
+
+**So a reminder or a meeting can come too late.** `/focus off` before something that can't be missed. "Focus, 3 held" above
+the message box shows what is held when you click it.
+
+`/focus on` holds things back at once, until `/focus auto` or `/focus off`. Which apps count as work is in Settings: terminals
+and editors at first.
 
 ## Hand a job to Claude
 
@@ -327,6 +341,7 @@ processes, messages, approvals, voice and security, and where to change what.
     maia/voice.py       Kokoro speaks, Parakeet or Whisper writes down what you say
     maia/qwen.py        the natural voices, in a process of their own
     maia/listen.py      the open microphone: her name, when you are done, when you interrupt
+    maia/focus.py       whether you are deep in work
     maia/nudges.py      the daily briefing, and notes before a meeting
     maia/memory.py, chats.py, history.py, relevance.py, embed.py   what it remembers
     maia/config.py      the settings file
