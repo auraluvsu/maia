@@ -192,9 +192,10 @@ llama.cpp caches and in `model_dirs`.
 
 ## 7. Tools and approvals
 
-The model sees up to 47 tools: 4 for files and commands (`tools.py`) and 43 abilities
+The model sees up to 48 tools: 4 for files and commands (`tools.py`) and 44 abilities
 (`abilities/__init__.py`). An ability is hidden when it can't work: `run_code` without `bwrap`,
-`look_at_screen` without the model's vision file, and the 17 for accounts until you connect one.
+`look_at_screen` without the model's vision file, and the 17 for accounts until you connect one. Those 17 then load
+[in groups](#tool-groups).
 
 `@ability` registers a function with its JSON schema. `Abilities.call` checks the arguments, runs it, and
 returns a `Result`: `output` for the model, `summary` for the chat, and `ok`. Errors become results
@@ -235,6 +236,22 @@ keeps read only, and over one with just the five tools that change something, us
 merge names the commit that was on the card. Google's
 permissions allow a draft but not sending. What is read is marked as data, and addresses in mail still ask
 before they are opened.
+
+### Tool groups
+
+`GROUPS` in `online.py` has three: `github`, `mail` and `calendar`. `Abilities.load_for` loads a group when a message has
+one of its words, and the model can call `more_tools` for the rest. `Core` then gives the engine the new list, which it looks up
+before every request, so that a group loaded in the middle of a turn can be used in that turn.
+
+Measured with Qwen3.6 35B-A3B on an 8 GB card:
+
+- All definitions (46 then) are 5111 tokens, 29 without the accounts are 3220.
+- A changed list is read again from the start, with the chat: 2 to 6 s in a new chat, 10 s with 6000 tokens of chat. So groups
+  are only ever added, until a new chat.
+- Of 14 requests, 10 loaded the right group by a word, or needed none. For the others the model called `more_tools` three times out of four.
+- **Definitions given in a message don't work.** llama.cpp only lets the model call what is declared: 0 of 12 were right, and it reached
+  for shell commands instead. Through a declared `use_tool(name, arguments)` it was 9 of 12, against 12 of 12 declared.
+- The desktop and ideas tools always stay: they are short (900 tokens), and "skip this song" should not wait.
 
 `Core._watch` looks at GitHub every 10 minutes and shows what others opened.
 
@@ -308,9 +325,15 @@ at the first message after midnight.
 An opened or reloaded chat is given back as a transcript after the prompt (`history.py`), newest messages
 first, up to `history_budget_chars`. A chat is summarised when you start a new one.
 
-When the facts don't all fit, `relevance.py` ranks them by BM25 against what the chat is about: what you
-said in it or, before that, the summaries of recent chats. Ties go to the newest. They are chosen once more
-at the first message of a chat, and then stay, so the model need not read its prompt again.
+When the facts don't all fit, `relevance.py` ranks them against what the chat is about: what you
+said in it or, before that, the summaries of recent chats. Ties go to the newest. Summaries of past chats that are
+close enough to it (`CLOSE` in `memory.py`) go before newer ones. Both are chosen once more at the first message of a chat,
+and then stay, so the model need not read its prompt again.
+
+The ranking is by meaning: `embed.py` runs bge-small-en-v1.5 at 8 bits with onnxruntime on the CPU, 2 ms for a question. Shared
+words (BM25) add a little, for names it doesn't know. With 25 made-up facts and 20 questions about them, the right fact
+came first 16 times, against 5 with words alone. The model is loaded, and the first time downloaded, after the language
+model. Until then, or if that fails, words alone decide.
 
 ## 10. What is stored where
 
@@ -327,6 +350,7 @@ at the first message of a chat, and then stay, so the model need not read its pr
 | `~/.local/share/maia/branches.json` | Watched git branches | `abilities/watch.py` |
 | `~/.local/share/maia/artifacts/` | One JSON file each, with earlier versions | `abilities/artifacts.py` |
 | `~/.local/share/maia/claude.json`, `claude/` | Open `/claude` jobs, and their git worktrees | `claude.py` |
+| `~/.local/share/maia/embed/` | The embedding model | `embed.py`, which downloads it |
 | `~/.local/share/maia/voice/` | Speech and listening models | You; Whisper downloads itself |
 
 Maia was called Aurora until December 2026. `move_old_folders` (`config.py`) renames the old `aurora`
@@ -398,6 +422,7 @@ run those yourself before opening a pull request.
 | Allow another read-only command | `READ_ONLY` and `why_not_read_only` in `tools.py`, with tests for flags that write |
 | Make a command always ask | `_RISKY` in `tools.py` |
 | Add a `/` command | `LIST` in `main.ts`; `commands.ts` draws the list and finds the command in what is typed |
+| Load a tool only when needed | `GROUPS` in `abilities/online.py` |
 | Let a tool work with `/tools read` | `READS` in `abilities/__init__.py` |
 | Add a request | A `do_*` method on `Core` |
 | Add an event | `self.emit(...)`, and a handler in `on` in `main.ts` |
