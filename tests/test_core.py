@@ -533,3 +533,27 @@ async def test_a_model_can_be_a_file(core, tmp_path):
     file.write_text("x")
     await core.do_set({"model": str(file)})
     assert core.cfg.model_path == str(file) and str(file) in (await core.do_hello())["models"]
+
+
+# ---- the active window -------------------------------------------------------------------------------------
+async def test_the_model_is_told_of_a_window_once(core, monkeypatch):
+    import maia.core
+    window = ['Alacritty, "nvim core.py", workspace 3']
+
+    async def active(): return window[0]
+    monkeypatch.setattr(maia.core.desktop, "active_window", active)
+    core.engine.script = ["Fine."]
+
+    async def told(text):
+        await core.do_send(text)
+        await core.turn
+        return "window in front" in core.engine.asked[-1]
+    assert await told("fix this") and "nvim core.py" in core.engine.asked[-1]
+    assert not await told("thanks")  # it is the same one
+    window[0] = 'firefox, "News", workspace 1'
+    assert await told("and this?")
+    assert [t for r, t in core.turns if r == "user"] == ["fix this", "thanks", "and this?"]  # neither shown nor saved
+    await core.do_new_chat()
+    assert await told("hello")
+    window[0] = None
+    assert not await told("and now?")

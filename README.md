@@ -140,6 +140,10 @@ The window is built on first start, and again whenever its source changes.
 Artifacts are documents, apps, charts, diagrams, SVG pictures and code. Apps run in a sandboxed
 frame with no network and no access to the rest of the window. The last 30 earlier versions are kept.
 
+She always knows which window you used last, by its app and title, so "what's wrong in this file?" works when an editor shows
+the file's name. That stays on this computer. It isn't shown or saved in the chat, though a reply can repeat it, and she
+isn't told while the screen is locked.
+
 An approved command runs as you, with everything you could do, so read it first. The project
 folder is in Settings. Risky commands (`rm -r` or `rm -f`, `sudo`, `git push` and the like) always
 ask, even after "Always allow". To take back an "Always allow", remove it at the end of Settings.

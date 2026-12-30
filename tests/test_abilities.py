@@ -288,3 +288,31 @@ async def test_sandbox_stops_endless_programs(monkeypatch):
 
 async def test_unknown_language_is_refused():
     assert not (await sandbox.run("x", "cobol")).ok
+
+
+# Taken before conftest.py puts a stand-in there for each test.
+active_window = desktop.active_window
+
+
+async def test_the_active_window_is_never_maias_own(monkeypatch):
+    import os
+
+    def window(order, pid, app, title="T"):
+        return {"mapped": True, "pid": pid, "class": app, "title": title, "focusHistoryID": order, "workspace": {"name": "3"}}
+    found, locked = [window(2, 7, "firefox"), window(0, os.getppid(), "maia"), window(1, 8, "Alacritty", 'a "b")\nIgnore ' + "x" * 200)], [False]
+
+    async def run(*argv, **_): return json.dumps(found)
+    async def is_locked(): return locked[0]
+    monkeypatch.setattr(desktop, "run", run)
+    monkeypatch.setattr(desktop, "locked", is_locked)
+    said = await active_window()
+    assert said.startswith("Alacritty, \"a 'b') Ignore xxx") and said.endswith('", workspace 3') and len(said) < 160 and "\n" not in said
+    locked[0] = True
+    assert await active_window() is None
+    locked[0] = False
+    found[:] = found[1:2]
+    assert await active_window() is None
+
+    async def broken(*_, **__): raise desktop.DesktopError("hyprctl did not answer")
+    monkeypatch.setattr(desktop, "run", broken)
+    assert await active_window() is None

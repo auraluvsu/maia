@@ -4,7 +4,7 @@
 
 | Order | PR | Idea | Size | Needs |
 |---|---|---|---|---|
-| 1 | [Knowing the active window](#1-knowing-the-active-window-idea-2) | 2 | Small | |
+| 1 | [Knowing the active window](#1-knowing-the-active-window-idea-2) (built) | 2 | Small | |
 | 2 | [Memory that keeps itself up to date](#2-memory-that-keeps-itself-up-to-date-idea-5) | 5 | Large | #81 |
 | 3 | [Looking at any window or workspace](#3-looking-at-any-window-or-workspace-idea-4) | 4 | Small | |
 | 4 | [Focus guard](#4-focus-guard-idea-4) | 4 | Medium | #80, PR 1 |
