@@ -524,6 +524,7 @@ async function drawView() {
       row('Project folder', 'Where files can be read freely, and changed when you approve', text('workspace', '')), row('Your town', 'For the weather panel', text('place', 'Not set')),
       row('Daily briefing', 'When it is due. If you are away then, it waits until you are back. Leave it empty for none', text('briefing', 'None')),
       row('Prepare for meetings', 'Ten minutes before one, collect what Maia knows about it. Needs your calendar', toggle('prepare')),
+      row('Watch builds', 'Say when a build or test run of over 30 seconds in the project folder has ended, in any terminal', toggle('builds')),
       row('Frame rate', 'Matching the screen is smoothest; saving power makes replies about 10% faster', pick('frames', { screen: 'Match the screen', calm: 'Save power' })),
       row('Graphics', 'Takes effect the next time you open Maia', pick('quality', { high: 'High', light: 'Light' })),
       row('Model', 'Changing it reloads, and she keeps the thread of the chat', pick('model', S.models)), row('Reload', S.model, h('button.btn', { style: 'justify-self:start', onclick: () => go('reload') }, 'Reload')),
