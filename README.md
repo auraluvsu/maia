@@ -7,7 +7,7 @@ and the weather go online, and Whisper once, to download itself. So do two thing
 code to Anthropic.
 
 It runs llama.cpp's `llama server` privately (on a socket file, not a port) with
-`unsloth/Qwen3.5-9B-GGUF` (Q4_K_M) by default, and is built and tested on Fedora + Hyprland with
+`unsloth/Qwen3.6-35B-A3B-GGUF` (Q4_K_M) by default, and is built and tested on Fedora + Hyprland with
 an 8 GB GPU. Something not working, slow, or out of memory? See
 [troubleshooting](docs/troubleshooting.md). To see how it works inside, read the
 [architecture](docs/architecture.md).
@@ -93,7 +93,7 @@ npm --prefix window install && node window/node_modules/electron/install.js
 uv tool install --editable .          # the `maia` command, from any folder
 ```
 
-- **The model:** `llama server -hf unsloth/Qwen3.5-9B-GGUF:Q4_K_M` downloads it once. If its path
+- **The model:** `llama server -hf unsloth/Qwen3.6-35B-A3B-GGUF:Q4_K_M` downloads it once. If its path
   differs from the default, set `model_path` (below). To look at the screen, it needs its vision file
   (`mmproj*.gguf`) in the same folder.
 - **The voice:** save `kokoro-v1.0.onnx` and `voices-v1.0.bin` from the kokoro-onnx releases as
