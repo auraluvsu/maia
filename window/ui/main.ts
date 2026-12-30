@@ -681,7 +681,10 @@ const on: Record<string, (d: any) => void> = {
     else for (const r of found) notice(`Remembered: ${r.fact}`, '', 10000, ['Undo', () => go('learned', { id: r.id, answer: 'undo' })])
   },
   reminder(d) { notice(`${d.late ? 'Missed: ' : ''}${d.text}`, 'ring', 0) },
-  notice(d) { notice(d.text, d.level, d.stay ? 0 : undefined) },
+  notice(d) {
+    const act = (a: { url?: string; project?: string }) => (a.url ? window.maia.open(a.url) : go('open_project', { name: a.project }))
+    notice(d.text, d.level, d.stay ? 0 : undefined, ...(d.actions ?? []).map((a: any): [string, () => void] => [a.name, () => act(a)]))
+  },
   focus(d) { showFocus(d) },
   talk() { talk() },
   listen(d) {
