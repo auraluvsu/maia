@@ -6,11 +6,14 @@ No UI and no loops here. ``Core`` decides when, and shows and says what comes ba
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import re
 from collections.abc import Awaitable
+from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .abilities import Abilities, online, web
 from .abilities.accounts import AccountError, count
@@ -67,6 +70,23 @@ class Log:
 def clock(text: str) -> time | None:
     """ "9:00" as a time; None for "" (never). Raises ValueError for anything else."""
     return datetime.strptime(text, "%H:%M").time() if text else None
+
+
+@dataclass(frozen=True)
+class Briefing:
+    """One that is written, and perhaps not given yet."""
+
+    facts: str  # '' when there is nothing to say
+    text: str  # '' when the model gave no answer
+    whole: bool  # whether every source could be read
+    made: datetime
+
+    def fresh(self, now: datetime) -> bool:
+        return self.made.date() == now.date() and now - self.made < FRESH
+
+
+EARLY = timedelta(minutes=10)  # how long before its time it is written
+FRESH = timedelta(minutes=30)
 
 
 # ---- the briefing --------------------------------------------------------------------------
@@ -144,6 +164,24 @@ def key(event: dict) -> str:
     return f"{event.get('id') or title(event)} {starts(event)}"
 
 
+def links(event: dict) -> list[tuple[str, str]]:
+    """The addresses in an event, such as its video call, as (site, address). Whoever sent the invitation chose them."""
+    texts = [event.get(k) for k in ("hangoutLink", "conferenceUrl", "location", "description")]
+    found = [u.rstrip(".,;:!?)]}>*'") for t in texts for u in re.findall(r"https://[^\s<>\"\\]+", html.unescape(str(t or "")))]
+    named = [(urlsplit(u).hostname or "", u) for u in dict.fromkeys(found) if len(u) < 2000]
+    return [(host, u) for host, u in named if host][:4]
+
+
+def project(event: dict, root: Path) -> str:
+    """The git project in ``root`` whose name is in the event's title, or ''. The longest name wins."""
+    plain = lambda s: f" {' '.join(re.findall(r'[^\W_]+', s.casefold()))} "
+    try:
+        names = [p.name for p in root.iterdir() if (p / ".git").exists() and len(p.name) > 2]
+    except OSError:
+        return ""
+    return max((n for n in names if plain(n) in plain(title(event)) and plain(n).strip() not in _PLAIN), key=len, default="")
+
+
 def subject(event: dict) -> str:
     """What to look for: words from its title and description, and who comes."""
     people = [p for p in event.get("attendees") or [] if isinstance(p, dict) and not p.get("self")]
@@ -177,5 +215,7 @@ def notes(event: dict, found: dict[str, list[str]]) -> str:
     """The page for a meeting, as Markdown."""
     parts = [f"# {title(event)}", f"{starts(event):%A %d %B, %H:%M}" + (
         f", at {' '.join(str(event['location']).split())[:200]}" if event.get("location") else "")]
+    if urls := links(event):
+        parts.append("## Links\n\n" + "\n".join(f"- {host}: <{url}>" for host, url in urls))
     parts += [f"## {where}\n\n" + "\n".join(f"- {x}" for x in lines) for where, lines in found.items()]
     return "\n\n".join(parts)
