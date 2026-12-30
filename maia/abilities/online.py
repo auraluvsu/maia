@@ -136,12 +136,12 @@ async def _write(a: Abilities, tool: str, arguments: dict) -> dict:
     return r
 
 
-async def _asked(a: Abilities, title: str, *lines: str, kind: str = "") -> bool:
+async def _asked(a: Abilities, title: str, *lines: str, kind: str = "", card: str = "github") -> bool:
     """Ask, unless you always allow this ``kind`` (tools.KINDS). Without one it asks every time."""
     if kind and kind in a.ws.permissions.kinds():
         return True
     more = {"always": always_label({kind})} if kind else {}
-    answer = a.confirm and await a.confirm("github", title, "\n".join(x for x in lines if x), **more)
+    answer = a.confirm and await a.confirm(card, title, "\n".join(x for x in lines if x), **more)
     if kind and answer == "always":
         a.ws.permissions.grant_kinds({kind})
     return bool(answer)
@@ -250,7 +250,7 @@ async def github_merge_pull(a: Abilities, repo: str, number: int, method: str = 
             f"From {head.get('ref')} into {base['ref']} ({method})",
             f"{p.get('commits', 0)} commits, {p.get('changed_files', 0)} files, +{p.get('additions', 0)} -{p.get('deletions', 0)}",
             checks, p.get("mergeable_state") == "blocked" and "GitHub says that its rules block this for now",
-            f"Version {head['sha'][:7]}"):
+            f"Version {head['sha'][:7]}", card="merge"):  # auto mode never covers this
         return DECLINED
     # Only what was on the card: if something was pushed since, GitHub refuses.
     await _write(a, "merge_pull_request", {**where, "merge_method": method, "expectedHeadSha": head["sha"]})
