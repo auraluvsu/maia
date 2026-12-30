@@ -114,7 +114,7 @@ the stream.
 | Approvals | `answer` |
 | Voice | `mic`, `live`, `transcribe`, `hush` (stop only the voice), `read` (a reply, aloud) |
 | Lists | `add_task`, `update`, `remove`, `artifact` |
-| Memory | `about` (read or write it), `suggest` (facts from this chat), `accept` (save facts), `learned` (answer a fact she found, or undo it), `pin` |
+| Memory | `about` (read or write it), `suggest` (facts from this chat), `accept` (save facts), `learned` (answer a fact she found, or undo it), `pin`, `link_idea` |
 | Accounts | `connect`, `disconnect` |
 | Other | `set`, `reload`, `media`, `weather`, `briefing`, `focus`, `held` (tell what is held), `open_project` (in your editor) |
 
@@ -122,7 +122,7 @@ the stream.
 
 | Group | Events |
 |---|---|
-| State | `state`, `model`, `telemetry`, `notice`, `changed`, `reminder`, `learned`, `focus` |
+| State | `state`, `model`, `telemetry`, `notice`, `changed`, `reminder`, `learned`, `focus`, `idea_near` |
 | A reply | `sent`, `thought`, `text`, `writing`, `tool`, `tool_done`, `turn_done`, `taken_back` |
 | Approvals | `approval`, `approval_done` |
 | Voice | `audio`, `hush`, `listen`, `duck`, `hearing` |
@@ -365,6 +365,9 @@ message cancels them, and what was not read yet is read the next time.
 
 Measured with Qwen3.6 35B-A3B on made-up cases: all 17 facts taken from 35 messages were right. Of 23 pairs of facts, 20 were judged right and no two different
 facts were merged; the misses keep a repeat, or let a vaguer fact replace a fuller one. The filters were adjusted on the same cases, so expect a little less in use.
+
+`Core._connect_idea` compares each message with the idea board after the reply, or the idea that the reply saved, and shows a line from
+`IDEA` (0.62) on. No model call is needed. Messages of under five words are left out, as they match too easily.
 
 ## 10. What is stored where
 

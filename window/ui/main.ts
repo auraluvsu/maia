@@ -515,10 +515,12 @@ async function drawView() {
   } else if (S.view === 'ideas' && S.open) {
     const i = S.ideas.find((x) => x.id === S.open)
     if (!i) return show('ideas')
+    const linked = S.ideas.filter((x) => (i.links ?? []).includes(x.id))
     const notes = h('div.md')
     markdown(notes, i.notes || '*No notes yet.*')
     box.replaceChildren(top(i.title, h('button.btn.main', { onclick: () => { show(''); send(i.kind === 'theory' ? `Let's test my theory “${i.title}” (idea ${i.id}) further. Read it, find new evidence or run a simulation, then update it.` : `Let's move my project “${i.title}” (idea ${i.id}) forward. Read it, then add the next step as a task and tell me how to start.`) } }, i.kind === 'theory' ? 'Test it further' : 'Take the next step')),
-      h('div.scroll', {}, h('p', {}, h(`span.tag.${i.kind}`, {}, i.kind), ' ', h(`span.tag.${i.status}`, {}, i.status), i.confidence != null && `  ${i.confidence}% likely`), h('p', {}, i.summary), notes))
+      h('div.scroll', {}, h('p', {}, h(`span.tag.${i.kind}`, {}, i.kind), ' ', h(`span.tag.${i.status}`, {}, i.status), i.confidence != null && `  ${i.confidence}% likely`), h('p', {}, i.summary),
+        linked.length > 0 && h('p.near', {}, h('span', {}, 'Linked with'), ...linked.map((x) => h('button', { onclick: () => show('ideas', x.id) }, x.title))), notes))
   } else if (S.view === 'ideas') {
     box.replaceChildren(top('Theories and projects'), h('div.scroll.cards', {}, ...(S.ideas.length ? [...S.ideas].reverse().map((i) => h('div.card', { tabIndex: 0, role: 'button', onclick: () => show('ideas', i.id), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && show('ideas', i.id) }, h('b', {}, i.title), h(`span.tag.${i.kind}`, {}, i.kind), ' ', h(`span.tag.${i.status}`, {}, i.status), h('p', {}, i.summary),
       i.confidence != null && h('div.meter', { title: `${i.confidence}% likely` }, h('i', { style: `width:${i.confidence}%` })), drop('ideas', i.id, i.title))) : [h('p.empty', {}, 'Choose Theory or Project above the message box, then describe your idea.')])))
@@ -679,6 +681,11 @@ const on: Record<string, (d: any) => void> = {
     const found: Learned[] = d.items
     if (found[0].state === 'waiting') { if (S.view !== 'memory') notice(found.length === 1 ? `Worth remembering? ${found[0].fact}` : `Worth remembering? I noticed ${found.length} things about you.`, '', 10000, ['Look', () => show('memory')]) }
     else for (const r of found) notice(`Remembered: ${r.fact}`, '', 10000, ['Undo', () => go('learned', { id: r.id, answer: 'undo' })])
+  },
+  idea_near(d) {
+    const line = h('div.msg.near', {}, h('span', {}, `This is close to your ${d.kind} “${d.title}”${d.created ? `, from ${when(d.created.slice(0, 10))}` : ''}.`),
+      h('button', { onclick: () => show('ideas', d.id) }, 'Open'), h('button', { onclick: async () => { if (await go('link_idea', { id: d.id })) line.replaceChildren(h('span', {}, `Linked to “${d.title}”.`)) } }, 'Link'))
+    keepEnd(() => log.append(line))
   },
   reminder(d) { notice(`${d.late ? 'Missed: ' : ''}${d.text}`, 'ring', 0) },
   notice(d) {

@@ -1,6 +1,7 @@
 # Plan: ideas 2, 4 and 5
 
-> **Status: planned.** Ideas 1 (#80) and 3 (#81) are built, and this builds on both. Merge those first.
+> **Status: done.** Ideas 1 (#80) and 3 (#81) came first, then the six parts below, #83 to #88. The README describes what was built, and the
+> architecture how; this page is kept as the reasoning behind it.
 
 | Order | PR | Idea | Size | Needs |
 |---|---|---|---|---|
@@ -9,7 +10,7 @@
 | 3 | [Looking at any window or workspace](#3-looking-at-any-window-or-workspace-idea-4) (built) | 4 | Small | |
 | 4 | [Focus guard](#4-focus-guard-idea-4) (built) | 4 | Medium | #80, PR 1 |
 | 5 | [Staged briefing and workspace prep](#5-staged-briefing-and-workspace-prep-idea-4) (built) | 4 | Medium | #80 |
-| 6 | [Linking ideas](#6-linking-ideas-idea-5) | 5 | Small | #81 |
+| 6 | [Linking ideas](#6-linking-ideas-idea-5) (built) | 5 | Small | #81 |
 
 Each PR leaves Maia working. Idea 4 is three PRs and idea 5 two, because their parts don't depend on each other.
 
@@ -122,10 +123,10 @@ are merged. If not, *By itself* waits until they do; *Ask me* is safe either way
 
 ## 6. Linking ideas (idea 5)
 
-- After a message, compare it with the idea board by meaning (2 ms, no model). Over 0.6, and not mentioned yet in this chat, show a quiet line under the reply:
+- After a message, compare it with the idea board by meaning (2 ms, no model). Over 0.62, and not mentioned yet in this chat, show a quiet line under the reply:
   "This is close to your theory *Naps work* (12 Dec)", with **Open** and **Link**.
 - A line in the window, not something she says: the idea has her speak up, but a wrong guess spoken aloud is far more annoying.
-- *Link* adds a dated note to both. A `links` field on ideas shows them in the Ideas view.
+- *Link* adds what you said to the idea as a dated note. When she just saved yours as an idea too, a `links` field connects the two in the Ideas view.
 - Set the threshold with 20 made-up pairs first, as for `CLOSE`.
 
 ---

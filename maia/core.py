@@ -132,6 +132,8 @@ class Core:
         self._unread: list[str] = []  # your messages that she didn't look for facts in yet
         self._learner: asyncio.Task | None = None
         self._quiet_since = 0.0
+        self._mentioned: set[str] = set()  # ideas this chat was already said to be close to
+        self._linkable: dict[str, dict] = {}  # by idea, what a click on Link adds to it
         root = Path(self.settings["workspace"]).expanduser()
         self.ws = Workspace(root if root.is_dir() else Path.home(), Permissions(self.cfg.permissions_path),
                             ask=self._ask_folder, approve=self._ask_command, review=self._ask_change)
@@ -243,7 +245,8 @@ class Core:
         """Get ready to choose facts and past chats by meaning. Until then, shared words decide."""
         try:
             await asyncio.to_thread(self.meaning.load)
-            known = self.memory.all() + [c.summary for c in self.chats.all() if c.summary]
+            known = self.memory.all() + [c.summary for c in self.chats.all() if c.summary] + [
+                learn.idea_text(i) for i in self.can.ideas.all()]
             await asyncio.to_thread(self.meaning.learn, known)
         except Exception as e:
             self._trouble("Finding memories by meaning", e)
@@ -717,8 +720,8 @@ class Core:
             if known := learn.near(fact, self.memory.all(), self.meaning.closeness):
                 what, old = learn.parse_decision(
                     fact, await self.engine.oneshot(learn.decide_prompt(fact, known), "Answer:"), known)
-                if what == "same":
-                    continue
+                if what == "same" or old and old in [o for _, o in found]:
+                    continue  # one fact takes the place of another only once
             found.append((fact, old))
         by_itself = self.settings["learn"] == "self"
         for fact, old in found:
@@ -742,6 +745,39 @@ class Core:
             self.learned.remove(id_)
         for what in ("memories", "pinned", "learned"):
             self.emit("changed", {"what": what, "id": "", "items": self._list(what)})
+
+    async def _connect_idea(self, text: str, turn: asyncio.Task, before: set[str]) -> None:
+        """After a reply, point out an idea on the board that what you said is close to: once a chat for
+        each, on the screen only. A wrong guess said aloud would be a nuisance."""
+        await asyncio.wait({turn})
+        if turn.cancelled() or turn is not self.turn:
+            return  # stopped, or you went on
+        try:
+            ideas = self.can.ideas.all()
+            new = next((i for i in reversed(ideas) if i["id"] not in before), None)  # saved in this reply
+            said = learn.idea_text(new) if new else text
+            old = learn.idea_near(said, [i for i in ideas if not new or i["id"] != new["id"]], self.meaning.closeness)
+        except Exception as e:
+            return self._trouble("Connecting ideas", e)
+        if old and old["id"] not in self._mentioned:
+            self._mentioned.add(old["id"])
+            self._linkable[old["id"]] = {"to": new["id"]} if new else {"text": " ".join(text.split())[:500]}
+            self.emit("idea_near", {"id": old["id"], "title": old["title"], "kind": old["kind"], "created": old.get("created", "")})
+
+    async def do_link_idea(self, id: str) -> bool:
+        """Link what was pointed out: with the idea just saved, or by adding what you said to its notes."""
+        what, old = self._linkable.pop(id, None), self.can.ideas.get(id)
+        if not what or not old:
+            return False
+        if new := self.can.ideas.get(what.get("to", "")):
+            for a, b in ((old, new), (new, old)):
+                self.can.ideas.update(a["id"], links=list(dict.fromkeys([*(a.get("links") or []), b["id"]])))
+        elif what.get("text"):
+            self.can.ideas.update(id, notes=learn.with_note(old.get("notes") or "", f"Came up in a chat: “{what['text']}”"))
+        else:
+            return False  # the new one was deleted meanwhile
+        self.emit("changed", {"what": "ideas", "id": id, "items": self._list("ideas")})
+        return True
 
     async def do_learned(self, id: str, answer: str) -> bool:
         """Your answer to a fact she found: save it, decline it, or undo what was saved."""
@@ -1159,7 +1195,9 @@ class Core:
             self._quiet_since = asyncio.get_running_loop().time()
             stream = self._checked(self.engine.ask(text + await self._on_screen()))
             self.emit("sent", {"text": text, "again": False})
+            before = {i["id"] for i in self.can.ideas.all()}
             self.turn = self.job(self._run_turn(stream, text))
+            self.job(self._connect_idea(text, self.turn, before))
         return True
 
     async def _on_screen(self) -> str:
@@ -1222,6 +1260,7 @@ class Core:
         async with self._chat_lock:
             await self.halt()
             old, self.chat, self.turns, self.tool_log = self.chat, None, [], {}
+            self._mentioned.clear()
             self.can.seen = web.Seen()
             self.ws.changes.clear()
             await self.engine.clear()
@@ -1239,6 +1278,7 @@ class Core:
             chat = self.chats.load(id)
             await self.halt()
             self.chat, self.turns, self.tool_log = chat, list(chat.messages), dict(chat.tools)
+            self._mentioned.clear()
             self.can.seen = web.Seen()
             self.can.groups.clear()
             for role, text in self.turns:
