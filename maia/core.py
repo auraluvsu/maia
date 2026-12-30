@@ -28,6 +28,7 @@ from .abilities.store import DATA_DIR, write_json
 from .chats import Chat, ChatStore
 from .claude import HELP, WORDS, Claude, ClaudeError, command
 from .config import load_config
+from .embed import Embedder
 from .engine import EngineError, LlamaServer, ToolCall, ToolDone
 from .memory import (MAX_SUGGESTIONS, SUGGEST_PROMPT, SUMMARY_PROMPT, AboutSource, ChatSummarySource, FactsSource,
                            MemoryStore, compose_system_prompt, parse_suggestions, parse_summary)
@@ -114,6 +115,7 @@ class Core:
         self.engine.on_tool_writing = self._tool_writing
         self.chats = ChatStore(self.cfg.chats_path)
         self.memory = MemoryStore(self.cfg.memory_path)
+        self.meaning = Embedder()
         root = Path(self.settings["workspace"]).expanduser()
         self.ws = Workspace(root if root.is_dir() else Path.home(), Permissions(self.cfg.permissions_path),
                             ask=self._ask_folder, approve=self._ask_command, review=self._ask_change)
@@ -207,10 +209,21 @@ class Core:
         for loop in (self._telemetry(), self._ring(), self._talk(), self._watch(), self._brief(), self._meet(), self._builds(), self._branches()):
             self.job(loop)
         await self._load()
+        if self.cfg.memory and self.engine.ready:
+            self.job(self._learn_meaning())
         if self.settings["voice"] and self.settings["voice_on"] and self.voice.can_speak:
             self.job(self._warm())
         if self._waits_for_name():
             self.job(self._listen())
+
+    async def _learn_meaning(self) -> None:
+        """Get ready to choose facts and past chats by meaning. Until then, shared words decide."""
+        try:
+            await asyncio.to_thread(self.meaning.load)
+            known = self.memory.all() + [c.summary for c in self.chats.all() if c.summary]
+            await asyncio.to_thread(self.meaning.learn, known)
+        except Exception as e:
+            self._trouble("Finding memories by meaning", e)
 
     def _waits_for_name(self) -> bool:
         return self.settings["wake"] and self.settings["voice_on"]
@@ -333,19 +346,22 @@ class Core:
         self.state, self.state_note = state, note
         self.emit("state", {"state": state, "note": note})
 
+    def _said_so_far(self, text: str = "") -> str:
+        return " ".join([t for role, t in self.turns if role == "user"] + [text]).strip()
+
     def _topic(self, text: str) -> str:
         """What the chat is about, to choose facts by when they don't all fit: what you said, or
         before that what recent chats were about."""
-        said = [t for role, t in self.turns if role == "user"] + [text]
-        return " ".join(said).strip() or " ".join(c.summary for c in self.chats.all()[:5])
+        return self._said_so_far(text) or " ".join(c.summary for c in self.chats.all()[:5])
 
     def _system(self, text: str = "") -> str:
         sources = []
         if self.cfg.memory:
-            sources = [AboutSource(self.cfg.about_path), FactsSource(self.memory, lambda: self._topic(text))]
+            sources = [AboutSource(self.cfg.about_path), FactsSource(self.memory, lambda: self._topic(text), self.meaning.closeness)]
             if self.cfg.chat_summaries:
                 sources.append(ChatSummarySource(self.chats.all, lambda: self.chat.id if self.chat else None,
-                                                 self.cfg.summary_budget_chars))
+                                                 self.cfg.summary_budget_chars, lambda: self._said_so_far(text),
+                                                 self.meaning.closeness))
         base = compose_system_prompt(f"{PERSONA}\n\n{self.settings['system'] or self.cfg.system_prompt}".strip(), sources,
                                      self.cfg.memory_budget_chars)
         place = f"\nThe user's usual place for weather is {self.settings['place']}." if self.settings["place"] else ""
@@ -889,11 +905,11 @@ class Core:
             await self.halt()
             if not self.engine.ready:
                 raise ValueError("The model is not running yet.")
-            # It turned midnight since, or this says what the chat is about and only some facts fit.
-            if self._day != datetime.now().date() or (
-                    not any(role == "user" for role, _ in self.turns) and self.cfg.memory
-                    and not FactsSource(self.memory).fits(self.cfg.memory_budget_chars)):
-                self.engine.system_prompt = self._system(text)
+            # It turned midnight since, or this says what the chat is about: other facts and past chats may
+            # matter now. When they don't, the prompt stays as it is and needn't be read again.
+            if self._day != datetime.now().date() or not any(role == "user" for role, _ in self.turns):
+                if (system := self._system(text)) != self.engine.system_prompt:
+                    self.engine.system_prompt = system
             self._more_until = 0.0
             self.can.seen.add_text(text)
             self.turns.append(("user", text))
