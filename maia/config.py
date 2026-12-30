@@ -46,6 +46,8 @@ class Config:
     context_size: int = 32768
     # Keep that working memory in system RAM instead of VRAM (-nkvo): slower, smaller.
     low_vram: bool = False
+    # How to open a project in your editor; its folder is added at the end.
+    editor: list[str] = field(default_factory=lambda: ["alacritty", "-e", "nvim"])
     # Seconds a command may run before it is stopped.
     tool_timeout: float = 30.0
     # Most tool steps in a row for one message; then she stops and asks whether to go on.
