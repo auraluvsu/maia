@@ -20,7 +20,7 @@ from contextlib import aclosing
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import history, learn, models, nudges
+from . import auto, history, learn, models, nudges
 from .abilities import Abilities, desktop, system_prompt as abilities_prompt
 from .abilities import online, watch, web
 from .abilities.accounts import Accounts, count
@@ -55,13 +55,14 @@ DEFAULTS = {"voice_on": True, "voice": True, "voice_name": "bm_george", "voice_s
             "workspace": str(Path.home() / "projects"), "place": "", "quality": "high",
             "frames": "screen", "wake": True, "model": "",
             "tools": "all", "system": "", "briefing": "09:00", "prepare": True, "builds": True, "learn": "ask",
-            "focus": "auto", "focus_apps": APPS}
+            "focus": "auto", "focus_apps": APPS, "approve": "ask"}
 # voice_on: whether the speech models may be loaded at all. voice: whether replies are read aloud.
 # model: a name or a .gguf file, or "" for the config's. system: your own system prompt, or "" for the config's.
 # briefing: when the daily briefing is due, or "" for never. prepare: notes before a meeting. builds: say when a long one ends.
 # learn: whether she looks for facts about you: "ask" before saving any, "self": save them, or "off".
 # focus: "auto" holds back what can wait while you are deep in one of the focus_apps, "off" never does.
-CHOICES = {"focus": ("auto", "off"), "reasoning": ("off", "on", "auto"), "learn": ("ask", "self", "off"), "tools": MODES}
+# approve: "ask" before every change, or "auto": not for what auto.py lists.
+CHOICES = {"approve": ("ask", "auto"), "focus": ("auto", "off"), "reasoning": ("off", "on", "auto"), "learn": ("ask", "self", "off"), "tools": MODES}
 VOICE_OFF = "The voice is off. Turn it on with /voice on, or in Settings."
 PERSONA = (
     "You are Maia (Modular Autonomous Intelligent Assistant), the user's personal AI, running entirely on their own computer and "
@@ -148,6 +149,7 @@ class Core:
         self.nudged = nudges.Log(data_dir / "nudges.json")
         self.can.regrouped, self.can.grouped = self._give_tools, self.cfg.tool_groups
         self._staged: nudges.Briefing | None = None
+        self._kept = data_dir / "before"  # files as they were before auto mode changed them
         self.claude = Claude(data_dir, lambda: self.ws.root)
         self._use_tools()
         self.engine.tool_runner = lambda call: self.can.call(call.name, call.arguments)
@@ -909,11 +911,26 @@ class Core:
                             always=always_label(line_kinds(command)) or not danger)
         return r["answer"], r.get("text") or command
 
+    def _auto(self, kind: str) -> bool:
+        """Whether auto mode covers this, so that no card is needed."""
+        if self.settings["approve"] != "auto":
+            return False
+        return kind in auto.YOURS or kind in (*auto.SEEN, "file") and not auto.read_others(self.engine.messages, self.tool_log)
+
     async def _ask_change(self, path: Path, diff: str, new: bool) -> bool:
+        if auto.may_change(path, self.ws.root) and self._auto("file"):
+            try:
+                if not new:
+                    auto.keep(path, self._kept)
+                return True
+            except OSError:
+                pass  # without a copy it can't be undone: ask
         r = await self._ask("change", f"{'Create' if new else 'Change'} {path}", diff)
         return r["answer"] == "once"
 
     async def _ask_confirm(self, kind: str, title: str, detail: str, always: str = "") -> bool | str:
+        if self._auto(kind):
+            return True
         answer = (await self._ask(kind, title, detail, always=always))["answer"]
         return "always" if answer == "always" else answer == "once"
 
