@@ -137,7 +137,7 @@ try {
   const setting = (k, v) => page.waitForFunction(([k, v]) => jarvis.S.settings[k] === v, [k, v], { timeout: 4000 }).then(() => true, () => false)
   const popup = () => page.locator('#popup:visible')
   const src = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
-  const wanted = 'help clear new chats sessions history resume stop regen copy reload system reasoning model tools voice permissions settings config memories about forget accept quit exit claude'.split(' ')
+  const wanted = 'help clear new chats sessions history resume stop regen copy briefing reload system reasoning model tools voice permissions settings config memories about forget accept quit exit claude'.split(' ')
   await page.click('#input')
   await page.keyboard.type('/')
   const all = (await rows()).join(' ')
@@ -162,7 +162,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#log').textContent.includes('/claude status') && jarvis.S.chats.length === 3)
   check('Enter runs what is picked', (await users()).at(-1) === '/claude status' && (await value()) === '')
 
-  await run('/help'); check('/help prints the list', (await page.locator('.note button').count()) === 21 && (await value()) === '' && (await users()).length === 1)
+  await run('/help'); check('/help prints the list', (await page.locator('.note button').count()) === 22 && (await value()) === '' && (await users()).length === 1)
   await page.screenshot({ path: `${data}/help.png` })
   await run('/bogus'); check('an unknown command is not sent', (await said('no command /bogus')) && (await value()) === '/bogus')
   await run('/clear now'); check('/clear takes nothing', (await said('/clear takes nothing')) && (await users()).length === 1)
