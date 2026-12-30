@@ -194,9 +194,9 @@ llama.cpp caches and in `model_dirs`.
 
 ## 7. Tools and approvals
 
-The model sees up to 48 tools: 4 for files and commands (`tools.py`) and 44 abilities
+The model sees up to 49 tools: 4 for files and commands (`tools.py`) and 45 abilities
 (`abilities/__init__.py`). An ability is hidden when it can't work: `run_code` without `bwrap`,
-`look_at_screen` without the model's vision file, and the 17 for accounts until you connect one. Those 17 then load
+`look_at_screen` and `watch_window` without the model's vision file, and the 17 for accounts until you connect one. Those 17 then load
 [in groups](#tool-groups).
 
 `@ability` registers a function with its JSON schema. `Abilities.call` checks the arguments, runs it, and
@@ -266,8 +266,12 @@ Each is a loop in `core.py`; the work is in `nudges.py` and `abilities/watch.py`
 | `_brief` | 5 s | From the set time on, once a day, when the model runs and the screen isn't locked (`desktop.locked`, so no idle daemon is needed) |
 | `_meet` | 2 min | Asks the calendar what starts within 10 minutes, and ranks what Maia knows against it by BM25 |
 | `_builds` | 5 s | Lists the processes. A known build program in the project folder that is gone after 30 s or more is told |
+| `_window_done` | 10 s | Compares pictures of the window you asked about, and has the model look once nothing new shows for 30 s |
 | `_branches` | 15 s | Compares the watched branches' tips, here and on the remotes as last fetched |
 
+- **Any window can be seen without going there:** `grim -T` takes a window's `stableId` from `hyprctl clients -j`, in about 35 ms, on whatever
+  workspace it is. A terminal on a hidden workspace was up to date; browsers may not be.
+- **A watched window counts as still when it only shows pictures from before**, so a blinking cursor is no news.
 - **The briefing is written without tools**, as a side job (`oneshot`), because mail and issues are other people's
   text. What it was made from goes into the conversation marked as information, so you can ask on.
 - **`Core._between`** puts it in the chat only when no reply is being written. `/claude` reports use it too.

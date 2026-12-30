@@ -6,7 +6,7 @@
 |---|---|---|---|---|
 | 1 | [Knowing the active window](#1-knowing-the-active-window-idea-2) (built) | 2 | Small | |
 | 2 | [Memory that keeps itself up to date](#2-memory-that-keeps-itself-up-to-date-idea-5) (built) | 5 | Large | #81 |
-| 3 | [Looking at any window or workspace](#3-looking-at-any-window-or-workspace-idea-4) | 4 | Small | |
+| 3 | [Looking at any window or workspace](#3-looking-at-any-window-or-workspace-idea-4) (built) | 4 | Small | |
 | 4 | [Focus guard](#4-focus-guard-idea-4) | 4 | Medium | #80, PR 1 |
 | 5 | [Staged briefing and workspace prep](#5-staged-briefing-and-workspace-prep-idea-4) | 4 | Medium | #80 |
 | 6 | [Linking ideas](#6-linking-ideas-idea-5) | 5 | Small | #81 |
