@@ -265,6 +265,9 @@ change this to saving by itself, with an undo, or turn it off.
 She reads only your own messages, and not quotes, code, pasted text or what you want translated or corrected, so a web page or
 a mail can't plant a memory. What you wrote in the last two minutes before closing Maia is not looked at.
 
+**Ideas connect.** When what you say is close to a theory or project on your idea board, a line under the reply says so, once a chat.
+*Link* adds what you said to its notes, or links the two when she has just saved yours as an idea of its own.
+
 This uses a small model (bge-small, 34 MB) on the CPU, no VRAM. It downloads itself from Hugging Face once, to
 `~/.local/share/maia/embed`. Nothing you write is sent there. Without it, shared words decide.
 
