@@ -9,6 +9,7 @@ a memory: a page could plant one, and it would then sit in every prompt.
 from __future__ import annotations
 
 import re
+from datetime import datetime
 
 from .memory import normalize, parse_suggestions
 from .relevance import bm25, tokens
@@ -16,6 +17,10 @@ from .relevance import bm25, tokens
 MOST = 3  # facts from one look at a chat
 NEAR = 0.6  # facts closer in meaning than this may be about the same thing: the model decides (embed.py)
 NEIGHBOURS = 5
+# A message this close to an idea is about it. With 24 made-up messages: 8 of 10 found and none wrongly, as long as
+# messages of under five words are left out ("Order more coffee" is not about "Coffee hurts sleep").
+IDEA = 0.62
+IDEA_WORDS = 5
 
 LEARN_PROMPT = """\
 You read what a user wrote to their assistant, and pick out lasting facts about the user.
@@ -72,8 +77,12 @@ def learn_prompt(said: list[str]) -> str | None:
     return LEARN_PROMPT.format(limit=MOST, said="\n".join(f"- {t}" for t in own)[-8000:]) if own else None
 
 
+# "I moved from Leeds to York" also gives "Previously lived in Leeds", which is no use, whatever the prompt says.
+_PAST = re.compile(r"(?:previously|formerly|used to)\b", re.I)
+
+
 def parse_facts(answer: str, known: list[str]) -> list[str]:
-    return parse_suggestions(answer, known, MOST)
+    return [f for f in parse_suggestions(answer, known, MOST) if not _PAST.match(f)]
 
 
 def near(fact: str, known: list[str], closeness) -> list[str]:
@@ -101,3 +110,25 @@ def parse_decision(fact: str, answer: str, known: list[str]) -> tuple[str, str]:
     if m[1] == "replaces" and set(tokens(fact)) <= set(tokens(old)):
         return "same", old  # it only says less: "Has a cat" for "Has a cat called Miso"
     return m[1], old
+
+
+# ---- the idea board ----------------------------------------------------------------------------------
+def idea_text(idea: dict) -> str:
+    return f"{idea.get('title', '')}: {idea.get('summary', '')}"[:600]
+
+
+def idea_near(text: str, ideas: list[dict], closeness) -> dict | None:
+    """The idea a message or another idea is about, unless it names that idea itself."""
+    if len(text.split()) < IDEA_WORDS or not ideas:
+        return None
+    close = closeness([idea_text(i) for i in ideas], text)
+    if close is None:
+        return None  # shared words alone would be wrong too often
+    best = max(range(len(ideas)), key=lambda i: close[i])
+    known = ideas[best]
+    named = known["id"] in text or str(known.get("title", "")).casefold() in text.casefold()
+    return known if close[best] >= IDEA and not named else None
+
+
+def with_note(notes: str, note: str) -> str:
+    return f"{notes}\n\n**{datetime.now():%d %b %Y}:** {note}".strip()
