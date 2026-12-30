@@ -30,6 +30,7 @@ from .claude import HELP, WORDS, Claude, ClaudeError, command
 from .config import load_config
 from .embed import Embedder
 from .engine import EngineError, LlamaServer, ToolCall, ToolDone
+from .focus import APPS, Focus
 from .memory import (MAX_SUGGESTIONS, SUGGEST_PROMPT, SUMMARY_PROMPT, AboutSource, ChatSummarySource, FactsSource,
                            MemoryStore, compose_system_prompt, parse_suggestions, parse_summary)
 from .permissions import Permissions
@@ -45,6 +46,7 @@ MEET_EVERY = 120  # seconds between looks at the calendar for a meeting that sta
 BUILDS_EVERY = 5  # seconds between looks at the builds that are running
 BRANCHES_EVERY = 15  # and at the git branches you asked about
 WINDOW_EVERY = 10  # seconds between pictures of the window you asked about
+FOCUS_EVERY = 10  # seconds between checks whether what was held can be told
 QUIET = 120  # seconds without a message before she looks for facts worth remembering
 LEARN_EVERY = 5  # seconds between checks whether it is quiet
 NETWORK_WAIT = 20  # seconds the network gets to come back, after the computer slept
@@ -52,12 +54,14 @@ SETTINGS = Path.home() / ".config" / "maia" / "jarvis.json"
 DEFAULTS = {"voice_on": True, "voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "voice_volume": 1.0, "reasoning": "off",
             "workspace": str(Path.home() / "projects"), "place": "", "quality": "high",
             "frames": "screen", "wake": True, "model": "",
-            "tools": "all", "system": "", "briefing": "09:00", "prepare": True, "builds": True, "learn": "ask"}
+            "tools": "all", "system": "", "briefing": "09:00", "prepare": True, "builds": True, "learn": "ask",
+            "focus": "auto", "focus_apps": APPS}
 # voice_on: whether the speech models may be loaded at all. voice: whether replies are read aloud.
 # model: a name or a .gguf file, or "" for the config's. system: your own system prompt, or "" for the config's.
 # briefing: when the daily briefing is due, or "" for never. prepare: notes before a meeting. builds: say when a long one ends.
 # learn: whether she looks for facts about you: "ask" before saving any, "self": save them, or "off".
-CHOICES = {"reasoning": ("off", "on", "auto"), "learn": ("ask", "self", "off"), "tools": MODES}
+# focus: "auto" holds back what can wait while you are deep in one of the focus_apps, "off" never does.
+CHOICES = {"focus": ("auto", "off"), "reasoning": ("off", "on", "auto"), "learn": ("ask", "self", "off"), "tools": MODES}
 VOICE_OFF = "The voice is off. Turn it on with /voice on, or in Settings."
 PERSONA = (
     "You are Maia (Modular Autonomous Intelligent Assistant), the user's personal AI, running entirely on their own computer and "
@@ -121,6 +125,10 @@ class Core:
         self.memory = MemoryStore(self.cfg.memory_path)
         self.meaning = Embedder()
         self.learned = Store(data_dir / "learned.json")  # facts she found, and what became of them
+        self.focus = Focus(self.settings["focus_apps"])
+        self.focus.on = self.settings["focus"] == "auto"
+        self.held = Store(data_dir / "held.json")  # what waits until you are done
+        self._focus_shown: dict = {}
         self._unread: list[str] = []  # your messages that she didn't look for facts in yet
         self._learner: asyncio.Task | None = None
         self._quiet_since = 0.0
@@ -219,7 +227,8 @@ class Core:
         return task
 
     async def start(self) -> None:
-        for loop in (self._telemetry(), self._ring(), self._talk(), self._watch(), self._brief(), self._meet(), self._builds(), self._branches(), self._learn(), self._window_done()):
+        for loop in (self._telemetry(), self._ring(), self._talk(), self._watch(), self._brief(), self._meet(), self._builds(), self._branches(), self._learn(), self._window_done(),
+                     self.focus.follow(), self._release()):
             self.job(loop)
         await self._load()
         if self.cfg.memory and self.engine.ready:
@@ -351,6 +360,7 @@ class Core:
             self._troubles[what] = why
             traceback.print_exception(e)
             self.emit("notice", {"level": "warn", "text": f"{what} stopped working: {why}"})
+            self._reach("Maia", f"{what} stopped working: {why}")
 
     def _voice_trouble(self) -> None:
         if self.voice.trouble:
@@ -415,8 +425,11 @@ class Core:
                     if not r.get("fired") and datetime.fromisoformat(r["at"]) <= now:
                         late = (now - datetime.fromisoformat(r["at"])).total_seconds() > 60
                         self.can.reminders.update(r["id"], fired=True)
-                        self.emit("reminder", {**r, "late": late})
                         self.emit("changed", {"what": "reminders", "id": r["id"], "items": self._list("reminders")})
+                        if self.focus.active:
+                            self._hold(f"Reminder: {r['text']}", at=r["at"])
+                            continue
+                        self.emit("reminder", {**r, "late": late})
                         self._say(f"{'You missed a reminder' if late else 'A reminder'}: {r['text']}.")
                         self._said()
                         await desktop.notify("Missed reminder" if late else "Reminder", r["text"])
@@ -438,20 +451,21 @@ class Core:
                     if fresh:
                         lines = [f"New {i['kind']} in {i['repo']}: {i['title']}" for i in fresh[:3]]
                         text = "\n".join([*lines, *([f"and {len(fresh) - 3} more"] if len(fresh) > 3 else [])])
-                        self.emit("notice", {"level": "", "text": text})
-                        await desktop.notify("GitHub", text)
+                        await self._nudge("GitHub", text, aloud=False)
                     self._troubles.pop("GitHub", None)
-                except desktop.DesktopError:
-                    pass  # no desktop notifications: the window showed it
                 except Exception as e:
                     self._trouble("GitHub", e)
             await asyncio.sleep(WATCH_EVERY)
 
-    async def _nudge(self, title: str, said: str, more: str = "") -> None:
-        """Bring something up: in the window, aloud, and as a desktop notification."""
+    async def _nudge(self, title: str, said: str, more: str = "", *, urgent: bool = False, aloud: bool = True) -> None:
+        """Bring something up: in the window, aloud, and as a desktop notification. While you are deep in
+        work it is held instead, unless it is ``urgent``: an approval, a failure or the end of a build."""
+        if self.focus.active and not urgent:
+            return self._hold(said, more)
         self.emit("notice", {"level": "", "text": f"{said}\n{more}".strip()})
-        self._say(said)
-        self._said()
+        if aloud:
+            self._say(said)
+            self._said()
         await self._notify(title, f"{said}\n{more}".strip())
 
     @staticmethod
@@ -461,11 +475,80 @@ class Core:
         except desktop.DesktopError:
             pass  # the window showed it
 
+    def _reach(self, title: str, text: str) -> None:
+        """The window shows this already. While you are deep in work it is likely behind another one."""
+        if self.focus.active:
+            self.job(self._notify(title, text))
+
+    # ---- while you are deep in work ----------------------------------------------------------
+    def _hold(self, said: str, more: str = "", at: str = "") -> None:
+        self.held.add(said=said, more=more, at=at or datetime.now().isoformat(timespec="seconds"))
+        self._show_focus()
+
+    def _focus_view(self) -> dict:
+        return {"on": self.focus.active, "forced": self.focus.forced, "held": len(self.held.all())}
+
+    def _show_focus(self) -> None:
+        if (view := self._focus_view()) != self._focus_shown:
+            self._focus_shown = view
+            self.emit("focus", view)
+
+    async def _release(self) -> None:
+        """Tell what was held once you are done; also what was still held when Maia was closed."""
+        while True:
+            try:
+                await self._lock_ends_focus()
+                self._show_focus()
+                if not self.focus.active and self.engine.ready and not await desktop.locked():
+                    await self._tell_held()
+                self._troubles.pop("Focus", None)
+            except Exception as e:
+                self._trouble("Focus", e)
+            await asyncio.sleep(FOCUS_EVERY)
+
+    async def _lock_ends_focus(self) -> None:
+        if self.focus.on and await desktop.locked():
+            self.focus.stop()
+        else:
+            self.focus.resume()
+
+    async def _tell_held(self) -> bool:
+        items = self.held.all()
+        if not items:
+            return False
+        for i in items:
+            self.held.remove(i["id"])
+        today = datetime.now().date().isoformat()
+        lines = [f"{i['at'][11:16] if i['at'][:10] == today else i['at'][:16].replace('T', ' ')} {i['said']}" for i in items]
+        shown = "\n".join(lines if len(lines) <= 12 else [f"({len(lines) - 11} earlier ones)", *lines[-11:]])
+        self.emit("notice", {"level": "", "text": f"While you were busy:\n{shown}", "stay": True})
+        self._say(items[0]["said"] if len(items) == 1 else f"{len(items)} things came up while you were busy. They are on the screen.")
+        self._said()
+        self._show_focus()
+        await self._notify("While you were busy", shown)
+        return True
+
+    async def do_held(self) -> bool:
+        """Tell what is held now, without ending the focus."""
+        return await self._tell_held()
+
+    async def do_focus(self, mode: str) -> dict:
+        """"on": from now until you say otherwise. "auto" and "off" are kept as a setting."""
+        if mode not in ("on", "auto", "off"):
+            raise ValueError("focus can be on, auto or off")
+        self.focus.forced = mode == "on"
+        if mode == "off":
+            self.focus.stop()
+        if mode != "on":
+            await self.do_set({"focus": mode})
+        self._show_focus()
+        return self._focus_view()
+
     async def _brief(self) -> None:
         """The daily briefing: at its time or, if you weren't there then, once you are."""
         while True:
             now, at = datetime.now(), nudges.clock(self.settings["briefing"])
-            if at and now.time() >= at and not self.nudged.briefed(now) and self.engine.ready and not await desktop.locked():
+            if at and now.time() >= at and not self.nudged.briefed(now) and self.engine.ready and not self.focus.active and not await desktop.locked():
                 try:
                     await self._give_briefing(patient=True)
                     self._troubles.pop("The daily briefing", None)
@@ -531,7 +614,7 @@ class Core:
             if self.settings["builds"]:
                 try:
                     for job, seconds in await asyncio.to_thread(builds.look, self.ws.root):
-                        await self._nudge(job.project, f"{job.name} in {job.project} has ended, after {watch.took(seconds)}.")
+                        await self._nudge(job.project, f"{job.name} in {job.project} has ended, after {watch.took(seconds)}.", urgent=True)
                     self._troubles.pop("Watching builds", None)
                 except Exception as e:
                     self._trouble("Watching builds", e)
@@ -571,7 +654,7 @@ class Core:
                 self.can.watched = None
             if over and self.can.watched is watched:  # you may have asked for another meanwhile
                 self.can.watched = None
-                await self._nudge("Window", *over)
+                await self._nudge("Window", *over, urgent=True)  # you asked to hear it
 
     # ---- learning about you --------------------------------------------------------------------
     async def _learn(self) -> None:
@@ -615,6 +698,8 @@ class Core:
                 self._keep(item)
         if found:
             self._learned_changed()
+            if self.focus.active:
+                return  # the number on the Memory tab is enough
             self.emit("learned", {"items": [r for r in self.learned.all()[-len(found):]]})
 
     def _keep(self, item: dict) -> None:
@@ -740,6 +825,7 @@ class Core:
         future = asyncio.get_running_loop().create_future()
         self.waiting[id_] = (card, future)
         self.emit("approval", card)
+        self._reach("Maia needs your approval", title)
         if self.listener.mode == "live":
             self._say("That needs your approval on the screen.")
             self._said()
@@ -943,6 +1029,8 @@ class Core:
             else:  # you are in another chat by now
                 self.emit("notice", {"level": "" if done else "warn", "text": f"{said} See /claude status."})
         await self._between(show)
+        if done and self.focus.active:
+            return self._hold(said)
         self._say(said)
         self._said()
         await self._notify("Claude", said)
@@ -1002,7 +1090,7 @@ class Core:
                 "can_speak": self.voice.can_speak, "model": Path(self.cfg.model_path).stem,
                 "workspace": str(self.ws.root), "tools": len(self.engine.tools or []),
                 "own_system": self.cfg.system_prompt, "waiting": [card for card, _ in self.waiting.values()],
-                "chat": self._chat_view(), "accounts": self.accounts.view(),
+                "chat": self._chat_view(), "focus": self._focus_view(), "accounts": self.accounts.view(),
                 **{k: self._list(k) for k in ("tasks", "reminders", "ideas", "artifacts", "chats", "memories", "pinned", "learned", "folders", "commands", "kinds")}}
 
     def _chat_view(self) -> dict:
@@ -1284,6 +1372,7 @@ class Core:
             self.listener.set("off")
             self._hush()
             await self.voice.switch_off()
+        self.focus.apps, self.focus.on = self.settings["focus_apps"], self.settings["focus"] == "auto"
         self.cfg.reasoning = self.settings["reasoning"]
         if self.settings["model"] != before["model"]:
             self.can.look = self._look if self._pick_model() else None
