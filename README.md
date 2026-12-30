@@ -132,7 +132,7 @@ The window is built on first start, and again whenever its source changes.
 | Run Python, C, C++, Rust, Go or JavaScript in a sandbox (no files, no internet) | Run any command that isn't read-only |
 | Read files in the project folder | Read outside the project folder |
 | Open apps and links, switch windows, media, volume | Open a web address it came up with itself |
-| Look at the screen when you ask | Remember a fact about you |
+| Look at the screen when you ask | Remember a fact about you, unless you let her save by itself |
 | Tasks, reminders, ideas, artifacts, watching a git branch | Save a mail draft or add a calendar event |
 | | Create, comment on or close an issue; open or merge a pull request; change a project board |
 | Read your GitHub, Gmail and calendar, once connected; `gh` commands that only read | |
@@ -234,6 +234,17 @@ wait, set `tool_groups = false` in `config.toml`.
 When the remembered facts don't all fit in the prompt, she picks those closest in meaning to what you talk about, so
 "what should I feed my pet?" finds "Has a cat". The same goes for summaries of past chats: the latest one, then those
 about the same thing, then the newest. The choice is made at a chat's first message.
+
+**Pin** a fact in the Memory view and she always keeps it in mind; pinned facts take up to half the room. Facts that chats
+were about lately win near ties. Nothing is ever forgotten by itself.
+
+**She also learns from your chats.** Two minutes after your last message, she looks in what you wrote for lasting facts:
+your work, tools, preferences, decisions. What she finds waits in the Memory view, with a number on its tab, until you
+press Remember or No. A fact that updates an older one says which it would replace. Settings, Learn about you can
+change this to saving by itself, with an undo, or turn it off.
+
+She reads only your own messages, and not quotes, code, pasted text or what you want translated or corrected, so a web page or
+a mail can't plant a memory. What you wrote in the last two minutes before closing Maia is not looked at.
 
 This uses a small model (bge-small, 34 MB) on the CPU, no VRAM. It downloads itself from Hugging Face once, to
 `~/.local/share/maia/embed`. Nothing you write is sent there. Without it, shared words decide.
