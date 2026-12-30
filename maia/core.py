@@ -22,7 +22,7 @@ from pathlib import Path
 
 from . import history, models, nudges
 from .abilities import Abilities, desktop, system_prompt as abilities_prompt
-from .abilities import online, web
+from .abilities import online, watch, web
 from .abilities.accounts import Accounts, count
 from .abilities.store import DATA_DIR, write_json
 from .chats import Chat, ChatStore
@@ -41,15 +41,16 @@ from .voice import Sentences, Voice, joined, take
 WATCH_EVERY = 600  # seconds between looks at GitHub
 BRIEF_EVERY = 5  # seconds between checks whether the briefing is due and you are there
 MEET_EVERY = 120  # seconds between looks at the calendar for a meeting that starts soon
+BUILDS_EVERY = 5  # seconds between looks at the builds that are running
 NETWORK_WAIT = 20  # seconds the network gets to come back, after the computer slept
 SETTINGS = Path.home() / ".config" / "maia" / "jarvis.json"
 DEFAULTS = {"voice_on": True, "voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "voice_volume": 1.0, "reasoning": "off",
             "workspace": str(Path.home() / "projects"), "place": "", "quality": "high",
             "frames": "screen", "wake": True, "model": "",
-            "tools": "all", "system": "", "briefing": "09:00", "prepare": True}
+            "tools": "all", "system": "", "briefing": "09:00", "prepare": True, "builds": True}
 # voice_on: whether the speech models may be loaded at all. voice: whether replies are read aloud.
 # model: a name or a .gguf file, or "" for the config's. system: your own system prompt, or "" for the config's.
-# briefing: when the daily briefing is due, or "" for never. prepare: notes before a meeting.
+# briefing: when the daily briefing is due, or "" for never. prepare: notes before a meeting. builds: say when a long one ends.
 CHOICES = {"reasoning": ("off", "on", "auto"), "tools": MODES}
 VOICE_OFF = "The voice is off. Turn it on with /voice on, or in Settings."
 PERSONA = (
@@ -202,7 +203,7 @@ class Core:
         return task
 
     async def start(self) -> None:
-        for loop in (self._telemetry(), self._ring(), self._talk(), self._watch(), self._brief(), self._meet()):
+        for loop in (self._telemetry(), self._ring(), self._talk(), self._watch(), self._brief(), self._meet(), self._builds()):
             self.job(loop)
         await self._load()
         if self.settings["voice"] and self.settings["voice_on"] and self.voice.can_speak:
@@ -487,6 +488,21 @@ class Core:
             self.emit("changed", {"what": "artifacts", "id": "", "items": self._list("artifacts")})
             more = f"What I know about it is in Artifacts, under “{page}”."
         await self._nudge("Calendar", f"{name} starts at {at:%H:%M}.", more)
+
+    async def _builds(self) -> None:
+        """Say when a long build or test run in the project folder has ended."""
+        builds = watch.Builds()
+        while True:
+            if self.settings["builds"]:
+                try:
+                    for job, seconds in await asyncio.to_thread(builds.look, self.ws.root):
+                        await self._nudge(job.project, f"{job.name} in {job.project} has ended, after {watch.took(seconds)}.")
+                    self._troubles.pop("Watching builds", None)
+                except Exception as e:
+                    self._trouble("Watching builds", e)
+            else:
+                builds.running.clear()
+            await asyncio.sleep(BUILDS_EVERY)
 
     async def _between(self, show: Callable[[], None]) -> None:
         """Put something in the chat once no reply is being written."""
