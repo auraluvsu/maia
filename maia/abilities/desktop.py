@@ -102,6 +102,22 @@ async def windows() -> list[dict]:
             for w in raw if w.get("mapped")]
 
 
+async def active_window() -> str | None:
+    """What the user is looking at, in a few words: the window they used last, other than Maia's own."""
+    try:
+        if await locked():
+            return None  # it may be someone else who talks to her
+        raw = json.loads(await run("hyprctl", "clients", "-j", timeout=0.3))
+        own = (os.getpid(), os.getppid())  # the window started this process
+        w = min((w for w in raw if w.get("mapped") and w["pid"] not in own and w["focusHistoryID"] >= 0),
+                key=lambda w: w["focusHistoryID"])
+        # A web page or a program chooses its title: keep it on one line, inside its quotes.
+        app, title = (" ".join(str(w[k]).replace('"', "'").split()) for k in ("class", "title"))
+        return f'{app[:60]}, "{title[:120]}", workspace {w["workspace"]["name"]}'
+    except (DesktopError, ValueError, KeyError, TypeError):
+        return None  # no Hyprland, or no windows
+
+
 async def focus(wanted: str) -> str:
     w = wanted.casefold()
     hits = [x for x in await windows() if w and (w in x["app"].casefold() or w in x["title"].casefold())]

@@ -1,5 +1,6 @@
 import pytest
 
+from maia.abilities import desktop
 from maia import chats, config, embed, memory, models, permissions
 
 
@@ -40,3 +41,10 @@ def _no_embedding_model(tmp_path_factory, monkeypatch):
     """Tests must never download the embedding model, nor depend on whether it is here."""
     monkeypatch.setattr(embed, "FOLDER", tmp_path_factory.mktemp("embed"))
     monkeypatch.setattr(embed.Embedder, "load", lambda self: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_windows(monkeypatch):
+    """Tests must not depend on the windows that happen to be open."""
+    async def none(): return None
+    monkeypatch.setattr(desktop, "active_window", none)
