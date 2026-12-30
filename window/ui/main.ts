@@ -37,7 +37,7 @@ const DOING: Record<string, string> = {
   list_windows: 'Looking at your windows', focus_window: 'Switching window', media: 'Media', volume: 'Volume', system_status: 'Checking the system', look_at_screen: 'Looking at your screen',
   add_task: 'Adding a task', list_tasks: 'Reading your tasks', update_task: 'Updating a task', set_reminder: 'Setting a reminder', watch_branch: 'Watching a branch', reminders: 'Reminders', save_idea: 'Saving an idea', list_ideas: 'Reading the idea board',
   update_idea: 'Updating an idea', create_artifact: 'Making an artifact', edit_artifact: 'Changing an artifact', list_artifacts: 'Reading artifacts', remember: 'Remembering', read_file: 'Reading a file',
-  get_time: 'Checking the time', run_command: 'Running a command', write_file: 'Writing a file', edit_file: 'Editing a file',
+  get_time: 'Checking the time', more_tools: 'Getting more tools', run_command: 'Running a command', write_file: 'Writing a file', edit_file: 'Editing a file',
   github_open: 'Checking GitHub', github_issues: 'Reading issues', github_read: 'Reading GitHub', github_projects: 'Reading your boards', github_create_issue: 'Creating an issue', github_comment: 'Commenting on GitHub', github_set_issue: 'Changing an issue',
   github_create_pull: 'Opening a pull request', github_merge_pull: 'Merging a pull request', github_create_project: 'Creating a board', github_project_item: 'Changing a board', github_project_update: 'Posting an update', search_mail: 'Searching your mail', read_mail: 'Reading a mail', draft_mail: 'Writing a draft',
   list_events: 'Checking your calendar', add_event: 'Adding an event',
