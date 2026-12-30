@@ -114,7 +114,7 @@ the stream.
 | Approvals | `answer` |
 | Voice | `mic`, `live`, `transcribe`, `hush` (stop only the voice), `read` (a reply, aloud) |
 | Lists | `add_task`, `update`, `remove`, `artifact` |
-| Memory | `about` (read or write it), `suggest` (facts from this chat), `accept` (save facts) |
+| Memory | `about` (read or write it), `suggest` (facts from this chat), `accept` (save facts), `learned` (answer a fact she found, or undo it), `pin` |
 | Accounts | `connect`, `disconnect` |
 | Other | `set`, `reload`, `media`, `weather`, `briefing` |
 
@@ -122,7 +122,7 @@ the stream.
 
 | Group | Events |
 |---|---|
-| State | `state`, `model`, `telemetry`, `notice`, `changed`, `reminder` |
+| State | `state`, `model`, `telemetry`, `notice`, `changed`, `reminder`, `learned` |
 | A reply | `sent`, `thought`, `text`, `writing`, `tool`, `tool_done`, `turn_done`, `taken_back` |
 | Approvals | `approval`, `approval_done` |
 | Voice | `audio`, `hush`, `listen`, `duck`, `hearing` |
@@ -337,6 +337,21 @@ words (BM25) add a little, for names it doesn't know. With 25 made-up facts and 
 came first 16 times, against 5 with words alone. The model is loaded, and the first time downloaded, after the language
 model. Until then, or if that fails, words alone decide.
 
+### Learning by herself
+
+`Core._learn` waits until there was no message for 2 minutes, then runs side jobs (`oneshot`) with the prompts in `learn.py`. A new
+message cancels them, and what was not read yet is read the next time.
+
+1. **Take out what isn't yours** (`own_words`): quotes, code, pasted text, and messages that ask to translate, summarise or correct something. This is
+   code and not a prompt, because the model took such text for facts about the user however it was told not to, also when asked to check each one.
+2. **Find** at most 3 lasting facts.
+3. **Compare** each with the 5 nearest remembered ones (`NEAR`), if any. The model says `new`, `same` or `replaces N`; what can't be read is `same`.
+   Similarity alone can't tell: "sister in Toronto" and "brother in Toronto" are at 0.88, and most real updates below 0.82.
+4. **Ask**, or save, as the setting `learn` says. Facts you declined aren't asked again.
+
+Measured with Qwen3.6 35B-A3B on made-up cases: all 17 facts taken from 35 messages were right. Of 23 pairs of facts, 20 were judged right and no two different
+facts were merged; the misses keep a repeat, or let a vaguer fact replace a fuller one. The filters were adjusted on the same cases, so expect a little less in use.
+
 ## 10. What is stored where
 
 | Path | What | Written by |
@@ -345,6 +360,8 @@ model. Until then, or if that fails, words alone decide.
 | `~/.config/maia/jarvis.json` | The Settings view | `core.py` |
 | `~/.local/share/maia/about-me.md` | About you, in your words | You, also with `/about` |
 | `~/.local/share/maia/memories.md` | Remembered facts | `memory.py` |
+| `~/.local/share/maia/memories.json` | Which are pinned, and when each was of use | `memory.py` |
+| `~/.local/share/maia/learned.json` | Facts she found, and your answers | `core.py` |
 | `~/.local/share/maia/permissions.json` | Folders, commands and kinds of action you always allow | `permissions.py` |
 | `~/.local/share/maia/chats/` | One JSON file per chat | `chats.py` |
 | `~/.local/share/maia/{tasks,reminders,ideas}.json` | Lists | `abilities/store.py` |
@@ -368,6 +385,7 @@ a crash leaves the old version. A list that can't be read is moved aside as `.br
 | Page and internet | Requests other than `app:`, `artifact:`, `data:`, `blob:` and `devtools:` are cancelled, and a strict content security policy applies |
 | Page and system | Context isolation, the Electron sandbox, no Node; only `call`, `open`, `save`, `quit` and `on` are exposed, and callers are checked to be `app://maia` |
 | Artifacts and page | Their own `artifact://` origin in a sandboxed frame, with no network, storage or bridge. Pictures can't run scripts |
+| What becomes a memory | Only your own words are read for it, and by default each fact waits for your answer |
 | Model's code and computer | `bwrap` with no home folder, network or other processes; limits on time, memory and output |
 | Model and your files | Writes only inside the project folder, each with a diff to approve |
 | Model and your shell | Read-only list, or your approval of the exact line |

@@ -20,11 +20,11 @@ from contextlib import aclosing
 from datetime import datetime
 from pathlib import Path
 
-from . import history, models, nudges
+from . import history, learn, models, nudges
 from .abilities import Abilities, desktop, system_prompt as abilities_prompt
 from .abilities import online, watch, web
 from .abilities.accounts import Accounts, count
-from .abilities.store import DATA_DIR, write_json
+from .abilities.store import DATA_DIR, Store, write_json
 from .chats import Chat, ChatStore
 from .claude import HELP, WORDS, Claude, ClaudeError, command
 from .config import load_config
@@ -44,16 +44,19 @@ BRIEF_EVERY = 5  # seconds between checks whether the briefing is due and you ar
 MEET_EVERY = 120  # seconds between looks at the calendar for a meeting that starts soon
 BUILDS_EVERY = 5  # seconds between looks at the builds that are running
 BRANCHES_EVERY = 15  # and at the git branches you asked about
+QUIET = 120  # seconds without a message before she looks for facts worth remembering
+LEARN_EVERY = 5  # seconds between checks whether it is quiet
 NETWORK_WAIT = 20  # seconds the network gets to come back, after the computer slept
 SETTINGS = Path.home() / ".config" / "maia" / "jarvis.json"
 DEFAULTS = {"voice_on": True, "voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "voice_volume": 1.0, "reasoning": "off",
             "workspace": str(Path.home() / "projects"), "place": "", "quality": "high",
             "frames": "screen", "wake": True, "model": "",
-            "tools": "all", "system": "", "briefing": "09:00", "prepare": True, "builds": True}
+            "tools": "all", "system": "", "briefing": "09:00", "prepare": True, "builds": True, "learn": "ask"}
 # voice_on: whether the speech models may be loaded at all. voice: whether replies are read aloud.
 # model: a name or a .gguf file, or "" for the config's. system: your own system prompt, or "" for the config's.
 # briefing: when the daily briefing is due, or "" for never. prepare: notes before a meeting. builds: say when a long one ends.
-CHOICES = {"reasoning": ("off", "on", "auto"), "tools": MODES}
+# learn: whether she looks for facts about you: "ask" before saving any, "self": save them, or "off".
+CHOICES = {"reasoning": ("off", "on", "auto"), "learn": ("ask", "self", "off"), "tools": MODES}
 VOICE_OFF = "The voice is off. Turn it on with /voice on, or in Settings."
 PERSONA = (
     "You are Maia (Modular Autonomous Intelligent Assistant), the user's personal AI, running entirely on their own computer and "
@@ -116,6 +119,10 @@ class Core:
         self.chats = ChatStore(self.cfg.chats_path)
         self.memory = MemoryStore(self.cfg.memory_path)
         self.meaning = Embedder()
+        self.learned = Store(data_dir / "learned.json")  # facts she found, and what became of them
+        self._unread: list[str] = []  # your messages that she didn't look for facts in yet
+        self._learner: asyncio.Task | None = None
+        self._quiet_since = 0.0
         root = Path(self.settings["workspace"]).expanduser()
         self.ws = Workspace(root if root.is_dir() else Path.home(), Permissions(self.cfg.permissions_path),
                             ask=self._ask_folder, approve=self._ask_command, review=self._ask_change)
@@ -211,7 +218,7 @@ class Core:
         return task
 
     async def start(self) -> None:
-        for loop in (self._telemetry(), self._ring(), self._talk(), self._watch(), self._brief(), self._meet(), self._builds(), self._branches()):
+        for loop in (self._telemetry(), self._ring(), self._talk(), self._watch(), self._brief(), self._meet(), self._builds(), self._branches(), self._learn()):
             self.job(loop)
         await self._load()
         if self.cfg.memory and self.engine.ready:
@@ -299,6 +306,8 @@ class Core:
                 return ""  # it already did something for you
             text = self.turns[at][1]
             del self.turns[at:]
+            if self._unread and self._unread[-1] == text:
+                self._unread.pop()  # it comes back as part of the next one
             while self.engine.messages and self.engine.messages.pop()["role"] != "user":
                 pass
             self.emit("taken_back", {})
@@ -362,13 +371,16 @@ class Core:
     def _system(self, text: str = "") -> str:
         sources = []
         if self.cfg.memory:
-            sources = [AboutSource(self.cfg.about_path), FactsSource(self.memory, lambda: self._topic(text), self.meaning.closeness)]
+            facts = FactsSource(self.memory, lambda: self._topic(text), self.meaning.closeness)
+            sources = [AboutSource(self.cfg.about_path), facts]
             if self.cfg.chat_summaries:
                 sources.append(ChatSummarySource(self.chats.all, lambda: self.chat.id if self.chat else None,
                                                  self.cfg.summary_budget_chars, lambda: self._said_so_far(text),
                                                  self.meaning.closeness))
         base = compose_system_prompt(f"{PERSONA}\n\n{self.settings['system'] or self.cfg.system_prompt}".strip(), sources,
                                      self.cfg.memory_budget_chars)
+        if text and self.cfg.memory:
+            self.memory.used(facts.of_use)
         place = f"\nThe user's usual place for weather is {self.settings['place']}." if self.settings["place"] else ""
         claude = ("\nFor coding work bigger than a small edit, suggest that the user types /claude, the project's name and "
                   "the job: Claude, a stronger model online, then does it. You can't start it yourself.") if self.claude.available else ""
@@ -538,6 +550,83 @@ class Core:
             except Exception as e:
                 self._trouble("Watching branches", e)
             await asyncio.sleep(BRANCHES_EVERY)
+
+    # ---- learning about you --------------------------------------------------------------------
+    async def _learn(self) -> None:
+        """When it has been quiet for a while, look for lasting facts in what you wrote."""
+        loop = asyncio.get_running_loop()
+        while True:
+            await asyncio.sleep(LEARN_EVERY)
+            if self.settings["learn"] == "off" or not self.cfg.memory:
+                self._unread.clear()
+            if (not self._unread or not self.engine.ready or self.turn and not self.turn.done()
+                    or loop.time() - self._quiet_since < QUIET):
+                continue
+            said = list(self._unread)
+            self._learner = self.job(self._learn_from(said))
+            await asyncio.wait({self._learner})
+            if self._learner.cancelled():
+                continue  # you wrote something: later, with that
+            del self._unread[:len(said)]
+            if e := self._learner.exception():
+                self._trouble("Learning about you", e)
+            else:
+                self._troubles.pop("Learning about you", None)
+
+    async def _learn_from(self, said: list[str]) -> None:
+        if not (prompt := learn.learn_prompt(said)):
+            return
+        before = [r["fact"] for r in self.learned.all() if r["state"] != "saved"]  # also what you declined
+        found = []
+        for fact in learn.parse_facts(await self.engine.oneshot(prompt, "Facts:"), self.memory.all() + before):
+            old = ""
+            if known := learn.near(fact, self.memory.all(), self.meaning.closeness):
+                what, old = learn.parse_decision(
+                    fact, await self.engine.oneshot(learn.decide_prompt(fact, known), "Answer:"), known)
+                if what == "same":
+                    continue
+            found.append((fact, old))
+        by_itself = self.settings["learn"] == "self"
+        for fact, old in found:
+            item = self.learned.add(fact=fact, replaces=old, state="waiting")
+            if by_itself:
+                self._keep(item)
+        if found:
+            self._learned_changed()
+            self.emit("learned", {"items": [r for r in self.learned.all()[-len(found):]]})
+
+    def _keep(self, item: dict) -> None:
+        if not (item["replaces"] and self.memory.replace(item["replaces"], item["fact"])):
+            self.memory.add(item["fact"])
+        self.learned.update(item["id"], state="saved")
+
+    def _learned_changed(self) -> None:
+        done = [r["id"] for r in self.learned.all() if r["state"] != "waiting"]
+        for id_ in done[:-200]:
+            self.learned.remove(id_)
+        for what in ("memories", "pinned", "learned"):
+            self.emit("changed", {"what": what, "id": "", "items": self._list(what)})
+
+    async def do_learned(self, id: str, answer: str) -> bool:
+        """Your answer to a fact she found: save it, decline it, or undo what was saved."""
+        item = self.learned.get(id)
+        if not item or (item["state"], answer) not in (("waiting", "save"), ("waiting", "decline"), ("saved", "undo")):
+            return False
+        if answer == "save":
+            self._keep(item)
+        elif answer == "decline":
+            self.learned.update(id, state="declined")
+        else:
+            facts = self.memory.all()
+            if item["fact"] in facts and not (item["replaces"] and self.memory.replace(item["fact"], item["replaces"])):
+                self.memory.forget(facts.index(item["fact"]) + 1)
+            self.learned.update(id, state="undone")
+        self._learned_changed()
+        return True
+
+    async def do_pin(self, fact: str, on: bool) -> list[str]:
+        self.memory.pin(fact, on is True)
+        return self._list("pinned")
 
     async def _between(self, show: Callable[[], None]) -> None:
         """Put something in the chat once no reply is being written."""
@@ -753,6 +842,7 @@ class Core:
             await stream.aclose()
             self._save(shown, log, about)
             t = self.engine.last_timings
+            self._quiet_since = loop.time()
             self.emit("turn_done", {
                 "ok": ok, "error": error, "seconds": round(loop.time() - began, 1),
                 "tps": round(t.generation_tps, 1) if t else None, "tokens": t.tokens if t else None})
@@ -865,12 +955,16 @@ class Core:
             return [{"id": c.id, "title": c.title, "updated": c.updated} for c in self.chats.all()[:60]]
         if what == "memories":
             return self.memory.all()
+        if what == "pinned":
+            return self.memory.pinned()
         if what in ("folders", "commands", "kinds"):
             return getattr(self.ws.permissions, what)()
         if what == "artifacts":
             return self.can.artifacts.all()
         if what == "reminders":
             return sorted((r for r in self.can.reminders.all() if not r.get("fired")), key=lambda r: r["at"])
+        if what == "learned":
+            return self.learned.all()
         return getattr(self.can, what).all()
 
     async def handle(self, method: str, p: dict) -> object:
@@ -887,7 +981,7 @@ class Core:
                 "workspace": str(self.ws.root), "tools": len(self.engine.tools or []),
                 "own_system": self.cfg.system_prompt, "waiting": [card for card, _ in self.waiting.values()],
                 "chat": self._chat_view(), "accounts": self.accounts.view(),
-                **{k: self._list(k) for k in ("tasks", "reminders", "ideas", "artifacts", "chats", "memories", "folders", "commands", "kinds")}}
+                **{k: self._list(k) for k in ("tasks", "reminders", "ideas", "artifacts", "chats", "memories", "pinned", "learned", "folders", "commands", "kinds")}}
 
     def _chat_view(self) -> dict:
         return {"id": self.chat.id if self.chat else None,
@@ -908,6 +1002,8 @@ class Core:
             return True
         async with self._chat_lock:
             await self.halt()
+            if self._learner:
+                self._learner.cancel()  # your reply comes first
             if not self.engine.ready:
                 raise ValueError("The model is not running yet.")
             # It turned midnight since, or this says what the chat is about: other facts and past chats may
@@ -920,6 +1016,8 @@ class Core:
             self._more_until = 0.0
             self.can.seen.add_text(text)
             self.turns.append(("user", text))
+            self._unread.append(text)
+            self._quiet_since = asyncio.get_running_loop().time()
             stream = self._checked(self.engine.ask(text + await self._on_screen()))
             self.emit("sent", {"text": text, "again": False})
             self.turn = self.job(self._run_turn(stream, text))

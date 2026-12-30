@@ -36,6 +36,7 @@ writeFileSync(`${data}/ideas.json`, JSON.stringify([{ id: 'i1', title: 'Naps wor
 mkdirSync(`${data}/chats`)
 for (const [id, name, text] of [['20260101-000000_bees', 'About bees', 'They hum.'], ['20260102-000000_wasps', 'About wasps', 'They sting.']]) writeFileSync(`${data}/chats/${id}.json`, JSON.stringify({ id, title: name, created: '2026-01-01T00:00:00', updated: '2026-01-01T00:00:00', model: 'm', messages: [{ role: 'user', text: name }, { role: 'assistant', text }] }))
 writeFileSync(`${data}/memories.md`, '- Likes tea\n- Has a cat\n')
+writeFileSync(`${data}/learned.json`, JSON.stringify([{ id: 'l1', fact: 'Has a cat called Miso', replaces: 'Has a cat', state: 'waiting', created: '2026-01-01T00:00:00', updated: '2026-01-01T00:00:00' }, { id: 'l2', fact: 'Plays chess', replaces: '', state: 'waiting', created: '2026-01-01T00:00:00', updated: '2026-01-01T00:00:00' }]))
 writeFileSync(`${data}/extra.gguf`, 'x')
 const t = await launch({ MAIA_NO_MODEL: '1' }), { page, app } = t
 const open = async (id) => { await page.evaluate((id) => jarvis.show('artifacts', id), id); await page.waitForTimeout(700) }
@@ -209,6 +210,15 @@ try {
   await page.waitForTimeout(350); await page.screenshot({ path: `${data}/permissions.png` })
   await page.keyboard.press('Escape'); check('Esc closes a popup', (await popup().count()) === 0)
   await run('/permissions revoke 1'); check('/permissions revoke', await page.waitForFunction(() => jarvis.S.commands.length === 0).then(() => true, () => false))
+  await page.evaluate(() => { document.querySelector('#notices').replaceChildren(); jarvis.show('memory') })
+  const has = (f) => page.waitForFunction(f, null, { timeout: 4000 }).then(() => true, () => false)
+  check('found facts wait in Memory', (await page.textContent('#view')).includes('Instead of: Has a cat') && (await page.textContent('#tabs')).includes('Memory2'))
+  await page.click('[aria-label="Remember: Has a cat called Miso"]'); check('a found fact is saved in place of the old one', await has(() => jarvis.S.memories.join() === 'Likes tea,Has a cat called Miso'))
+  await page.click('[aria-label="No: Plays chess"]'); check('a found fact is declined', await has(() => !jarvis.S.learned.some((r) => r.state === 'waiting') && !document.querySelector('#tabs').textContent.includes('Memory1')))
+  await page.click('[aria-label="Undo: Has a cat called Miso"]'); check('and it can be undone', await has(() => jarvis.S.memories.join() === 'Likes tea,Has a cat'))
+  await page.click('[aria-label="Pin Likes tea"]'); check('a fact is pinned', await has(() => jarvis.S.pinned.join() === 'Likes tea' && document.querySelector('[aria-label="Pin Likes tea"]').textContent === 'Pinned'))
+  await page.screenshot({ path: `${data}/memory.png` })
+  await page.evaluate(() => jarvis.on.learned({ items: [{ id: 'l1', fact: 'Keeps bees', replaces: '', state: 'saved' }] })); check('a learned fact is shown with undo', (await page.locator('.notice .btn', { hasText: 'Undo' }).count()) === 1)
   await run('/memories'); check('/memories', (await page.textContent('#view')).includes('2. Has a cat'))
   await page.fill('#input', '/forget '); check('/forget lists the facts', (await page.locator('#commands li').allTextContents()).join().includes('Has a cat'))
   await page.keyboard.type('2'); await page.keyboard.press('Enter')
