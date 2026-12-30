@@ -128,6 +128,7 @@ class Core:
                              changed=lambda what, item: self.emit("changed", {
                                  "what": what, "id": item.get("id", ""), "items": self._list(what)}))
         self.nudged = nudges.Log(data_dir / "nudges.json")
+        self.can.regrouped, self.can.grouped = self._give_tools, self.cfg.tool_groups
         self.claude = Claude(data_dir, lambda: self.ws.root)
         self._use_tools()
         self.engine.tool_runner = lambda call: self.can.call(call.name, call.arguments)
@@ -167,6 +168,9 @@ class Core:
     def _use_tools(self) -> None:
         self.can.mode = self.settings["tools"]
         self.ws.run_any = self.can.mode == "all"
+        self._give_tools()
+
+    def _give_tools(self) -> None:
         self.engine.tools = self.can.specs()
 
     def _pick_model(self) -> bool:
@@ -910,6 +914,8 @@ class Core:
             if self._day != datetime.now().date() or not any(role == "user" for role, _ in self.turns):
                 if (system := self._system(text)) != self.engine.system_prompt:
                     self.engine.system_prompt = system
+            if self.can.load_for(text):
+                self._give_tools()
             self._more_until = 0.0
             self.can.seen.add_text(text)
             self.turns.append(("user", text))
@@ -969,6 +975,10 @@ class Core:
             self.ws.changes.clear()
             await self.engine.clear()
             self.engine.system_prompt = self._system()
+            if self.can.groups:
+                self.can.groups.clear()
+                self._give_tools()
+                self.job(self.engine.read_ahead())  # the shorter list, while you type
             if old:
                 self.job(self._summarize(old))
         return self._chat_view()
@@ -979,9 +989,12 @@ class Core:
             await self.halt()
             self.chat, self.turns, self.tool_log = chat, list(chat.messages), dict(chat.tools)
             self.can.seen = web.Seen()
+            self.can.groups.clear()
             for role, text in self.turns:
                 if role == "user":
                     self.can.seen.add_text(text)
+                    self.can.load_for(text)
+            self._give_tools()
             await self.engine.clear()
             self.engine.system_prompt = self._system()
             self.engine.history = history.build(self.turns, self.cfg.history_budget_chars).text
@@ -1081,7 +1094,7 @@ class Core:
         return self._accounts_changed()
 
     def _accounts_changed(self) -> dict:
-        self.engine.tools = self.can.specs()
+        self._give_tools()
         if self.engine.ready:
             self.engine.system_prompt = self._system()
         return self.accounts.view()

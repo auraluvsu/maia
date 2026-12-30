@@ -56,7 +56,7 @@ IDEA_KINDS = ("theory", "project")
 # With tools = "read": what only looks something up, here or online, or runs in the sandbox.
 READS = frozenset((
     "web_search", "read_page", "get_weather", "run_code", "list_windows", "system_status", "look_at_screen", "list_tasks",
-    "get_time", "list_ideas", "list_artifacts", "github_open", "github_issues", "github_read", "github_projects",
+    "get_time", "more_tools", "list_ideas", "list_artifacts", "github_open", "github_issues", "github_read", "github_projects",
     "search_mail", "read_mail", "list_events"))
 IDEA_STATES = ("open", "exploring", "supported", "refuted", "building", "shelved")
 
@@ -80,6 +80,23 @@ class Abilities:
         self.accounts = accounts  # accounts.Accounts; None: none
         self.seen = web.Seen()
         self.mode = "all"  # tools.MODES: "off", "read" or "all"
+        self.grouped = True  # False: the model has them all from the start
+        self.groups: set[str] = set()  # of online.GROUPS, the ones this chat has needed
+        self.regrouped: Callable[[], None] = lambda: None  # called when the model loaded one itself
+
+    def load_for(self, text: str) -> bool:
+        """Load the groups of tools a message is about. Returns whether there are new ones.
+
+        They then stay for the chat, as every change of the tools has the model read everything again.
+        """
+        new = {n for n in self._to_load() if online.GROUPS[n].words.search(text)}
+        self.groups |= new
+        return bool(new)
+
+    def _to_load(self) -> list[str]:
+        """Groups the model could use but doesn't have yet."""
+        return [n for n, g in online.GROUPS.items()
+                if n not in self.groups and self.accounts and self.accounts.on(g.account)] if self.grouped and self.mode != "off" else []
 
     def specs(self) -> list[dict]:
         if self.mode == "off":
@@ -94,7 +111,10 @@ class Abilities:
         on = self.accounts.view() if self.accounts else {}
         hidden |= {n for account, names in (("github", online.GITHUB), ("google", online.GOOGLE))
                    if not on.get(account) for n in names}
-        return [*(_tools.specs(self.mode) or []), *(s for n, (s, _) in REGISTRY.items() if n not in hidden)]
+        rest = self._to_load()
+        hidden |= {"more_tools", *(n for name in rest for n in online.GROUPS[name].tools)}
+        more = [_more_tools(rest)] if rest else []
+        return [*(_tools.specs(self.mode) or []), *(s for n, (s, _) in REGISTRY.items() if n not in hidden), *more]
 
     async def call(self, name: str, arguments: str) -> Result:
         if self.mode == "off" or self.mode == "read" and name in REGISTRY and name not in READS:
@@ -438,6 +458,28 @@ async def list_artifacts(a: Abilities, id: str | None = None) -> Result:
     items = a.artifacts.all()
     return Result("\n".join(f"- [{x['id']}] {x['kind']}: {x['title']} (v{x['version']})" for x in items)
                   or "No artifacts yet.", f"listed {len(items)} artifacts")
+
+
+# ---- more tools --------------------------------------------------------------------------------------
+@ability("", ("group",), group=S)  # its description depends on what there is: _more_tools
+async def more_tools(a: Abilities, group: str) -> Result:
+    known = online.GROUPS.get(group)
+    if not known or not (a.accounts and a.accounts.on(known.account)):
+        return Result("Error: there is no such group of tools.", f"no tools for {group}", False)
+    if group not in a.groups:
+        a.groups.add(group)
+        a.regrouped()
+    names = [n for n in known.tools if a.mode == "all" or n in READS]
+    return Result(f"You now have {', '.join(names)}. Call the one you need.", f"got the tools for {group}")
+
+
+def _more_tools(groups: list[str]) -> dict:
+    """The definition of more_tools, for the groups that aren't loaded."""
+    about = " ".join(f"{n}: {online.GROUPS[n].about}." for n in groups)
+    return {"type": "function", "function": {
+        "name": "more_tools",
+        "description": f"Get more tools, before you work around a missing one with a command or code. {about}",
+        "parameters": {"type": "object", "properties": {"group": one_of(*groups)}, "required": ["group"]}}}
 
 
 # ---- memory ------------------------------------------------------------------------------------------

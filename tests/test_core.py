@@ -418,9 +418,31 @@ async def test_connecting_an_account_offers_its_tools(core, monkeypatch):
     async def waiting(): return []
     monkeypatch.setattr(core.accounts, "waiting", waiting)
     assert await core.do_connect("github") == {"github": True, "google": False}
-    assert "github_open" in str(core.engine.tools) and "GitHub" in core.engine.system_prompt
+    assert "more_tools" in str(core.engine.tools) and "GitHub" in core.engine.system_prompt
     await core.do_disconnect("github")
-    assert "github_open" not in str(core.engine.tools) and "GitHub" not in core.engine.system_prompt
+    assert "more_tools" not in str(core.engine.tools) and "GitHub" not in core.engine.system_prompt
+
+
+async def test_tools_are_loaded_for_the_chat_that_needs_them(core):
+    core.accounts.data |= {"github": True, "google": {"refresh": "x"}}
+    core._give_tools()
+    has = lambda name: name in {s["function"]["name"] for s in core.engine.tools}
+    core.engine.script = ["Two."]
+    await core.do_send("How many issues are open?")
+    await core.turn
+    assert has("github_open") and not has("search_mail")
+    await core.do_send("Thanks. And how are you?")
+    await core.turn
+    assert has("github_open")  # they stay for the chat
+    old = core.chat.id
+    await core.do_new_chat()
+    assert not has("github_open") and has("more_tools")
+    core.engine.script = [ToolCall("1", "more_tools", '{"group": "mail"}'), "Done."]
+    await core.do_send("Did Anna write?")
+    await core.turn
+    assert has("search_mail")
+    await core.do_open_chat(old)
+    assert has("github_open") and not has("search_mail")
 
 
 async def test_reading_a_reply_again(core, monkeypatch):
