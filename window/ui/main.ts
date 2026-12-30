@@ -163,6 +163,7 @@ function grow() { input.style.height = 'auto'; input.style.height = `${Math.min(
 const THINKING = { off: 'Answer at once', on: 'Slower, better at hard questions', auto: 'As the model prefers' } as Record<string, string>
 const TOOLS = { all: 'Look things up and, when you approve, change them', read: 'Only look things up', off: 'No tools' } as Record<string, string>
 const VOICE = { on: 'Talk and be read to. A natural voice on the graphics card reloads the model', off: 'Frees the memory of the speech models. You can still type' } as Record<string, string>
+const APPROVE = { on: 'Events, mail drafts, project files and GitHub go ahead without a click. Commands, merging and unknown addresses still ask', off: 'Ask before every change' } as Record<string, string>
 const FOCUS = { on: 'From now on, until you change it', auto: 'After 30 minutes in your work apps', off: 'Tell me everything at once' } as Record<string, string>
 const now = (is: boolean, text = '') => (is ? ['In use', text].filter(Boolean).join('. ') : text)
 const choices = (k: string, from: Record<string, string>) => () => Object.entries(from).map(([value, does]) => ({ value, does: now(S.settings[k] === value, does) }))
@@ -186,6 +187,8 @@ const LIST: Command[] = [
   { name: 'tools', args: '[all|read|off]', does: 'What the model may do', needs: 'There is nothing to choose from.', values: choices('tools', TOOLS), run: (v) => choose('tools', v, TOOLS) },
   { name: 'voice', args: '[on|off]', does: 'Turn the voice on, or off to free memory', run: voice,
     values: () => Object.entries(VOICE).map(([value, does]) => ({ value, does: now(S.settings.voice_on === (value === 'on'), does) })) },
+  { name: 'auto', args: '[on|off]', does: 'Let Maia make changes without asking each time', run: autoMode,
+    values: () => Object.entries(APPROVE).map(([value, does]) => ({ value, does: now((S.settings.approve === 'auto') === (value === 'on'), does) })) },
   { name: 'permissions', args: '[revoke <n>]', does: 'See or take back what is always allowed', run: permissions,
     values: () => allowed().map((a, i) => ({ value: `revoke ${i + 1}`, does: a.text, fill: true })) },
   { name: 'settings', also: ['config'], does: 'See and change the settings', run: () => show('settings') },
@@ -231,11 +234,17 @@ async function save(changes: any) {
   if (!r) return false
   S.settings = r
   showVoice()
+  body.classList.toggle('auto', r.approve === 'auto')
   if (r.model) S.models[r.model] ??= r.model // a file, given by its path
   if ('place' in changes) weather()
   scene!.calm = r.frames === 'calm'
   if (S.view === 'settings') drawView()
   return true
+}
+function autoMode(v: string) {
+  v = v.toLowerCase() || (S.settings.approve === 'auto' ? 'off' : 'on')
+  if (!(v in APPROVE)) { notice('/auto can be on or off.', 'warn'); return false }
+  saved({ approve: v === 'on' ? 'auto' : 'ask' }, `Auto mode ${v}. ${APPROVE[v]}.`)
 }
 async function focus(v: string) {
   v = v.toLowerCase()
@@ -551,6 +560,7 @@ async function drawView() {
       row('Answer to “Maia”', 'Keeps the microphone open. What it hears stays on this computer, and is dropped unless you say her name first.', toggle('wake')),
       row('Think before answering', 'Slower, better at hard questions. Reloads the model.', pick('reasoning', { off: 'Off', on: 'On', auto: 'As the model prefers' })),
       row('Tools', 'What Maia may do. Changes still wait for your approval', pick('tools', { all: 'Look things up and change them', read: 'Only look things up', off: 'None' })),
+      row('Approve by itself', 'Events, mail drafts, project files and GitHub go ahead without a click. Once a chat has read a web page, mail or issue, files and GitHub ask again. Commands, merging and unknown addresses always ask', pick('approve', { ask: 'Ask me every time', auto: 'Auto mode' })),
       row('System prompt', S.settings.system || S.ownSystem ? 'You added your own instructions' : 'Add your own instructions', button('Edit', 'Edit the system prompt', editSystem)),
       row('About you', 'What Maia should always know', button('Edit', 'Edit about you', editAbout)),
       row('Learn about you', 'When a chat goes quiet, look in what you wrote for lasting facts', pick('learn', { ask: 'Ask me before saving', self: 'Save by itself, with undo', off: 'Only when I say so' })),
@@ -765,6 +775,7 @@ async function start() {
   })
   sound.setVolume(S.settings.voice_volume)
   showVoice()
+  body.classList.toggle('auto', d.settings.approve === 'auto')
   showFocus(d.focus)
   showModel(d.model)
   drawModes()
