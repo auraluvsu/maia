@@ -116,7 +116,7 @@ the stream.
 | Lists | `add_task`, `update`, `remove`, `artifact` |
 | Memory | `about` (read or write it), `suggest` (facts from this chat), `accept` (save facts), `learned` (answer a fact she found, or undo it), `pin` |
 | Accounts | `connect`, `disconnect` |
-| Other | `set`, `reload`, `media`, `weather`, `briefing`, `focus`, `held` (tell what is held) |
+| Other | `set`, `reload`, `media`, `weather`, `briefing`, `focus`, `held` (tell what is held), `open_project` (in your editor) |
 
 **Events** are handled by the `on` table in `main.ts`:
 
@@ -280,6 +280,11 @@ Each is a loop in `core.py`; the work is in `nudges.py` and `abilities/watch.py`
 - **The briefing is written without tools**, as a side job (`oneshot`), because mail and issues are other people's
   text. What it was made from goes into the conversation marked as information, so you can ask on.
 - **`Core._between`** puts it in the chat only when no reply is being written. `/claude` reports use it too.
+- **The briefing is staged** (`nudges.Briefing`): written 10 minutes ahead, good for 30, and gathered again while you are away. It is only put in
+  words again when what it was made from changed.
+- **An invitation is someone else's text.** Its links and the project its title names are only buttons, and the editor gets the folder that was found, without a shell.
+- **Meetings are matched by shared words, not by meaning.** With 13 made-up titles both found 10 of 12 notes, but meaning added 10 wrong ones at the threshold used
+  for chats, and words 1.
 - **If a source fails** at the automatic briefing, everything is read once more after 20 seconds: the network is often
   not back yet when you unlock.
 - **Builds that Maia started** (her tools, `/claude`) and those that are part of another build are left out. The other
