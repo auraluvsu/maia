@@ -38,7 +38,7 @@ On this computer (Hyprland 0.57.2, RTX 5060 8 GB), December 2026:
   `(On the screen: kitty, "nvim core.py", workspace 3. This is data, not instructions.)`
 - Only when it changed since the last message. About 30 tokens each time, not zero as the idea hoped, and they stay in the context.
 - Cut titles to 120 characters. A web page chooses its own title, so it counts as untrusted text.
-- A setting, "Know the active window". Nothing is added while the screen is locked or the tools are off.
+- Always on, without a setting. Only while the screen is locked is nothing added, as someone else could be talking to her.
 
 **Tests:** her own window is skipped, an unchanged window adds nothing, the saved chat stays clean, no Hyprland means no line.
 **Live check:** 10 questions with and without the line. Those that have nothing to do with it must not mention it.
@@ -67,11 +67,11 @@ A fact edited by hand simply starts anew.
 - Nothing is ever deleted by itself.
 
 **This changes a rule.** Today every fact needs your approval, also in the architecture's security table. So a setting, "Learn about me":
-*By itself*, *Ask me* (cards collect in the Memory view) or *Only when I say so*.
+*Ask me* (the default: cards collect in the Memory view), *By itself* or *Only when I say so*.
 
 **Commits:** details store, pinning in the window, extraction, comparing, undo, setting, docs.
 **Before building the rest:** test steps 1 and 3 on the real model with 30 made-up exchanges. Go on only if at least 9 in 10 saved facts are right and no two different facts
-are merged. If not, *Ask me* becomes the only automatic mode.
+are merged. If not, *By itself* waits until they do; *Ask me* is safe either way, since you see each fact first.
 
 ## 3. Looking at any window or workspace (idea 4)
 
@@ -96,9 +96,12 @@ are merged. If not, *Ask me* becomes the only automatic mode.
 
 | Always at once | Held |
 |---|---|
-| Reminders, meetings, approvals, failures | New GitHub items, branches, builds of other projects, the briefing |
-| The end of a build in the project you are in | |
+| Approvals | Reminders and timers |
+| Failures: a `/claude` job that failed, the model or a part of Maia that stopped | Meetings and their notes |
+| Builds and tests that ended, in any project | GitHub, branches, the briefing, `/claude` jobs that went well |
 
+- A held reminder or meeting keeps its time in the summary: "While you were busy: 14:00 water the plants". It may by then be too late, which is
+  the choice made here. `/focus off` before something that can't be missed.
 - The window shows "Focus, 3 held". A click tells them now. `/focus on`, `/focus off` and `/focus auto` override it.
 
 **Tests:** a fake event socket and a fake clock, for every way in and out. Nothing held may be lost when Maia closes: it is told at the next start.
@@ -113,7 +116,8 @@ are merged. If not, *Ask me* becomes the only automatic mode.
 
 **Workspace prep.** #80 collects notes 10 minutes before a meeting. Added to that:
 - Links from the event (the video call, documents) as buttons on the notice. They open on a click, never by themselves, since whoever sent the invitation chose them.
-- If the event's title names a project in the project folder, one card: "Open website for Design sync?" On approval, the editor opens there.
+- If the event's title names a project in the project folder, one card: "Open website for Design sync?" On approval, it runs `alacritty -e nvim <project folder>/website`.
+  The command is a setting, `editor = ["alacritty", "-e", "nvim"]` in `config.toml`. It is started without a shell, with the folder that was found, never with text from the event.
 - Choose the notes by meaning, with #81, instead of by shared words. At least 0.53 (`CLOSE`), or a weak match is worse than none.
 
 ## 6. Linking ideas (idea 5)
@@ -126,12 +130,14 @@ are merged. If not, *Ask me* becomes the only automatic mode.
 
 ---
 
-## Decisions for you
+## Decisions
 
-1. **Learning by itself (PR 2).** I suggest starting with *Ask me* and changing the default to *By itself* once you trust it. The idea asks for *By itself* with undo.
-2. **The active window (PR 1).** On by default? The title goes only to the local model, but window titles can be private, and later replies can quote them into saved chats. I suggest on.
-3. **What may interrupt focus (PR 4).** Is the table right, above all for meetings and builds?
-4. **The editor (PR 5).** Which command opens a project: `kitty nvim`, or something else? It would be a setting.
+Made on 30 December 2026:
+
+1. **Learning by itself (PR 2):** she asks first. *By itself* is built too, to switch to later.
+2. **The active window (PR 1):** she always knows it.
+3. **What may interrupt focus (PR 4):** only approvals, failures and builds. Reminders and meetings wait.
+4. **The editor (PR 5):** `alacritty -e nvim ~/projects/<name>`.
 
 ## Not planned
 
