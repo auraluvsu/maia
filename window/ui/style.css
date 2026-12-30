@@ -138,3 +138,4 @@ nav .narrow{display:none}nav .narrow[aria-pressed=true]{color:var(--hot);backgro
 .rowitem small{display:block;color:var(--dim,#7fa8bd);font-size:13px}.rowitem .pin{opacity:0;font-size:13px;color:var(--cyan)}.rowitem:hover .pin,.rowitem .pin.on,.rowitem .pin:focus-visible{opacity:1}
 .notice .btn{flex:none;align-self:center}.notice span{flex:1}
 #focus{padding:0 10px;color:var(--amber);background:rgba(2,8,15,.82);pointer-events:auto;flex:none}
+.near{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:14px;color:var(--soft)}.near button{color:var(--cyan)}.near button:hover{text-decoration:underline}
