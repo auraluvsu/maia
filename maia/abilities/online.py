@@ -339,7 +339,7 @@ async def mail(accounts: Accounts, query: str, limit: int = 10) -> list[tuple[di
     return [(t, t["messages"][-1]) for t in threads if t.get("messages")]
 
 
-def _mail_line(t: dict, m: dict) -> str:
+def mail_line(t: dict, m: dict) -> str:
     unread = "unread, " if "UNREAD" in (m.get("labelIds") or []) else ""
     return (f"[{t.get('id')}] {unread}{m.get('date', '')} {_one(_from(m))}: {_one(m.get('subject')) or '(no subject)'}"
             f"\n    {_one(m.get('snippet'))}")
@@ -349,7 +349,7 @@ def _mail_line(t: dict, m: dict) -> str:
          query=d(S, "Gmail search, e.g. is:unread in:inbox newer_than:2d, from:anna, subject:invoice"),
          limit=d(I, "1 to 25, normally 10"))
 async def search_mail(a: Abilities, query: str, limit: int = 10) -> Result:
-    lines = [_mail_line(t, m) for t, m in await mail(a.accounts, query, limit)]
+    lines = [mail_line(t, m) for t, m in await mail(a.accounts, query, limit)]
     return Result(OTHERS.format("Gmail") + "\n".join(lines) if lines else "No mail matches.",
                   f"searched mail for “{query[:60]}” ({len(lines)} found)")
 
