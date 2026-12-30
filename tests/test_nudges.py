@@ -152,3 +152,87 @@ def test_what_a_meeting_is_about():
     about = nudges.subject(meeting(description="Join: https://zoom.us/j/1 <b>Budget</b>", attendees=[
         {"email": "me@x.org", "self": True}, {"email": "anna.berg@x.org"}, {"displayName": "Sam Lee"}]))
     assert about == "solar panels join budget anna berg sam lee"
+
+
+# ---- written ahead -----------------------------------------------------------------------------------
+@pytest.fixture
+async def at(core, desk, monkeypatch):
+    """A clock for the core, and a count of the briefings written."""
+    now = [datetime(2026, 12, 30, 8, 45)]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None): return now[0]
+    monkeypatch.setattr(module, "datetime", Clock)
+    core.can.tasks.add(title="Water the plants", status="doing")
+    core.written = 0
+
+    async def oneshot(*_):
+        core.written += 1
+        return f"Briefing {core.written}."
+    core.engine.oneshot = oneshot
+    core.job(core._brief())
+    return lambda h, m: now.__setitem__(0, datetime(2026, 12, 30, h, m))
+
+
+async def test_the_briefing_is_written_ahead(core, desk, at):
+    await asyncio.sleep(0.05)
+    assert not core.written
+    at(8, 51)
+    await until(lambda: core._staged)
+    await asyncio.sleep(0.05)
+    assert core.written == 1 and not core.turns
+    at(9, 0)
+    await until(lambda: core.turns)
+    assert core.written == 1 and core.turns == [("assistant", "Briefing 1.")]
+
+
+async def test_a_late_unlock_gets_a_fresh_one(core, desk, at):
+    desk.locked = True
+    at(8, 51)
+    await until(lambda: core._staged)
+    at(10, 0)
+    await until(lambda: core._staged.made.hour == 10)
+    assert core.written == 1  # nothing changed, so it wasn't put in words again
+    core.can.tasks.add(title="Call the bank", status="doing")
+    at(11, 0)
+    await until(lambda: core.written == 2)
+    assert not core.turns
+    desk.locked = False
+    await until(lambda: core.turns)
+    assert core.turns == [("assistant", "Briefing 2.")]
+
+
+# ---- links and the project of a meeting ----------------------------------------------------------------
+def test_links_of_a_meeting():
+    event = meeting(hangoutLink="https://meet.google.com/abc", location="Room 2", description=(
+        '<a href="https://docs.example.org/d/1?a=1&amp;b=2">Plan</a> (see https://docs.example.org/d/1?a=1&b=2). http://plain.example javascript:alert(1)'))
+    assert nudges.links(event) == [("meet.google.com", "https://meet.google.com/abc"), ("docs.example.org", "https://docs.example.org/d/1?a=1&b=2")]
+    assert nudges.links(meeting()) == []
+
+
+@pytest.mark.parametrize("title, found", [
+    ("Design sync: Solar-App", "solar_app"), ("solar plans", "solar"), ("Solarium visit", ""), ("Weekly team sync", ""), ("../secrets", "")])
+def test_the_project_of_a_meeting(tmp_path, title, found):
+    for name in ("solar", "solar_app", "team", "notes"):
+        (tmp_path / name / ".git").mkdir(parents=True)
+    (tmp_path / "secrets").mkdir()
+    assert nudges.project({"summary": title}, tmp_path) == found
+
+
+async def test_a_meeting_offers_its_project_and_links(core, desk, monkeypatch):
+    connect(core, monkeypatch)
+    (core.ws.root / "solar" / ".git").mkdir(parents=True)
+    await core._prepare(meeting(description="https://zoom.example/j/1"), datetime(2026, 12, 30, 10))
+    assert events(core, "notice")[0]["actions"] == [{"name": "Open solar", "project": "solar"}, {"name": "zoom.example", "url": "https://zoom.example/j/1"}]
+    [art] = core.can.artifacts.all()
+    assert "<https://zoom.example/j/1>" in core.can.artifacts.load(art["id"])["content"]
+    opened = []
+
+    async def launch(*argv): opened.append(argv)
+    monkeypatch.setattr(module.desktop, "launch", launch)
+    assert not opened  # only on a click
+    await core.do_open_project("solar")
+    assert opened == [("alacritty", "-e", "nvim", str(core.ws.root / "solar"))]
+    with pytest.raises(ValueError, match="no git project"):
+        await core.do_open_project("../solar")
