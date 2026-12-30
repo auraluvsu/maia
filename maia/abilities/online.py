@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 
 from ..tools import Result, always_label, cap
 from . import Abilities, B, I, S, ability, d, one_of
-from .accounts import AccountError, NoAnswer, count
+from .accounts import AccountError, Accounts, NoAnswer, count
 
 GITHUB = ("github_open", "github_issues", "github_read", "github_projects", "github_create_issue", "github_comment",
           "github_set_issue", "github_create_pull", "github_merge_pull", "github_create_project",
@@ -331,18 +331,25 @@ def _from(m: dict) -> str:
     return f"{names[sender]} <{sender}>" if names.get(sender) else sender
 
 
+async def mail(accounts: Accounts, query: str, limit: int = 10) -> list[tuple[dict, dict]]:
+    """Conversations that match, each with its latest message."""
+    r = await accounts.gmail.call("search_threads", {
+        "query": query, "pageSize": max(1, min(25, int(limit))), "view": "THREAD_VIEW_SUMMARY"})
+    threads = (r.get("threads") or []) if isinstance(r, dict) else []
+    return [(t, t["messages"][-1]) for t in threads if t.get("messages")]
+
+
+def _mail_line(t: dict, m: dict) -> str:
+    unread = "unread, " if "UNREAD" in (m.get("labelIds") or []) else ""
+    return (f"[{t.get('id')}] {unread}{m.get('date', '')} {_one(_from(m))}: {_one(m.get('subject')) or '(no subject)'}"
+            f"\n    {_one(m.get('snippet'))}")
+
+
 @ability("Search the user's Gmail. Then use read_mail on what matters.", ("query",),
          query=d(S, "Gmail search, e.g. is:unread in:inbox newer_than:2d, from:anna, subject:invoice"),
          limit=d(I, "1 to 25, normally 10"))
 async def search_mail(a: Abilities, query: str, limit: int = 10) -> Result:
-    r = await a.accounts.gmail.call("search_threads", {
-        "query": query, "pageSize": max(1, min(25, int(limit))), "view": "THREAD_VIEW_SUMMARY"})
-    lines = []
-    for t in (r.get("threads") or []) if isinstance(r, dict) else []:
-        for m in (t.get("messages") or [])[-1:]:
-            unread = "unread, " if "UNREAD" in (m.get("labelIds") or []) else ""
-            lines.append(f"[{t.get('id')}] {unread}{m.get('date', '')} {_one(_from(m))}: {_one(m.get('subject')) or '(no subject)'}"
-                         f"\n    {_one(m.get('snippet'))}")
+    lines = [_mail_line(t, m) for t, m in await mail(a.accounts, query, limit)]
     return Result(OTHERS.format("Gmail") + "\n".join(lines) if lines else "No mail matches.",
                   f"searched mail for “{query[:60]}” ({len(lines)} found)")
 
@@ -383,6 +390,21 @@ def _when(text: str) -> datetime:
     return t.astimezone().replace(tzinfo=None) if t.tzinfo else t
 
 
+async def events(accounts: Accounts, begin: datetime, until: datetime, text: str = "") -> list[dict]:
+    r = await accounts.calendar.call("list_events", {
+        "startTime": begin.isoformat(), "endTime": until.isoformat(), "orderBy": "startTime", "pageSize": 50,
+        **({"fullText": text} if text else {})})
+    return (r.get("events") or []) if isinstance(r, dict) else []
+
+
+def event_line(e: dict) -> str:
+    at, to = ((e.get(k) or {}) for k in ("start", "end"))
+    when = f"{at.get('date')}, all day" if at.get("date") else f"{at.get('dateTime')} to {to.get('dateTime')}"
+    return (f"{when}: {_one(e.get('summary')) or '(no title)'}"
+            + (f", at {_one(e['location'])}" if e.get("location") else "")
+            + (f"\n    {_one(e['description'], 300)}" if e.get("description") else ""))
+
+
 @ability("The events in the user's Google Calendar, from now for a week unless told otherwise.",
          start=d(S, "Local time, e.g. 2026-04-30T00:00:00"), end=S, text=d(S, "Only events with these words"))
 async def list_events(a: Abilities, start: str = "", end: str = "", text: str = "") -> Result:
@@ -392,16 +414,7 @@ async def list_events(a: Abilities, start: str = "", end: str = "", text: str = 
         until += timedelta(days=1)  # a date: that whole day
     if until <= begin:
         raise ValueError("the end must be after the start")
-    r = await a.accounts.calendar.call("list_events", {
-        "startTime": begin.isoformat(), "endTime": until.isoformat(), "orderBy": "startTime", "pageSize": 50,
-        **({"fullText": text} if text else {})})
-    lines = []
-    for e in (r.get("events") or []) if isinstance(r, dict) else []:
-        at, to = ((e.get(k) or {}) for k in ("start", "end"))
-        when = f"{at.get('date')}, all day" if at.get("date") else f"{at.get('dateTime')} to {to.get('dateTime')}"
-        lines.append(f"{when}: {_one(e.get('summary')) or '(no title)'}"
-                     + (f", at {_one(e['location'])}" if e.get("location") else "")
-                     + (f"\n    {_one(e['description'], 300)}" if e.get("description") else ""))
+    lines = [event_line(e) for e in await events(a.accounts, begin, until, text)]
     return Result(OTHERS.format("Google Calendar") + cap("\n".join(lines)) if lines else "No events then.",
                   f"calendar: {len(lines)} event{'' if len(lines) == 1 else 's'}")
 
