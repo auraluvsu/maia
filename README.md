@@ -63,6 +63,7 @@ fills in, `Esc` closes. After a command and a space, the list shows what can fol
 | `/chats`, `/sessions`, `/history` | Browse saved chats: `Enter` opens, `d` twice deletes |
 | `/resume <chat>` | Bring back a saved chat |
 | `/stop`, `/regen`, `/copy` | Stop the reply, replace it, copy it as Markdown |
+| `/briefing` | [What matters today](#what-she-brings-up-herself), now |
 | `/reload` | Restart the model, keeping the chat |
 | `/model [name\|path]` | Switch model, by name or to any `.gguf` file; `default` is the one in the config file |
 | `/reasoning [auto\|on\|off]` | Whether the model thinks first; `auto` leaves it to the model |
@@ -132,7 +133,7 @@ The window is built on first start, and again whenever its source changes.
 | Read files in the project folder | Read outside the project folder |
 | Open apps and links, switch windows, media, volume | Open a web address it came up with itself |
 | Look at the screen when you ask | Remember a fact about you |
-| Tasks, reminders, ideas, artifacts | Save a mail draft or add a calendar event |
+| Tasks, reminders, ideas, artifacts, watching a git branch | Save a mail draft or add a calendar event |
 | | Create, comment on or close an issue; open or merge a pull request; change a project board |
 | Read your GitHub, Gmail and calendar, once connected; `gh` commands that only read | |
 
@@ -146,6 +147,25 @@ ask, even after "Always allow". To take back an "Always allow", remove it at the
 The window draws at your screen's refresh rate. That takes some of the graphics card from the
 model: at 280 Hz, replies came about 10% slower than at 70 frames a second. Settings, Frame rate,
 Save power goes back to 60 to 120.
+
+## What she brings up herself
+
+Each of these shows in the window and as a desktop notification, and is spoken when the voice is on. They work
+only while Maia is open.
+
+- **The daily briefing**, at 09:00. If Maia is closed or the screen is locked then, it comes as soon as you are
+  back. It covers the rest of today's calendar, unread mail that Gmail marks as important, open GitHub work, tasks that
+  are due, reminders and the weather, as far as they are connected or set. Settings, Daily briefing changes the
+  time, or turns it off when empty. `/briefing` gives one at any time.
+- **Before a meeting:** ten minutes ahead, she looks for past chats, remembered facts, tasks, ideas and open
+  GitHub items that share words with its title, description or guests, and puts what she finds in Artifacts.
+- **Builds and tests** that ran for over 30 seconds in the project folder, in any terminal: she says that they ended
+  and how long they took. Only the shell knows whether they passed. `cargo`, `make`, `npm`, `pytest` and others
+  are known; add more in `_PROGRAMS` in `maia/abilities/watch.py`.
+- **Git branches:** ask her to "watch main in website" and she tells you about new commits there. She doesn't fetch,
+  so what others push shows after you do.
+
+The first three can be turned off in Settings. For branches, ask her to stop.
 
 ## Hand a job to Claude
 
@@ -269,6 +289,7 @@ processes, messages, approvals, voice and security, and where to change what.
     maia/voice.py       Kokoro speaks, Parakeet or Whisper writes down what you say
     maia/qwen.py        the natural voices, in a process of their own
     maia/listen.py      the open microphone: her name, when you are done, when you interrupt
+    maia/nudges.py      the daily briefing, and notes before a meeting
     maia/memory.py, chats.py, history.py, relevance.py   what it remembers
     maia/config.py      the settings file
 
