@@ -78,8 +78,8 @@ Kokoro, Parakeet, Whisper and the small listening models run on the CPU, in thre
 2. Electron takes a single-instance lock. A second `maia` only focuses the open window, or with
    `--talk` starts or stops the microphone there.
 3. The main process starts the core with the repo's `.venv/bin/python`, then opens the page.
-4. The core loads the settings, picks the model and its flags, and starts three loops: telemetry,
-   reminders and speech.
+4. The core loads the settings, picks the model and its flags, and starts its loops: telemetry,
+   reminders, speech, GitHub and what she [brings up herself](#what-she-brings-up-herself).
 5. A Qwen voice loads **before** the model, so that llama.cpp fits the model into the VRAM that is
    left. Then `llama server` starts, and the core polls `/health` for up to 5 minutes.
 6. The system prompt and tool definitions are read ahead, so the first reply doesn't wait for them.
@@ -116,7 +116,7 @@ the stream.
 | Lists | `add_task`, `update`, `remove`, `artifact` |
 | Memory | `about` (read or write it), `suggest` (facts from this chat), `accept` (save facts) |
 | Accounts | `connect`, `disconnect` |
-| Other | `set`, `reload`, `media`, `weather` |
+| Other | `set`, `reload`, `media`, `weather`, `briefing` |
 
 **Events** are handled by the `on` table in `main.ts`:
 
@@ -192,7 +192,7 @@ llama.cpp caches and in `model_dirs`.
 
 ## 7. Tools and approvals
 
-The model sees up to 46 tools: 4 for files and commands (`tools.py`) and 42 abilities
+The model sees up to 47 tools: 4 for files and commands (`tools.py`) and 43 abilities
 (`abilities/__init__.py`). An ability is hidden when it can't work: `run_code` without `bwrap`,
 `look_at_screen` without the model's vision file, and the 17 for accounts until you connect one.
 
@@ -210,6 +210,7 @@ too, so the model can react to them.
 | `abilities/online.py` | GitHub, mail and calendar tools | `accounts.py` |
 | `abilities/accounts.py` | Signing in, and a small MCP client | GitHub's and Google's MCP servers |
 | `abilities/store.py` | JSON lists: tasks, reminders, ideas | |
+| `abilities/watch.py` | Builds that end, new commits on a branch | `psutil`, `git` |
 
 **A command takes one of two paths:**
 
@@ -236,6 +237,25 @@ permissions allow a draft but not sending. What is read is marked as data, and a
 before they are opened.
 
 `Core._watch` looks at GitHub every 10 minutes and shows what others opened.
+
+### What she brings up herself
+
+Each is a loop in `core.py`; the work is in `nudges.py` and `abilities/watch.py`. `Core._nudge` shows, says and notifies.
+
+| Loop | Every | Does |
+|---|---|---|
+| `_brief` | 5 s | From the set time on, once a day, when the model runs and the screen isn't locked (`desktop.locked`, so no idle daemon is needed) |
+| `_meet` | 2 min | Asks the calendar what starts within 10 minutes, and ranks what Maia knows against it by BM25 |
+| `_builds` | 5 s | Lists the processes. A known build program in the project folder that is gone after 30 s or more is told |
+| `_branches` | 15 s | Compares the watched branches' tips, here and on the remotes as last fetched |
+
+- **The briefing is written without tools**, as a side job (`oneshot`), because mail and issues are other people's
+  text. What it was made from goes into the conversation marked as information, so you can ask on.
+- **`Core._between`** puts it in the chat only when no reply is being written. `/claude` reports use it too.
+- **If a source fails** at the automatic briefing, everything is read once more after 20 seconds: the network is often
+  not back yet when you unlock.
+- **Builds that Maia started** (her tools, `/claude`) and those that are part of another build are left out. The other
+  arguments of a command are never shown, as they may hold a password.
 
 ## 8. Voice
 
@@ -303,6 +323,8 @@ at the first message of a chat, and then stay, so the model need not read its pr
 | `~/.local/share/maia/permissions.json` | Folders, commands and kinds of action you always allow | `permissions.py` |
 | `~/.local/share/maia/chats/` | One JSON file per chat | `chats.py` |
 | `~/.local/share/maia/{tasks,reminders,ideas}.json` | Lists | `abilities/store.py` |
+| `~/.local/share/maia/nudges.json` | The last briefing and the meetings already told | `nudges.py` |
+| `~/.local/share/maia/branches.json` | Watched git branches | `abilities/watch.py` |
 | `~/.local/share/maia/artifacts/` | One JSON file each, with earlier versions | `abilities/artifacts.py` |
 | `~/.local/share/maia/claude.json`, `claude/` | Open `/claude` jobs, and their git worktrees | `claude.py` |
 | `~/.local/share/maia/voice/` | Speech and listening models | You; Whisper downloads itself |
@@ -390,5 +412,7 @@ run those yourself before opening a pull request.
 - **Linux and Hyprland.** Window control needs `hyprctl`, and screenshots need `grim`.
 - **Runs from a checkout.** `app.py` expects `window/` and `.venv/` beside the package, so it must be
   installed with `--editable`.
-- **Reminders ring only while Maia is open.** Missed ones are announced at the next start.
+- **Reminders ring only while Maia is open.** Missed ones are announced at the next start. The briefing, meetings, builds
+  and branches also need Maia open.
+- **How a build ended is unknown.** Only its parent process gets the exit code.
 - **`reasoning` in `config.toml` does nothing.** The Settings view decides whether the model thinks first.
