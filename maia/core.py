@@ -40,15 +40,16 @@ from .voice import Sentences, Voice, joined, take
 
 WATCH_EVERY = 600  # seconds between looks at GitHub
 BRIEF_EVERY = 5  # seconds between checks whether the briefing is due and you are there
+MEET_EVERY = 120  # seconds between looks at the calendar for a meeting that starts soon
 NETWORK_WAIT = 20  # seconds the network gets to come back, after the computer slept
 SETTINGS = Path.home() / ".config" / "maia" / "jarvis.json"
 DEFAULTS = {"voice_on": True, "voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "voice_volume": 1.0, "reasoning": "off",
             "workspace": str(Path.home() / "projects"), "place": "", "quality": "high",
             "frames": "screen", "wake": True, "model": "",
-            "tools": "all", "system": "", "briefing": "09:00"}
+            "tools": "all", "system": "", "briefing": "09:00", "prepare": True}
 # voice_on: whether the speech models may be loaded at all. voice: whether replies are read aloud.
 # model: a name or a .gguf file, or "" for the config's. system: your own system prompt, or "" for the config's.
-# briefing: when the daily briefing is due, or "" for never.
+# briefing: when the daily briefing is due, or "" for never. prepare: notes before a meeting.
 CHOICES = {"reasoning": ("off", "on", "auto"), "tools": MODES}
 VOICE_OFF = "The voice is off. Turn it on with /voice on, or in Settings."
 PERSONA = (
@@ -201,7 +202,7 @@ class Core:
         return task
 
     async def start(self) -> None:
-        for loop in (self._telemetry(), self._ring(), self._talk(), self._watch(), self._brief()):
+        for loop in (self._telemetry(), self._ring(), self._talk(), self._watch(), self._brief(), self._meet()):
             self.job(loop)
         await self._load()
         if self.settings["voice"] and self.settings["voice_on"] and self.voice.can_speak:
@@ -415,7 +416,7 @@ class Core:
         self.emit("notice", {"level": "", "text": f"{said}\n{more}".strip()})
         self._say(said)
         self._said()
-        await self._notify(title, more or said)
+        await self._notify(title, f"{said}\n{more}".strip())
 
     @staticmethod
     async def _notify(title: str, text: str) -> None:
@@ -458,6 +459,34 @@ class Core:
         self._said()
         await self._notify("Daily briefing", text or facts)
         return True
+
+    async def _meet(self) -> None:
+        """Just before a meeting, collect what Maia knows about it."""
+        while True:
+            if self.settings["prepare"] and self.can.mode != "off" and self.accounts.on("google"):
+                try:
+                    now = datetime.now().replace(microsecond=0)
+                    for event in await online.events(self.accounts, now, now + nudges.SOON):
+                        at = nudges.starts(event)
+                        if at and now < at <= now + nudges.SOON and self.nudged.first_time(nudges.key(event)):
+                            await self._prepare(event, at)
+                    self._troubles.pop("The calendar", None)
+                except Exception as e:
+                    self._trouble("The calendar", e)
+            await asyncio.sleep(MEET_EVERY)
+
+    async def _prepare(self, event: dict, at: datetime) -> None:
+        name = nudges.title(event)
+        found = await nudges.related(self.can, self.chats.all()[:200], nudges.subject(event))
+        more = ""
+        if found:
+            page, text = f"Notes for {name}"[:120], nudges.notes(event, found)
+            old = next((a for a in self.can.artifacts.all() if a["title"] == page), None)  # it meets every week
+            self.can.artifacts.edit(old["id"], content=text) if old else self.can.artifacts.create(page, "document", text)
+            # Without its id, so that the window lists it but doesn't open it over what you are doing.
+            self.emit("changed", {"what": "artifacts", "id": "", "items": self._list("artifacts")})
+            more = f"What I know about it is in Artifacts, under “{page}”."
+        await self._nudge("Calendar", f"{name} starts at {at:%H:%M}.", more)
 
     async def _between(self, show: Callable[[], None]) -> None:
         """Put something in the chat once no reply is being written."""

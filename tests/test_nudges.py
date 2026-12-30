@@ -116,3 +116,39 @@ async def test_the_briefings_time(core):
     assert (await core.do_set({"briefing": ""}))["briefing"] == ""
     with pytest.raises(ValueError, match="like 09:00"):
         await core.do_set({"briefing": "nine"})
+
+
+# ---- before a meeting --------------------------------------------------------------------------
+def meeting(minutes=8, **more):
+    at = datetime.now().astimezone() + timedelta(minutes=minutes)
+    return {"id": "e1", "summary": "Weekly sync: solar panels", "start": {"dateTime": at.isoformat()}, "end": {}, **more}
+
+
+async def test_a_meeting_is_prepared_once(core, desk, monkeypatch):
+    monkeypatch.setattr(module, "MEET_EVERY", 0.01)
+    connect(core, monkeypatch, day=[meeting(), meeting(-20, id="e0"), {"summary": "Trip", "start": {"date": "2026-12-30"}}],
+            github=[{"kind": "issue", "repo": "me/app", "number": 3, "title": "Solar chart is empty", "url": "https://github.com/me/app/issues/3"}])
+    core.memory.add("Has twelve solar panels")
+    core.memory.add("Has a weekly sync with the bank")  # shares only plain words
+    core.job(core._meet())
+    await until(lambda: desk.told)
+    await asyncio.sleep(0.05)
+    assert len(desk.told) == 1 and "solar panels starts at" in desk.told[0][1]
+    [art] = core.can.artifacts.all()
+    text = core.can.artifacts.load(art["id"])["content"]
+    assert "twelve solar panels" in text and "me/app#3" in text and "bank" not in text
+    assert events(core, "changed")[-1]["id"] == ""  # listed, not opened
+    await core._prepare(meeting(id="e2"), datetime.now())  # next week's
+    assert [a["version"] for a in core.can.artifacts.all()] == [2]
+
+
+async def test_a_meeting_maia_knows_nothing_about(core, desk, monkeypatch):
+    connect(core, monkeypatch)
+    await core._prepare(meeting(), datetime(2026, 12, 30, 10))
+    assert desk.told == [("Calendar", "Weekly sync: solar panels starts at 10:00.")] and not core.can.artifacts.all()
+
+
+def test_what_a_meeting_is_about():
+    about = nudges.subject(meeting(description="Join: https://zoom.us/j/1 <b>Budget</b>", attendees=[
+        {"email": "me@x.org", "self": True}, {"email": "anna.berg@x.org"}, {"displayName": "Sam Lee"}]))
+    assert about == "solar panels join budget anna berg sam lee"

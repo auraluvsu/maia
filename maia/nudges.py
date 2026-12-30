@@ -1,4 +1,4 @@
-"""What Maia brings up by herself: the daily briefing.
+"""What Maia brings up by herself: the daily briefing, and notes for a meeting that is about to start.
 
 No UI and no loops here. ``Core`` decides when, and shows and says what comes back.
 """
@@ -7,13 +7,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Awaitable
 from datetime import datetime, time, timedelta
 from pathlib import Path
 
 from .abilities import Abilities, online, web
-from .abilities.accounts import count
+from .abilities.accounts import AccountError, count
 from .abilities.store import write_json
+from .chats import Chat
+from .relevance import bm25
 
 MAIL = "is:unread is:important in:inbox newer_than:3d"
 MOST = 8  # lines of each kind
@@ -50,6 +53,15 @@ class Log:
     def set_briefed(self, day: datetime) -> None:
         self.data["briefed"] = day.date().isoformat()
         write_json(self.path, self.data)
+
+    def first_time(self, meeting: str) -> bool:
+        """Whether this meeting was not brought up yet. From now on it was."""
+        known = self.data.get("meetings") or []
+        if meeting in known:
+            return False
+        self.data["meetings"] = [*known, meeting][-50:]
+        write_json(self.path, self.data)
+        return True
 
 
 def clock(text: str) -> time | None:
@@ -107,3 +119,63 @@ async def gather(can: Abilities, place: str, now: datetime) -> tuple[str, bool]:
         if lines:
             found.append(f"{name}:\n" + "\n".join(f"- {x[:400]}" for x in lines[:MOST + 1]))
     return "\n\n".join(found), whole
+
+
+# ---- before a meeting -------------------------------------------------------------------------
+SOON = timedelta(minutes=10)
+# Words in the titles of meetings that say nothing about their subject.
+_PLAIN = frozenset("""meeting meet call sync weekly daily monthly standup stand catch chat review session team
+    zoom google teams video online invite event discussion discuss check with about 1on1 one""".split())
+
+
+def starts(event: dict) -> datetime | None:
+    """When it starts, in local time; None for one that lasts all day."""
+    try:
+        return online.local_time(str((event.get("start") or {})["dateTime"]))
+    except (KeyError, ValueError):
+        return None
+
+
+def title(event: dict) -> str:
+    return " ".join(str(event.get("summary") or "A meeting").split())[:100]
+
+
+def key(event: dict) -> str:
+    return f"{event.get('id') or title(event)} {starts(event)}"
+
+
+def subject(event: dict) -> str:
+    """What to look for: words from its title and description, and who comes."""
+    people = [p for p in event.get("attendees") or [] if isinstance(p, dict) and not p.get("self")]
+    names = [str(p.get("displayName") or str(p.get("email") or "").split("@")[0]) for p in people[:10]]
+    text = re.sub(r"https?://\S+|<[^>]+>", " ", str(event.get("description") or ""))[:300]
+    words = re.findall(r"\w+", " ".join([title(event), text, *names]).lower())
+    return " ".join(w for w in words if w not in _PLAIN)
+
+
+async def related(can: Abilities, chats: list[Chat], about: str) -> dict[str, list[str]]:
+    """What Maia has that shares words with ``about``, best first, by where it came from."""
+    items = [("Past chats", f"{c.updated[:10]}: {c.summary or c.title}") for c in chats]
+    items += [("What Maia remembers", fact) for fact in (can.memory.all() if can.memory else [])]
+    items += [("Tasks", t["title"]) for t in can.tasks.all() if t["status"] != "done"]
+    items += [("Ideas", f"{i['title']}: {i['summary']}") for i in can.ideas.all()]
+    if can.accounts and can.accounts.on("github"):
+        try:
+            items += [("Open on GitHub", f"[{i['repo']}#{i['number']}]({i['url']}): {i['title']}")
+                      for i in await can.accounts.waiting()]
+        except AccountError:
+            pass  # the rest is still useful
+    scores = bm25([text for _, text in items], about)
+    found: dict[str, list[str]] = {}
+    for score, (where, text) in sorted(zip(scores, items), key=lambda x: x[0], reverse=True):
+        if score > 0 and len(found.get(where, [])) < 4:
+            found.setdefault(where, []).append(" ".join(text.split())[:400])
+    return found
+
+
+def notes(event: dict, found: dict[str, list[str]]) -> str:
+    """The page for a meeting, as Markdown."""
+    parts = [f"# {title(event)}", f"{starts(event):%A %d %B, %H:%M}" + (
+        f", at {' '.join(str(event['location']).split())[:200]}" if event.get("location") else "")]
+    parts += [f"## {where}\n\n" + "\n".join(f"- {x}" for x in lines) for where, lines in found.items()]
+    return "\n\n".join(parts)

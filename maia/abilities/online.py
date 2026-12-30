@@ -384,7 +384,7 @@ async def draft_mail(a: Abilities, to: list[str], subject: str, body: str, reply
 
 
 # ---- calendar ---------------------------------------------------------------------------------------
-def _when(text: str) -> datetime:
+def local_time(text: str) -> datetime:
     """Local time without a zone: the calendar uses its own."""
     t = datetime.fromisoformat(text)
     return t.astimezone().replace(tzinfo=None) if t.tzinfo else t
@@ -408,8 +408,8 @@ def event_line(e: dict) -> str:
 @ability("The events in the user's Google Calendar, from now for a week unless told otherwise.",
          start=d(S, "Local time, e.g. 2026-04-30T00:00:00"), end=S, text=d(S, "Only events with these words"))
 async def list_events(a: Abilities, start: str = "", end: str = "", text: str = "") -> Result:
-    begin = _when(start) if start else datetime.now().replace(microsecond=0)
-    until = _when(end) if end else begin + timedelta(days=7)
+    begin = local_time(start) if start else datetime.now().replace(microsecond=0)
+    until = local_time(end) if end else begin + timedelta(days=7)
     if len(end) == 10:
         until += timedelta(days=1)  # a date: that whole day
     if until <= begin:
@@ -424,14 +424,14 @@ async def list_events(a: Abilities, start: str = "", end: str = "", text: str = 
          all_day=B, location=S, notes=S)
 async def add_event(a: Abilities, title: str, start: str, end: str = "", all_day: bool = False,
                     location: str = "", notes: str = "") -> Result:
-    begin = _when(start)
+    begin = local_time(start)
     if all_day:
         begin = begin.replace(hour=0, minute=0, second=0, microsecond=0)
-        last = _when(end).replace(hour=0, minute=0, second=0, microsecond=0) if end else begin
+        last = local_time(end).replace(hour=0, minute=0, second=0, microsecond=0) if end else begin
         until = last + timedelta(days=1)  # the end is the first moment after it
         when = f"{begin:%A %d %B %Y}" + (f" to {last:%A %d %B %Y}" if last > begin else "") + ", all day"
     else:
-        until = _when(end) if end else begin + timedelta(hours=1)
+        until = local_time(end) if end else begin + timedelta(hours=1)
         when = f"{begin:%A %d %B %Y, %H:%M} to {until:%H:%M}" + (f" on {until:%d %B}" if until.date() != begin.date() else "")
     if until <= begin:
         raise ValueError("the end must be after the start")
