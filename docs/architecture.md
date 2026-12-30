@@ -167,6 +167,8 @@ sequenceDiagram
 - `Core._checked` guards against a small model's habit of claiming an action it never took. If a reply
   says "I've added…" but called no tool, the model is told so once and may call it then. If it still
   doesn't, you see a notice.
+- `Core._on_screen` adds the active window's app and title to what the model gets, when it changed since it was last told. It
+  goes with the message, about 60 tokens, because a system prompt that changes is read again from the start.
 - `Core.halt` is the one way to stop: it silences speech, declines open approvals, closes the stream and
   cancels the turn. Sending a message, opening a chat and Reload all go through it.
 - `_chat_lock` keeps two of those from overlapping.
