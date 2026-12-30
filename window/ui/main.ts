@@ -35,7 +35,7 @@ const WORDS: Record<Mood, string> = { booting: 'Starting', idle: 'Ready', listen
 const DOING: Record<string, string> = {
   web_search: 'Searching the web', read_page: 'Reading a page', get_weather: 'Checking the weather', run_code: 'Running code', open_app: 'Opening an app', open_link: 'Opening a link',
   list_windows: 'Looking at your windows', focus_window: 'Switching window', media: 'Media', volume: 'Volume', system_status: 'Checking the system', look_at_screen: 'Looking at your screen',
-  add_task: 'Adding a task', list_tasks: 'Reading your tasks', update_task: 'Updating a task', set_reminder: 'Setting a reminder', reminders: 'Reminders', save_idea: 'Saving an idea', list_ideas: 'Reading the idea board',
+  add_task: 'Adding a task', list_tasks: 'Reading your tasks', update_task: 'Updating a task', set_reminder: 'Setting a reminder', watch_branch: 'Watching a branch', reminders: 'Reminders', save_idea: 'Saving an idea', list_ideas: 'Reading the idea board',
   update_idea: 'Updating an idea', create_artifact: 'Making an artifact', edit_artifact: 'Changing an artifact', list_artifacts: 'Reading artifacts', remember: 'Remembering', read_file: 'Reading a file',
   get_time: 'Checking the time', run_command: 'Running a command', write_file: 'Writing a file', edit_file: 'Editing a file',
   github_open: 'Checking GitHub', github_issues: 'Reading issues', github_read: 'Reading GitHub', github_projects: 'Reading your boards', github_create_issue: 'Creating an issue', github_comment: 'Commenting on GitHub', github_set_issue: 'Changing an issue',
