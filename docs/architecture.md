@@ -231,6 +231,11 @@ without a shell, so `$(...)`, a file as the text, or deleting still asks.
 `command`, `change` (with a diff), `link`, `memory`, `mail`, `event` and `github`. In a conversation you can decline by voice but
 only approve with a click, because anyone in the room could say yes.
 
+**Auto mode** (`auto.py`, the setting `approve`) answers some cards itself, in `Core._auto`. `YOURS` always go ahead. `SEEN` and file changes only until
+`read_others` finds text by others in the chat, by the marks the tools put on it: a new tool that returns such text must mark it too. Commands
+aren't covered, because `risky()` is only a short list for "Always" and lets `pip install` or `rm file` through. File contents don't count as text by
+others, so a hostile file in a project can still mislead her into changing other files there; the old versions are kept.
+
 **Accounts** are reached over MCP, but the model never sees the servers' own tool lists. One Google tool
 is described in up to 26 KB, and a server could reword its list at any time. `online.py` has 17 short tools
 instead, and calls the servers' tools itself. GitHub is reached twice: over a connection that the server
@@ -384,6 +389,7 @@ facts were merged; the misses keep a repeat, or let a vaguer fact replace a full
 | `~/.local/share/maia/{tasks,reminders,ideas}.json` | Lists | `abilities/store.py` |
 | `~/.local/share/maia/nudges.json` | The last briefing and the meetings already told | `nudges.py` |
 | `~/.local/share/maia/held.json` | What waits until you are done working | `core.py` |
+| `~/.local/share/maia/before/` | Files as they were before auto mode changed them | `auto.py` |
 | `~/.local/share/maia/branches.json` | Watched git branches | `abilities/watch.py` |
 | `~/.local/share/maia/artifacts/` | One JSON file each, with earlier versions | `abilities/artifacts.py` |
 | `~/.local/share/maia/claude.json`, `claude/` | Open `/claude` jobs, and their git worktrees | `claude.py` |
@@ -405,7 +411,7 @@ a crash leaves the old version. A list that can't be read is moved aside as `.br
 | Artifacts and page | Their own `artifact://` origin in a sandboxed frame, with no network, storage or bridge. Pictures can't run scripts |
 | What becomes a memory | Only your own words are read for it, and by default each fact waits for your answer |
 | Model's code and computer | `bwrap` with no home folder, network or other processes; limits on time, memory and output |
-| Model and your files | Writes only inside the project folder, each with a diff to approve |
+| Model and your files | Writes only inside the project folder, each with a diff to approve or, in auto mode, a copy of the old file |
 | Model and your shell | Read-only list, or your approval of the exact line |
 | Web pages and private data | Addresses the model made up need approval. Only ones from you, a search or a page already read open freely |
 | Web pages and local network | Every address and redirect must resolve to public IPs, and the connection goes to the IP that was checked (`PublicOnly`) |
