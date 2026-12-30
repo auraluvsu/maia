@@ -17,7 +17,7 @@ const go = (method: string, params: any = {}) => call(method, params).catch((e) 
 
 type Learned = { id: string; fact: string; replaces: string; state: 'waiting' | 'saved' | 'declined' | 'undone'; updated: string }
 const S = {
-  mood: 'booting' as Mood, shown: 'booting' as Mood, note: '', settings: {} as any, voices: {} as Record<string, string>, models: {} as Record<string, string>, view: '', open: '', ownSystem: '', chat: null as string | null, workspace: '', model: '', canSpeak: false,
+  mood: 'booting' as Mood, shown: 'booting' as Mood, note: '', settings: {} as any, voices: {} as Record<string, string>, models: {} as Record<string, string>, view: '', open: '', ownSystem: '', chat: null as string | null, workspace: '', model: '', canSpeak: false, focus: { on: false, forced: false, held: 0 },
   tasks: [] as any[], reminders: [] as any[], ideas: [] as any[], artifacts: [] as any[], chats: [] as any[], memories: [] as string[], pinned: [] as string[], learned: [] as Learned[], folders: [] as string[], commands: [] as string[], kinds: [] as string[], accounts: { github: false, google: false },
 }
 const body = document.body
@@ -163,6 +163,7 @@ function grow() { input.style.height = 'auto'; input.style.height = `${Math.min(
 const THINKING = { off: 'Answer at once', on: 'Slower, better at hard questions', auto: 'As the model prefers' } as Record<string, string>
 const TOOLS = { all: 'Look things up and, when you approve, change them', read: 'Only look things up', off: 'No tools' } as Record<string, string>
 const VOICE = { on: 'Talk and be read to. A natural voice on the graphics card reloads the model', off: 'Frees the memory of the speech models. You can still type' } as Record<string, string>
+const FOCUS = { on: 'From now on, until you change it', auto: 'After 30 minutes in your work apps', off: 'Tell me everything at once' } as Record<string, string>
 const now = (is: boolean, text = '') => (is ? ['In use', text].filter(Boolean).join('. ') : text)
 const choices = (k: string, from: Record<string, string>) => () => Object.entries(from).map(([value, does]) => ({ value, does: now(S.settings[k] === value, does) }))
 const LIST: Command[] = [
@@ -175,6 +176,8 @@ const LIST: Command[] = [
   { name: 'regen', does: 'Replace the last reply with a new one', run: async () => { if ((await go('regenerate')) === false) notice('There is no reply to replace.') } },
   { name: 'copy', does: 'Copy the last reply as Markdown', key: 'Ctrl+Y', run: copyLast },
   { name: 'briefing', does: 'What matters today: calendar, mail, GitHub, tasks and weather', run: briefing },
+  { name: 'focus', args: '[on|auto|off]', does: 'Hold back what can wait while you work', needs: 'There is nothing to choose from.', run: focus,
+    values: () => Object.entries(FOCUS).map(([value, does]) => ({ value, does: now(value === (S.focus.forced ? 'on' : S.settings.focus), does) })) },
   { name: 'reload', does: 'Restart the model, keeping the chat', run: () => { go('reload') } },
   { name: 'system', args: '[text]', does: 'Show or replace the system prompt', run: (t) => { t ? saved({ system: t }, 'Your system prompt is changed.') : editSystem() } },
   { name: 'reasoning', args: '[auto|on|off]', does: 'Whether the model thinks first', needs: 'There is nothing to choose from.', values: choices('reasoning', THINKING), run: (v) => choose('reasoning', v, THINKING) },
@@ -233,6 +236,23 @@ async function save(changes: any) {
   scene!.calm = r.frames === 'calm'
   if (S.view === 'settings') drawView()
   return true
+}
+async function focus(v: string) {
+  v = v.toLowerCase()
+  if (!(v in FOCUS)) { notice('/focus can be on, auto or off.', 'warn'); return }
+  const r = await go('focus', { mode: v })
+  if (!r) return
+  if (v !== 'on') S.settings.focus = v
+  showFocus(r)
+  if (S.view === 'settings') drawView()
+  notice(`Focus: ${v}. ${FOCUS[v]}.`, '', 4000)
+}
+function showFocus(f: typeof S.focus) {
+  S.focus = f
+  const el = $('#focus')
+  el.hidden = !f.on && !f.held
+  el.textContent = `${f.on ? 'Focus' : 'Waiting'}${f.held ? `, ${f.held} held` : ''}`
+  el.title = f.held ? 'Show what is held now' : 'What can wait is held back. /focus changes it'
 }
 function voice(v: string) {
   v = v.toLowerCase() || (S.settings.voice_on ? 'off' : 'on')
@@ -532,6 +552,8 @@ async function drawView() {
       row('System prompt', S.settings.system || S.ownSystem ? 'You added your own instructions' : 'Add your own instructions', button('Edit', 'Edit the system prompt', editSystem)),
       row('About you', 'What Maia should always know', button('Edit', 'Edit about you', editAbout)),
       row('Learn about you', 'When a chat goes quiet, look in what you wrote for lasting facts', pick('learn', { ask: 'Ask me before saving', self: 'Save by itself, with undo', off: 'Only when I say so' })),
+      row('Focus', 'After 30 minutes in your work apps, only approvals, failures and builds interrupt you. The rest waits until you take a break', pick('focus', { auto: 'Notice it', off: 'Off' })),
+      row('Work apps', 'Parts of their names, with commas between', text('focus_apps', 'None')),
       row('Project folder', 'Where files can be read freely, and changed when you approve', text('workspace', '')), row('Your town', 'For the weather panel', text('place', 'Not set')),
       row('Daily briefing', 'When it is due. If you are away then, it waits until you are back. Leave it empty for none', text('briefing', 'None')),
       row('Prepare for meetings', 'Ten minutes before one, collect what Maia knows about it. Needs your calendar', toggle('prepare')),
@@ -659,7 +681,8 @@ const on: Record<string, (d: any) => void> = {
     else for (const r of found) notice(`Remembered: ${r.fact}`, '', 10000, ['Undo', () => go('learned', { id: r.id, answer: 'undo' })])
   },
   reminder(d) { notice(`${d.late ? 'Missed: ' : ''}${d.text}`, 'ring', 0) },
-  notice(d) { notice(d.text, d.level) },
+  notice(d) { notice(d.text, d.level, d.stay ? 0 : undefined) },
+  focus(d) { showFocus(d) },
   talk() { talk() },
   listen(d) {
     if (d.mode === 'live') sound.chime(true)
@@ -684,6 +707,7 @@ input.addEventListener('focus', () => commands.draw())
 input.addEventListener('input', () => { grow(); if (sound.speaking) quiet() })
 $('#mic').addEventListener('click', () => talk())
 $('#live').addEventListener('click', () => converse())
+$('#focus').addEventListener('click', () => { if (S.focus.held) go('held') })
 $('#fresh').addEventListener('click', newChat)
 $('#again').addEventListener('click', () => go('regenerate'))
 $('#tasks form').addEventListener('submit', async (e) => { e.preventDefault(); const i = $<HTMLInputElement>('#tasks input'); if (i.value.trim()) { set('tasks', await go('add_task', { title: i.value.trim() })); i.value = '' } })
@@ -731,6 +755,7 @@ async function start() {
   })
   sound.setVolume(S.settings.voice_volume)
   showVoice()
+  showFocus(d.focus)
   showModel(d.model)
   drawModes()
   showChat(d.chat)

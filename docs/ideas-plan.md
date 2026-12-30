@@ -7,7 +7,7 @@
 | 1 | [Knowing the active window](#1-knowing-the-active-window-idea-2) (built) | 2 | Small | |
 | 2 | [Memory that keeps itself up to date](#2-memory-that-keeps-itself-up-to-date-idea-5) (built) | 5 | Large | #81 |
 | 3 | [Looking at any window or workspace](#3-looking-at-any-window-or-workspace-idea-4) (built) | 4 | Small | |
-| 4 | [Focus guard](#4-focus-guard-idea-4) | 4 | Medium | #80, PR 1 |
+| 4 | [Focus guard](#4-focus-guard-idea-4) (built) | 4 | Medium | #80, PR 1 |
 | 5 | [Staged briefing and workspace prep](#5-staged-briefing-and-workspace-prep-idea-4) | 4 | Medium | #80 |
 | 6 | [Linking ideas](#6-linking-ideas-idea-5) | 5 | Small | #81 |
 
@@ -91,7 +91,7 @@ are merged. If not, *By itself* waits until they do; *Ask me* is safe either way
 - `maia/focus.py` reads Hyprland's `.socket2.sock` (`activewindow`, `fullscreen` and `workspace` events), so nothing is polled. It connects again if Hyprland restarts.
 - **Focused:** 30 minutes in editors and terminals, with less than 2 minutes elsewhere. The apps are a list in Settings. Full screen isn't required: a tiled editor is
   the normal case here.
-- **Over:** 2 minutes in another app, the screen locks, or you talk to Maia.
+- **Over:** 2 minutes in another app, or the screen locks. Not when you talk to Maia, as first planned: one question would have brought everything up.
 - `Core._nudge` (#80) gets an `urgent` mark, and the GitHub watch goes through it too. While you are focused, what isn't urgent is held, then told as one message.
 
 | Always at once | Held |
