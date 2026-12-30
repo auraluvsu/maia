@@ -75,14 +75,15 @@ def relevance(texts: list[str], query: str, closeness: Closeness | None = None) 
     return [c + WORDS_ADD * w / best for c, w in zip(close, words)]
 
 
-def pick(texts: list[str], query: str, budget: int, cost, closeness: Closeness | None = None) -> list[int]:
+def pick(texts: list[str], query: str, budget: int, cost, closeness: Closeness | None = None,
+         extra: list[float] | None = None) -> list[int]:
     """Indices of the texts to keep within ``budget``: most relevant first, then newest.
 
     ``cost(text)`` is what a text uses of the budget. Texts with the same score
     (without ``closeness``: that share no word with the query) rank by age, newest first, so with no query this is plain newest-first.
-    Returns indices in their original order, so the kept texts read as they were stored.
+    ``extra`` is added to the scores. Returns indices in their original order, so the kept texts read as they were stored.
     """
-    scores = relevance(texts, query, closeness)
+    scores = [s + e for s, e in zip(relevance(texts, query, closeness), extra or [0.0] * len(texts))]
     order = sorted(range(len(texts)), key=lambda i: (scores[i], i), reverse=True)
     kept, used = [], 0
     for i in order:
