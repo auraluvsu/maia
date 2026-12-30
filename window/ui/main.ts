@@ -123,6 +123,7 @@ async function read(box: HTMLElement, text: string) { reading = box; await go('r
 function quiet() { sound.hush(); go('hush') }
 function reply(): Live {
   if (!live) {
+    $('.intro')?.remove() // she may speak first
     live = { all: '', box: h('div.msg'), text: null, raw: '', thought: null, steps: new Map(), drawn: 0 }
     keepEnd(() => log.append(live!.box))
   }
@@ -172,6 +173,7 @@ const LIST: Command[] = [
   { name: 'stop', does: 'Stop the reply that is generating', key: 'Ctrl+Q', run: () => { halt() } },
   { name: 'regen', does: 'Replace the last reply with a new one', run: async () => { if ((await go('regenerate')) === false) notice('There is no reply to replace.') } },
   { name: 'copy', does: 'Copy the last reply as Markdown', key: 'Ctrl+Y', run: copyLast },
+  { name: 'briefing', does: 'What matters today: calendar, mail, GitHub, tasks and weather', run: briefing },
   { name: 'reload', does: 'Restart the model, keeping the chat', run: () => { go('reload') } },
   { name: 'system', args: '[text]', does: 'Show or replace the system prompt', run: (t) => { t ? saved({ system: t }, 'Your system prompt is changed.') : editSystem() } },
   { name: 'reasoning', args: '[auto|on|off]', does: 'Whether the model thinks first', needs: 'There is nothing to choose from.', values: choices('reasoning', THINKING), run: (v) => choose('reasoning', v, THINKING) },
@@ -204,6 +206,10 @@ function help() {
   log.append(h('div.msg.note', {}, ...LIST.map((c) => h('button', { onclick: () => { input.value = `/${c.name}${c.args ? ' ' : ''}`; grow(); input.focus() } },
     h('b', {}, [c.name, ...(c.also ?? [])].map((n) => `/${n}`).join(', '), c.args && h('i', {}, ` ${c.args}`)), h('span', {}, c.does, c.key && ` (${c.key})`)))))
   log.scrollTop = log.scrollHeight
+}
+async function briefing() {
+  notice('Putting your briefing together…', '', 4000)
+  if ((await go('briefing')) === false) notice('There is nothing to brief you on. Connect an account or set your town in Settings.')
 }
 async function newChat() { const v = await go('new_chat'); if (v) { showChat(v); show('') } input.focus() }
 async function openChat(id: string) { const v = await go('open_chat', { id }); if (v) { showChat(v); show('') } }
@@ -516,6 +522,7 @@ async function drawView() {
       row('System prompt', S.settings.system || S.ownSystem ? 'You added your own instructions' : 'Add your own instructions', button('Edit', 'Edit the system prompt', editSystem)),
       row('About you', 'What Maia should always know', button('Edit', 'Edit about you', editAbout)),
       row('Project folder', 'Where files can be read freely, and changed when you approve', text('workspace', '')), row('Your town', 'For the weather panel', text('place', 'Not set')),
+      row('Daily briefing', 'When it is due. If you are away then, it waits until you are back. Leave it empty for none', text('briefing', 'None')),
       row('Frame rate', 'Matching the screen is smoothest; saving power makes replies about 10% faster', pick('frames', { screen: 'Match the screen', calm: 'Save power' })),
       row('Graphics', 'Takes effect the next time you open Maia', pick('quality', { high: 'High', light: 'Light' })),
       row('Model', 'Changing it reloads, and she keeps the thread of the chat', pick('model', S.models)), row('Reload', S.model, h('button.btn', { style: 'justify-self:start', onclick: () => go('reload') }, 'Reload')),
