@@ -1,6 +1,7 @@
-"""Ranking short texts (remembered facts) by relevance to a query, with BM25.
+"""Ranking short texts (remembered facts) by relevance to a query: by meaning when there is a
+``Closeness`` (embed.py), and by shared words, with BM25.
 
-Pure Python and no dependencies: the texts are a few hundred one-line facts at most,
+Pure Python and no dependencies here: the texts are a few hundred one-line facts at most,
 so a fresh index per query costs microseconds.
 """
 
@@ -9,7 +10,13 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from collections.abc import Callable
 
+# How close in meaning each text is to a query, or None when that can't be told.
+Closeness = Callable[[list[str], str], "list[float] | None"]
+# What the best match by words adds to a closeness. Those mostly lie between 0.35 and 0.65, so this
+# settles near ties, such as names the embedding model doesn't know.
+WORDS_ADD = 0.06
 K1 = 1.5  # how quickly repeated words stop adding weight
 B = 0.75  # how much longer texts are penalised
 
@@ -56,14 +63,26 @@ def bm25(docs: list[str], query: str) -> list[float]:
     return scores
 
 
-def pick(texts: list[str], query: str, budget: int, cost) -> list[int]:
+def relevance(texts: list[str], query: str, closeness: Closeness | None = None) -> list[float]:
+    """A score for each text: higher is more relevant. Only comparable within one call."""
+    if not query.strip():
+        return [0.0] * len(texts)
+    words = bm25(texts, query)
+    close = closeness(texts, query) if closeness else None
+    if close is None:
+        return words
+    best = max(words, default=0) or 1.0
+    return [c + WORDS_ADD * w / best for c, w in zip(close, words)]
+
+
+def pick(texts: list[str], query: str, budget: int, cost, closeness: Closeness | None = None) -> list[int]:
     """Indices of the texts to keep within ``budget``: most relevant first, then newest.
 
-    ``cost(text)`` is what a text uses of the budget. Texts that share no word with the
-    query rank by age (newest first), so with no query this is plain newest-first.
+    ``cost(text)`` is what a text uses of the budget. Texts with the same score
+    (without ``closeness``: that share no word with the query) rank by age, newest first, so with no query this is plain newest-first.
     Returns indices in their original order, so the kept texts read as they were stored.
     """
-    scores = bm25(texts, query) if query.strip() else [0.0] * len(texts)
+    scores = relevance(texts, query, closeness)
     order = sorted(range(len(texts)), key=lambda i: (scores[i], i), reverse=True)
     kept, used = [], 0
     for i in order:
