@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import configparser
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -98,7 +99,8 @@ async def open_app(name: str) -> str:
 async def windows() -> list[dict]:
     raw = json.loads(await run("hyprctl", "clients", "-j"))
     return [{"address": w["address"], "app": w["class"], "title": w["title"],
-             "workspace": w["workspace"]["name"], "focused": w["focusHistoryID"] == 0}
+             "workspace": w["workspace"]["name"], "focused": w["focusHistoryID"] == 0,
+             "id": str(w.get("stableId") or ""), "area": w["size"][0] * w["size"][1], "pid": w["pid"]}
             for w in raw if w.get("mapped")]
 
 
@@ -189,12 +191,42 @@ async def screenshot() -> bytes:
         args += ["-o", next(m["name"] for m in screens if m["focused"])]
     except (DesktopError, StopIteration, ValueError, KeyError):
         pass
+    return await _grim(*args)
+
+
+async def _grim(*args: str) -> bytes:
     proc = await asyncio.create_subprocess_exec(
         *args, "-", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     out, err = await proc.communicate()
     if proc.returncode or not out:
         raise DesktopError(f"could not capture the screen: {err.decode(errors='replace')[:150]}")
     return out
+
+
+async def find_windows(where: str) -> list[dict]:
+    """The windows on a workspace (by its number or name) or, failing that, with this in their app name or title. The
+    largest first, without Maia's own."""
+    found = [w for w in await windows() if w["pid"] not in (os.getpid(), os.getppid()) and w["id"]]
+    w = where.casefold().strip()
+    number = re.fullmatch(r"(?:workspace )?(\d+)", w)
+    hits = [x for x in found if x["workspace"].casefold() == (number[1] if number else w)]
+    if not hits and not number:
+        hits = [x for x in found if w and (w in x["app"].casefold() or w in x["title"].casefold())]
+    if not hits:
+        raise DesktopError(f"workspace {number[1]} is empty" if number else f"no open window matches {where}")
+    return sorted(hits, key=lambda x: x["area"], reverse=True)
+
+
+async def capture(window: dict) -> bytes:
+    """One window as a JPEG, in memory only, on whatever workspace it is. Nothing moves on the screen."""
+    if await locked():
+        raise DesktopError("the screen is locked, so there is nothing to see")
+    return await _grim("grim", "-T", window["id"], "-t", "jpeg", "-q", "80", "-s", "0.8")
+
+
+async def fingerprint(window: dict) -> str:
+    """The same for the same picture."""
+    return hashlib.sha1(await _grim("grim", "-T", window["id"], "-t", "ppm", "-s", "0.5")).hexdigest()
 
 
 async def notify(title: str, body: str = "") -> None:

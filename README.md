@@ -132,7 +132,7 @@ The window is built on first start, and again whenever its source changes.
 | Run Python, C, C++, Rust, Go or JavaScript in a sandbox (no files, no internet) | Run any command that isn't read-only |
 | Read files in the project folder | Read outside the project folder |
 | Open apps and links, switch windows, media, volume | Open a web address it came up with itself |
-| Look at the screen when you ask | Remember a fact about you, unless you let her save by itself |
+| Look at the screen, or any window or workspace, when you ask | Remember a fact about you, unless you let her save by itself |
 | Tasks, reminders, ideas, artifacts, watching a git branch | Save a mail draft or add a calendar event |
 | | Create, comment on or close an issue; open or merge a pull request; change a project board |
 | Read your GitHub, Gmail and calendar, once connected; `gh` commands that only read | |
@@ -166,10 +166,13 @@ only while Maia is open.
 - **Builds and tests** that ran for over 30 seconds in the project folder, in any terminal: she says that they ended
   and how long they took. Only the shell knows whether they passed. `cargo`, `make`, `npm`, `pytest` and others
   are known; add more in `_PROGRAMS` in `maia/abilities/watch.py`.
+- **A window:** "tell me when the download in Firefox is done". She compares pictures of the window, also on another workspace, and when
+  nothing new shows for 30 seconds the model looks whether it is over. One window at a time, for 4 hours at most, and not
+  while the screen is locked. A hidden browser may stop drawing, so keep that one visible.
 - **Git branches:** ask her to "watch main in website" and she tells you about new commits there. She doesn't fetch,
   so what others push shows after you do.
 
-The first three can be turned off in Settings. For branches, ask her to stop.
+The first three can be turned off in Settings. For a window or a branch, ask her to stop.
 
 ## Hand a job to Claude
 

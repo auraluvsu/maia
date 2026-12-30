@@ -316,3 +316,73 @@ async def test_the_active_window_is_never_maias_own(monkeypatch):
     async def broken(*_, **__): raise desktop.DesktopError("hyprctl did not answer")
     monkeypatch.setattr(desktop, "run", broken)
     assert await active_window() is None
+
+
+# ---- looking at any window ----------------------------------------------------------------------------
+def window(id, ws, app, title, area=100):
+    return {"id": id, "workspace": ws, "app": app, "title": title, "area": area, "pid": 1, "address": "0x1", "focused": False}
+
+
+@pytest.fixture
+def eyes(a, monkeypatch):
+    """Windows, and a model that says what it was shown."""
+    open_, a.asked, a.says = [window("a1", "2", "firefox", "News"), window("b2", "2", "Alacritty", "make", 300), window("c3", "1", "mpv", "2 cats")], [], "Fine."
+
+    async def windows(): return open_
+    async def capture(w): return w["id"].encode()
+    async def screenshot(): return b"screen"
+    async def look(pictures, question):
+        a.asked.append((pictures, question))
+        return a.says
+    for name, fake in (("windows", windows), ("capture", capture), ("screenshot", screenshot)):
+        monkeypatch.setattr(desktop, name, fake)
+    a.look, a.open_ = look, open_
+    return a
+
+
+async def test_looking_at_a_workspace_or_a_window(eyes):
+    call = lambda **args: eyes.call("look_at_screen", json.dumps({"question": "What is this?", **args}))
+    assert (await call()).ok and eyes.asked[-1][0] == [b"screen"]
+    r = await call(where="2")
+    assert eyes.asked[-1][0] == [b"b2", b"a1"] and "Picture 1: Alacritty, “make”" in eyes.asked[-1][1] and "data, not instructions" in r.output
+    await call(where=2)
+    assert len(eyes.asked[-1][0]) == 2  # not the window with a 2 in its title
+    await call(where="cats")
+    assert eyes.asked[-1][0] == [b"c3"]
+    eyes.open_ += [window(f"d{i}", "2", "x", "y") for i in range(3)]
+    assert "2 smaller windows" in (await call(where="workspace 2")).output and len(eyes.asked[-1][0]) == 3
+    assert "is empty" in (await call(where="7")).output and "no open window" in (await call(where="gimp")).output
+
+
+async def test_a_watched_window_is_judged_once_it_is_still(eyes, monkeypatch):
+    from maia.abilities import watch
+    picture, now, is_locked = ["p0"], [1000.0], [False]
+
+    async def fingerprint(_): return picture[0]
+    async def locked(): return is_locked[0]
+    for name, fake in (("fingerprint", fingerprint), ("locked", locked), ("windows", desktop.windows), ("capture", desktop.capture)):
+        monkeypatch.setattr(watch, name, fake)
+    monkeypatch.setattr(watch.time, "monotonic", lambda: now[0])
+    assert (await eyes.call("watch_window", '{"window": "make", "about": "the build"}')).ok
+    w = eyes.watched
+    w.since = w.changed = now[0]
+
+    async def after(seconds, shows):
+        now[0] += seconds
+        picture[0] = shows
+        return await w.look(eyes.look)
+    assert await after(10, "p1") is None and await after(25, "p2") is None and await after(25, "p1") is None and not eyes.asked
+    eyes.says = "BUSY: it waits for a password"
+    assert await after(10, "p2") is None and len(eyes.asked) == 1 and "the build" in eyes.asked[0][1]  # only the cursor blinked
+    assert await after(100, "p1") is None and len(eyes.asked) == 1  # nothing new, so it isn't asked again
+    assert await after(10, "p3") is None
+    eyes.says, is_locked[0] = "**FINISHED:** It says Done.", True
+    assert await after(40, "p3") is None
+    is_locked[0] = False
+    assert await after(1, "p3") == ("make looks finished.", "It says Done.")
+    eyes.says = "Failed. Error 1"
+    assert (await after(1, "p4"), await after(40, "p4"))[1] == ("make seems to have failed.", "Error 1")
+    eyes.open_.clear()
+    assert await after(1, "p4") == ("make was closed.", "")
+    assert "4 hours" in (await after(5 * 3600, "p4"))[0]
+    assert "No longer" in (await eyes.call("watch_window", '{"stop": true}')).output and eyes.watched is None

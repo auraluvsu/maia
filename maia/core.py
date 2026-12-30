@@ -44,6 +44,7 @@ BRIEF_EVERY = 5  # seconds between checks whether the briefing is due and you ar
 MEET_EVERY = 120  # seconds between looks at the calendar for a meeting that starts soon
 BUILDS_EVERY = 5  # seconds between looks at the builds that are running
 BRANCHES_EVERY = 15  # and at the git branches you asked about
+WINDOW_EVERY = 10  # seconds between pictures of the window you asked about
 QUIET = 120  # seconds without a message before she looks for facts worth remembering
 LEARN_EVERY = 5  # seconds between checks whether it is quiet
 NETWORK_WAIT = 20  # seconds the network gets to come back, after the computer slept
@@ -218,7 +219,7 @@ class Core:
         return task
 
     async def start(self) -> None:
-        for loop in (self._telemetry(), self._ring(), self._talk(), self._watch(), self._brief(), self._meet(), self._builds(), self._branches(), self._learn()):
+        for loop in (self._telemetry(), self._ring(), self._talk(), self._watch(), self._brief(), self._meet(), self._builds(), self._branches(), self._learn(), self._window_done()):
             self.job(loop)
         await self._load()
         if self.cfg.memory and self.engine.ready:
@@ -551,6 +552,27 @@ class Core:
                 self._trouble("Watching branches", e)
             await asyncio.sleep(BRANCHES_EVERY)
 
+    async def _window_done(self) -> None:
+        """Say when what goes on in the window you asked about is over."""
+        while True:
+            await asyncio.sleep(WINDOW_EVERY)
+            watched = self.can.watched
+            if not watched or not self.can.look or not self.engine.ready:
+                continue
+            try:
+                over = await watched.look(self.can.look)
+                self._troubles.pop("Watching a window", None)
+            except (desktop.DesktopError, EngineError) as e:
+                self._trouble("Watching a window", e)
+                continue
+            except Exception as e:
+                self._trouble("Watching a window", e)
+                over = None
+                self.can.watched = None
+            if over and self.can.watched is watched:  # you may have asked for another meanwhile
+                self.can.watched = None
+                await self._nudge("Window", *over)
+
     # ---- learning about you --------------------------------------------------------------------
     async def _learn(self) -> None:
         """When it has been quiet for a while, look for lasting facts in what you wrote."""
@@ -744,12 +766,12 @@ class Core:
         answer = (await self._ask(kind, title, detail, always=always))["answer"]
         return "always" if answer == "always" else answer == "once"
 
-    async def _look(self, picture: bytes, question: str) -> str:
-        url = "data:image/jpeg;base64," + base64.b64encode(picture).decode()
+    async def _look(self, pictures: list[bytes], question: str) -> str:
+        urls = ["data:image/jpeg;base64," + base64.b64encode(p).decode() for p in pictures]
         data = await self.engine._post({
             "messages": [{"role": "user", "content": [
-                {"type": "image_url", "image_url": {"url": url}},
-                {"type": "text", "text": f"This is the user's screen. {question}\nAnswer from what is "
+                *({"type": "image_url", "image_url": {"url": url}} for url in urls),
+                {"type": "text", "text": f"This is what the user's computer shows. {question}\nAnswer from what is "
                                          "visible. Quote important text exactly."}]}],
             "max_tokens": 500, "temperature": 0.2, "chat_template_kwargs": {"enable_thinking": False}})
         return data["choices"][0]["message"].get("content") or "(nothing recognised)"

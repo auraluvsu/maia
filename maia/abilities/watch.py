@@ -1,5 +1,5 @@
-"""Noticing that something in your projects has finished or changed: long builds and tests in any
-terminal, and git branches you asked about. It only looks: nothing is run in your projects but git
+"""Noticing that something has finished or changed: long builds and tests in any terminal, git
+branches you asked about, and a window you asked about. It only looks: nothing is run in your projects but git
 commands that read.
 """
 
@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import os
 import time
-from dataclasses import dataclass
+from collections import deque
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from .desktop import DesktopError, run
+from .desktop import DesktopError, capture, fingerprint, locked, run, windows
 from .store import Store
 
 LONG = 30  # seconds a build must have taken to be worth a word
@@ -184,3 +186,52 @@ class Branches:
             if commits:
                 news.append((w, commits))
         return news
+
+
+STILL = 30  # seconds without a new picture before the model is asked what it sees
+LONGEST = 4 * 3600  # seconds to watch a window at most
+MOST_LOOKS = 12  # looks by the model, which take a while
+FINISHED = ("The user waits for this to finish: {about}. Judge by the picture: has it finished, or failed? Begin with one "
+            "word: FINISHED, FAILED or BUSY (also when it waits for an answer or you can't tell). Then one short sentence that says why.")
+
+
+@dataclass
+class Window:
+    """A window you want to hear about when what goes on in it is over."""
+
+    window: dict
+    about: str
+    since: float = field(default_factory=time.monotonic)
+    changed: float = field(default_factory=time.monotonic)
+    seen: deque = field(default_factory=lambda: deque(maxlen=20))
+    asked: bool = False  # about the picture as it is now
+    looks: int = 0
+
+    @property
+    def name(self) -> str:
+        return self.window["title"][:60] or self.window["app"]
+
+    async def look(self, ask: Callable[[list[bytes], str], Awaitable[str]]) -> tuple[str, str] | None:
+        """(what to say, why) once it is over. A picture is compared with the last ones, without the model;
+        only when nothing new shows for a while does the model look."""
+        now = time.monotonic()
+        if now - self.since > LONGEST:
+            return f"I've stopped watching {self.name}: it is still going after 4 hours.", ""
+        if await locked():
+            return None
+        if not any(w["id"] == self.window["id"] for w in await windows()):
+            return f"{self.name} was closed.", ""
+        picture = await fingerprint(self.window)
+        if picture not in self.seen:  # a blinking cursor only shows old pictures again
+            self.seen.append(picture)
+            self.changed, self.asked = now, False
+        if self.asked or now - self.changed < STILL:
+            return None
+        self.asked, self.looks = True, self.looks + 1
+        word, _, why = (await ask([await capture(self.window)], FINISHED.format(about=self.about))).strip().partition(" ")
+        word = word.strip("*:.,").upper()
+        if word in ("FINISHED", "FAILED"):
+            return f"{self.name} {'looks finished' if word == 'FINISHED' else 'seems to have failed'}.", why.strip()[:200]
+        if self.looks >= MOST_LOOKS:
+            return f"I can't tell when {self.name} is done, so I've stopped watching it.", why.strip()[:200]
+        return None
