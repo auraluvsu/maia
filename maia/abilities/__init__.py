@@ -24,7 +24,7 @@ from ..memory import MemoryStore
 from ..tools import Result
 from . import artifacts as _artifacts
 from .accounts import AccountError
-from . import desktop, sandbox, web
+from . import desktop, sandbox, watch, web
 from .store import DATA_DIR, Store
 
 # (kind, title, detail) -> True to go ahead. With always="what the button says", also "always".
@@ -72,6 +72,7 @@ class Abilities:
         self.reminders = Store(data_dir / "reminders.json")
         self.ideas = Store(data_dir / "ideas.json")
         self.artifacts = _artifacts.Artifacts(data_dir / "artifacts")
+        self.branches = watch.Branches(data_dir / "branches.json")
         self.memory = memory
         self.confirm = confirm  # None: never ask, refuse
         self.look = look  # answers a question about a picture; None: no eyes
@@ -333,6 +334,29 @@ async def reminders(a: Abilities, cancel: str | None = None) -> Result:
     items = [r for r in a.reminders.all() if not r.get("fired")]
     return Result("\n".join(f"- [{r['id']}] {r['at']}: {r['text']}" for r in items) or "No reminders.",
                   f"listed {len(items)} reminders")
+
+
+@ability("Tell the user when a git branch in one of their projects gets new commits, or stop doing so. With nothing "
+         "given, list the watched branches.", project=d(S, "the project's folder name"), branch=S, stop=B)
+async def watch_branch(a: Abilities, project: str = "", branch: str = "", stop: bool = False) -> Result:
+    if not project and not branch:
+        found = a.branches.store.all()
+        return Result("\n".join(f"- {w['branch']} in {Path(w['project']).name}" for w in found) or "No branches are watched.",
+                      f"watching {len(found)} branches")
+    if not project or not branch:
+        raise ValueError("give both project and branch")
+    folder = watch.project_in(a.ws.root, project)
+    if folder is None:
+        raise ValueError(f"there is no git project {project} in {a.ws.root}")
+    name = f"{branch} in {folder.name}"
+    if stop:
+        if not (known := a.branches.find(folder, branch)):
+            return Result(f"Error: {name} is not watched.", "not watched", False)
+        a.branches.store.remove(known["id"])
+        return Result(f"No longer watching {name}.", f"stopped watching {name}")
+    if not await a.branches.add(folder, branch):
+        return Result(f"{name} is already watched.", f"already watching {name}")
+    return Result(f"Watching {name}. New commits show once they are fetched; Maia doesn't fetch by herself.", f"watching {name}")
 
 
 # ---- ideas ---------------------------------------------------------------------------------------

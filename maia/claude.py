@@ -19,6 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .abilities.store import Store
+from .abilities.watch import project_in
 
 # The window lists these too: LIST in window/ui/main.ts.
 WORDS = ("accept", "diff", "discard", "status", "stop")
@@ -89,11 +90,7 @@ class Claude:
     # ---- which project, which job ------------------------------------------------------
     def _project(self, name: str) -> Path | None:
         """The project of that name in the project folder, if it is one."""
-        name, root = name.rstrip(":,").lower(), self.root()
-        if not name:
-            return None
-        places = [root, *(p for p in sorted(root.iterdir()) if p.is_dir())]
-        return next((p for p in places if p.name.lower() == name and (p / ".git").exists()), None)
+        return project_in(self.root(), name)
 
     def find(self, name: str = "") -> dict:
         """The open job for a project, or without a name the latest one."""

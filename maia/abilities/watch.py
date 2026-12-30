@@ -114,3 +114,73 @@ class Builds:
                 return True
             seen.add(pid)
         return False
+
+
+def project_in(root: Path, name: str) -> Path | None:
+    """The git project of that name in the project folder, which may itself be one."""
+    name = name.rstrip(":,").lower()
+    if not name:
+        return None
+    places = [root, *(p for p in sorted(root.iterdir()) if p.is_dir())]
+    return next((p for p in places if p.name.lower() == name and (p / ".git").exists()), None)
+
+
+async def _git(folder: str, *args: str) -> str:
+    return await run("git", "-C", folder, *args)
+
+
+class Branches:
+    """The git branches you asked about, and the commits they had at the last look."""
+
+    def __init__(self, path: Path) -> None:
+        self.store = Store(path)
+
+    @staticmethod
+    async def _tips(folder: str, branch: str) -> dict[str, str]:
+        """The branch's newest commit here and, as last fetched, on each remote."""
+        out = await _git(folder, "for-each-ref", "--format=%(refname) %(objectname)", f"refs/heads/{branch}", f"refs/remotes/*/{branch}")
+        return dict(line.split(" ", 1) for line in out.splitlines())
+
+    async def add(self, project: Path, branch: str) -> bool:
+        """Watch a branch. False when it already was."""
+        try:
+            await _git(str(project), "check-ref-format", "--branch", branch)
+        except DesktopError:
+            raise ValueError(f"{branch} is not the name of a branch") from None
+        if self.find(project, branch):
+            return False
+        if not (tips := await self._tips(str(project), branch)):
+            raise ValueError(f"{project.name} has no branch {branch}. If it is new on the server, fetch it first")
+        self.store.add(project=str(project), branch=branch, tips=tips)
+        return True
+
+    def find(self, project: Path, branch: str) -> dict | None:
+        return next((w for w in self.store.all() if (w["project"], w["branch"]) == (str(project), branch)), None)
+
+    async def look(self) -> list[tuple[dict, list[str]]]:
+        """Branches with commits that weren't there at the last look, and those, newest first.
+
+        It doesn't fetch: what is on a server shows once you, or your editor, do.
+        """
+        news = []
+        for w in self.store.all():
+            try:
+                tips = await self._tips(w["project"], w["branch"])
+                if tips == w["tips"]:
+                    continue
+                new = sorted(set(tips.values()) - set(w["tips"].values()))
+                # What it had anywhere is not new: pushing your own commits moves only the remote's side.
+                commits = (await _git(w["project"], "log", "--no-show-signature", "--format=%an: %s", "-n", "100", *new,
+                                      "--not", *w["tips"].values())).splitlines() if new and w["tips"] else []
+            except DesktopError:
+                if not Path(w["project"]).is_dir():
+                    continue  # perhaps on a disk that isn't there now
+                commits = []  # its old commits are gone, after a rewrite: start again from here
+                try:
+                    tips = await self._tips(w["project"], w["branch"])
+                except DesktopError:
+                    continue
+            self.store.update(w["id"], tips=tips)
+            if commits:
+                news.append((w, commits))
+        return news

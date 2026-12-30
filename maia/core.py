@@ -42,6 +42,7 @@ WATCH_EVERY = 600  # seconds between looks at GitHub
 BRIEF_EVERY = 5  # seconds between checks whether the briefing is due and you are there
 MEET_EVERY = 120  # seconds between looks at the calendar for a meeting that starts soon
 BUILDS_EVERY = 5  # seconds between looks at the builds that are running
+BRANCHES_EVERY = 15  # and at the git branches you asked about
 NETWORK_WAIT = 20  # seconds the network gets to come back, after the computer slept
 SETTINGS = Path.home() / ".config" / "maia" / "jarvis.json"
 DEFAULTS = {"voice_on": True, "voice": True, "voice_name": "bm_george", "voice_speed": 1.08, "voice_volume": 1.0, "reasoning": "off",
@@ -203,7 +204,7 @@ class Core:
         return task
 
     async def start(self) -> None:
-        for loop in (self._telemetry(), self._ring(), self._talk(), self._watch(), self._brief(), self._meet(), self._builds()):
+        for loop in (self._telemetry(), self._ring(), self._talk(), self._watch(), self._brief(), self._meet(), self._builds(), self._branches()):
             self.job(loop)
         await self._load()
         if self.settings["voice"] and self.settings["voice_on"] and self.voice.can_speak:
@@ -503,6 +504,19 @@ class Core:
             else:
                 builds.running.clear()
             await asyncio.sleep(BUILDS_EVERY)
+
+    async def _branches(self) -> None:
+        """Say when a branch you asked about has new commits."""
+        while True:
+            try:
+                for w, commits in await self.can.branches.look():
+                    name, n = Path(w["project"]).name, len(commits)
+                    text = "\n".join([c[:120] for c in commits[:3]] + ([f"and {n - 3} more"] if n > 3 else []))
+                    await self._nudge(name, f"{w['branch']} in {name} has {n} new commit{'s' if n > 1 else ''}.", text)
+                self._troubles.pop("Watching branches", None)
+            except Exception as e:
+                self._trouble("Watching branches", e)
+            await asyncio.sleep(BRANCHES_EVERY)
 
     async def _between(self, show: Callable[[], None]) -> None:
         """Put something in the chat once no reply is being written."""
