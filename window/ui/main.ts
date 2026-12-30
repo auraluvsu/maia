@@ -15,17 +15,18 @@ async function call(method: string, params: any = {}) {
 }
 const go = (method: string, params: any = {}) => call(method, params).catch((e) => { notice(e.message, 'warn'); return undefined })
 
+type Learned = { id: string; fact: string; replaces: string; state: 'waiting' | 'saved' | 'declined' | 'undone'; updated: string }
 const S = {
   mood: 'booting' as Mood, shown: 'booting' as Mood, note: '', settings: {} as any, voices: {} as Record<string, string>, models: {} as Record<string, string>, view: '', open: '', ownSystem: '', chat: null as string | null, workspace: '', model: '', canSpeak: false,
-  tasks: [] as any[], reminders: [] as any[], ideas: [] as any[], artifacts: [] as any[], chats: [] as any[], memories: [] as string[], folders: [] as string[], commands: [] as string[], kinds: [] as string[], accounts: { github: false, google: false },
+  tasks: [] as any[], reminders: [] as any[], ideas: [] as any[], artifacts: [] as any[], chats: [] as any[], memories: [] as string[], pinned: [] as string[], learned: [] as Learned[], folders: [] as string[], commands: [] as string[], kinds: [] as string[], accounts: { github: false, google: false },
 }
 const body = document.body
 const input = $<HTMLTextAreaElement>('#input'), log = $('#log'), caption = $('#caption')
 const sound = new Sound()
 let scene: Scene | null = null
 
-function notice(text: string, kind = '', stay = 7000) {
-  const el = h(`div.notice${kind ? '.' + kind : ''}`, {}, h('span', {}, text), h('button', { onclick: () => el.remove(), 'aria-label': 'Dismiss' }, '✕'))
+function notice(text: string, kind = '', stay = 7000, ...actions: [string, () => void][]) {
+  const el = h(`div.notice${kind ? '.' + kind : ''}`, {}, h('span', {}, text), ...actions.map(([name, run]) => h('button.btn', { onclick: () => { el.remove(); run() } }, name)), h('button', { onclick: () => el.remove(), 'aria-label': 'Dismiss' }, '✕'))
   $('#notices').append(el)
   if (stay) setTimeout(() => el.remove(), stay)
 }
@@ -432,14 +433,16 @@ function draw(what: string) {
     $('#reminders ul').replaceChildren(...S.reminders.slice(0, 4).map((r) => h('li', { style: 'grid-template-columns:1fr auto' }, h('span', {}, h('b', {}, r.text), h('small', {}, when(r.at))), drop('reminders', r.id, r.text))))
   }
   drawTabs()
-  if ((VIEWS.some((v) => v.id === S.view && v.from === what) || (S.view === 'settings' && ['folders', 'commands', 'kinds'].includes(what))) && !S.open) drawView()
+  if ((VIEWS.some((v) => v.id === S.view && v.from === what) || (S.view === 'settings' && ['folders', 'commands', 'kinds'].includes(what)) || (S.view === 'memory' && ['pinned', 'learned'].includes(what))) && !S.open) drawView()
 }
 const VIEWS = [
   { id: '', name: 'Core', from: '' }, { id: 'artifacts', name: 'Artifacts', from: 'artifacts' }, { id: 'ideas', name: 'Ideas', from: 'ideas' },
   { id: 'chats', name: 'History', from: 'chats' }, { id: 'memory', name: 'Memory', from: 'memories' }, { id: 'settings', name: 'Settings', from: '' },
 ]
+/** The small number on a tab: how many there are or, for memories, how many wait for an answer. */
+const badge = (view: string): number => (view === 'memory' ? S.learned.filter((r) => r.state === 'waiting').length : view === 'artifacts' || view === 'ideas' ? S[view].length : 0)
 function drawTabs() {
-  $('#tabs').replaceChildren(h('button.narrow', { 'aria-pressed': String(body.classList.contains('status')), onclick: () => { body.classList.toggle('status'); drawTabs() } }, 'Status'), ...VIEWS.map((v) => h('button', { 'aria-current': String(v.id === S.view), onclick: () => show(v.id) }, v.name, (v.id === 'artifacts' || v.id === 'ideas') && (S as any)[v.id].length > 0 && h('sup', {}, String((S as any)[v.id].length)))))
+  $('#tabs').replaceChildren(h('button.narrow', { 'aria-pressed': String(body.classList.contains('status')), onclick: () => { body.classList.toggle('status'); drawTabs() } }, 'Status'), ...VIEWS.map((v) => h('button', { 'aria-current': String(v.id === S.view), onclick: () => show(v.id) }, v.name, badge(v.id) > 0 && h('sup', {}, String(badge(v.id))))))
 }
 function show(view: string, open = '') {
   S.view = view
@@ -502,7 +505,14 @@ async function drawView() {
   } else if (S.view === 'chats') {
     box.replaceChildren(top('History', S.chats.length > 0 && h('small', {}, 'Enter opens, d twice deletes')), h('div.scroll', {}, ...(S.chats.length ? S.chats.map((c) => h('div.rowitem', {}, h('button', { onclick: () => openChat(c.id) }, c.title), h('small.tag', {}, c.id === S.chat ? 'open' : when(c.updated)), drop('chats', c.id, c.title))) : [h('p.empty', {}, 'No saved chats.')])))
   } else if (S.view === 'memory') {
-    box.replaceChildren(top('What Maia remembers about you'), h('div.scroll', {}, ...(S.memories.length ? S.memories.map((m, i) => h('div.rowitem', {}, h('span', {}, `${i + 1}. ${m}`), drop('memories', m, m))) : [h('p.empty', {}, 'Nothing yet. Say “remember that…” and approve it.')])))
+    const answer = (r: Learned, a: string, name: string, cls = '') => h(`button.btn${cls}`, { 'aria-label': `${name}: ${r.fact}`, onclick: () => go('learned', { id: r.id, answer: a }) }, name)
+    const text = (r: Learned) => h('span', {}, r.fact, r.replaces && h('small', {}, `Instead of: ${r.replaces}`))
+    const waiting = S.learned.filter((r) => r.state === 'waiting'), saved = S.learned.filter((r) => r.state === 'saved').slice(-10).reverse()
+    const pin = (m: string) => { const on = S.pinned.includes(m); return h(`button.pin${on ? '.on' : ''}`, { 'aria-pressed': String(on), 'aria-label': `Pin ${m}`, title: on ? 'Pinned: always in mind' : 'Pin, to always keep it in mind', onclick: async () => set('pinned', await go('pin', { fact: m, on: !on })) }, on ? 'Pinned' : 'Pin') }
+    box.replaceChildren(top('What Maia remembers about you'), h('div.scroll', {},
+      ...(waiting.length ? [h('h3', {}, 'Worth remembering?'), ...waiting.map((r) => h('div.rowitem', {}, text(r), answer(r, 'save', 'Remember', '.main'), answer(r, 'decline', 'No'))), h('h3', {}, 'Remembered')] : []),
+      ...(S.memories.length ? S.memories.map((m, i) => h('div.rowitem', {}, h('span', {}, `${i + 1}. ${m}`), pin(m), drop('memories', m, m))) : [h('p.empty', {}, 'Nothing yet. Say “remember that…” and approve it.')]),
+      ...(saved.length ? [h('h3', {}, 'Lately learned from your chats'), ...saved.map((r) => h('div.rowitem', {}, text(r), h('small.tag', {}, when(r.updated)), answer(r, 'undo', 'Undo')))] : [])))
   } else {
     const s = S.settings
     const toggle = (k: string) => h('button.switch', { role: 'switch', 'aria-checked': String(s[k]), 'aria-label': k, onclick: () => save({ [k]: !s[k] }) })
@@ -521,6 +531,7 @@ async function drawView() {
       row('Tools', 'What Maia may do. Changes still wait for your approval', pick('tools', { all: 'Look things up and change them', read: 'Only look things up', off: 'None' })),
       row('System prompt', S.settings.system || S.ownSystem ? 'You added your own instructions' : 'Add your own instructions', button('Edit', 'Edit the system prompt', editSystem)),
       row('About you', 'What Maia should always know', button('Edit', 'Edit about you', editAbout)),
+      row('Learn about you', 'When a chat goes quiet, look in what you wrote for lasting facts', pick('learn', { ask: 'Ask me before saving', self: 'Save by itself, with undo', off: 'Only when I say so' })),
       row('Project folder', 'Where files can be read freely, and changed when you approve', text('workspace', '')), row('Your town', 'For the weather panel', text('place', 'Not set')),
       row('Daily briefing', 'When it is due. If you are away then, it waits until you are back. Leave it empty for none', text('briefing', 'None')),
       row('Prepare for meetings', 'Ten minutes before one, collect what Maia knows about it. Needs your calendar', toggle('prepare')),
@@ -642,6 +653,11 @@ const on: Record<string, (d: any) => void> = {
     if (d.what === 'chats') S.chat = d.id
     if (d.what === 'artifacts' && d.id) { live?.box.append(h('div.step', {}, h('button', { onclick: () => show('artifacts', d.id) }, `Open “${d.items.find((x: any) => x.id === d.id)?.title ?? 'artifact'}”`))); show('artifacts', d.id) }
   },
+  learned(d) {
+    const found: Learned[] = d.items
+    if (found[0].state === 'waiting') { if (S.view !== 'memory') notice(found.length === 1 ? `Worth remembering? ${found[0].fact}` : `Worth remembering? I noticed ${found.length} things about you.`, '', 10000, ['Look', () => show('memory')]) }
+    else for (const r of found) notice(`Remembered: ${r.fact}`, '', 10000, ['Undo', () => go('learned', { id: r.id, answer: 'undo' })])
+  },
   reminder(d) { notice(`${d.late ? 'Missed: ' : ''}${d.text}`, 'ring', 0) },
   notice(d) { notice(d.text, d.level) },
   talk() { talk() },
@@ -704,7 +720,7 @@ setInterval(weather, 20 * 60_000)
 // ---- start --------------------------------------------------------------------------------------------------------------
 async function start() {
   const d = await call('hello')
-  Object.assign(S, { accounts: d.accounts, ownSystem: d.own_system, settings: d.settings, voices: d.voices, models: d.models, canSpeak: d.can_speak, workspace: d.workspace, model: d.model, tasks: d.tasks, reminders: d.reminders, ideas: d.ideas, artifacts: d.artifacts, chats: d.chats, memories: d.memories, folders: d.folders, kinds: d.kinds, commands: d.commands })
+  Object.assign(S, { accounts: d.accounts, ownSystem: d.own_system, settings: d.settings, voices: d.voices, models: d.models, canSpeak: d.can_speak, workspace: d.workspace, model: d.model, tasks: d.tasks, reminders: d.reminders, ideas: d.ideas, artifacts: d.artifacts, chats: d.chats, memories: d.memories, pinned: d.pinned, learned: d.learned, folders: d.folders, kinds: d.kinds, commands: d.commands })
   scene = new Scene($('#scene') as HTMLCanvasElement, $('#stage'), S.settings.quality === 'high')
   scene.calm = S.settings.frames === 'calm'
   scene.onFrame.push((dt) => {
