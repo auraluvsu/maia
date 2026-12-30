@@ -1,6 +1,6 @@
 import pytest
 
-from maia import chats, config, memory, models, permissions
+from maia import chats, config, embed, memory, models, permissions
 
 
 @pytest.fixture(autouse=True)
@@ -33,3 +33,10 @@ def _no_real_model_caches(monkeypatch):
 def _private_chats_dir(tmp_path_factory, monkeypatch):
     """Tests must never read or write the real ~/.local/share/maia/chats."""
     monkeypatch.setattr(chats, "DEFAULT_DIR", tmp_path_factory.mktemp("chats"))
+
+
+@pytest.fixture(autouse=True)
+def _no_embedding_model(tmp_path_factory, monkeypatch):
+    """Tests must never download the embedding model, nor depend on whether it is here."""
+    monkeypatch.setattr(embed, "FOLDER", tmp_path_factory.mktemp("embed"))
+    monkeypatch.setattr(embed.Embedder, "load", lambda self: None)

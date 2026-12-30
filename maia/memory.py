@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from .relevance import pick
+from .relevance import Closeness, pick
 
 if TYPE_CHECKING:
     from .chats import Chat
@@ -158,13 +158,15 @@ class FactsSource:
     """Stored facts about the user; when they don't all fit, the most relevant ones.
 
     ``query`` gives what the model will be talking about (the conversation so far, or
-    recent chat summaries). Facts sharing words with it are kept first (BM25), then the
+    recent chat summaries). Facts closest to it are kept first (relevance.py), then the
     newest; with no query that is simply newest first.
     """
 
-    def __init__(self, store: MemoryStore, query: Callable[[], str] = lambda: "") -> None:
+    def __init__(self, store: MemoryStore, query: Callable[[], str] = lambda: "",
+                 closeness: Closeness | None = None) -> None:
         self.store = store
         self.query = query
+        self.closeness = closeness
 
     @staticmethod
     def _cost(fact: str) -> int:
@@ -181,7 +183,8 @@ class FactsSource:
     def prompt_block(self, budget_chars: int) -> str:
         facts = self.store.all()
         if not self.fits(budget_chars):  # only rank when something must go
-            facts = [facts[i] for i in pick(facts, self.query(), self._room(budget_chars), self._cost)]
+            facts = [facts[i] for i in pick(facts, self.query(), self._room(budget_chars), self._cost,
+                                              self.closeness)]
         if not facts:
             return ""
         return HEADER + "\n" + "\n".join(f"- {f}" for f in facts)
@@ -248,32 +251,44 @@ def parse_summary(text: str) -> str:
     return text
 
 
+# Only 1 in 20 unrelated texts came this close to a question, and most related ones did (bge-small).
+CLOSE = 0.53
+
+
 class ChatSummarySource:
-    """Summaries of saved chats, newest first, leaving out the chat that is open."""
+    """Summaries of saved chats, leaving out the chat that is open: the latest one, then those about
+    what ``query`` is about, then the newest. They are listed newest first."""
 
     def __init__(
         self,
         chats: Callable[[], Iterable[Chat]],
         current: Callable[[], str | None] = lambda: None,
         budget_chars: int | None = None,
+        query: Callable[[], str] = lambda: "",
+        closeness: Closeness | None = None,
     ) -> None:
+        self.query = query
+        self.closeness = closeness
         self.chats = chats  # newest first, e.g. ChatStore.all
         self.current = current  # the open chat's id: its messages are in context already
         self.budget_chars = budget_chars  # its own share of the prompt, if set
 
     def prompt_block(self, budget_chars: int) -> str:
         skip = self.current()
-        lines: list[str] = []
+        chats = [c for c in self.chats() if c.summary and c.id != skip]
+        close = self.closeness([c.summary for c in chats], self.query()) if self.closeness else None
+        order = list(range(len(chats)))
+        if close:
+            order[1:] = sorted(order[1:], key=lambda i: -close[i] if close[i] >= CLOSE else 0)
+        kept: list[int] = []
+        lines = [f"- {c.updated[:10]}: {c.summary}" for c in chats]
         used = len(SUMMARIES_HEADER) + 1
-        for chat in self.chats():
-            if not chat.summary or chat.id == skip:
-                continue
-            line = f"- {chat.updated[:10]}: {chat.summary}"
-            if used + len(line) + 1 > budget_chars:
+        for i in order:
+            if used + len(lines[i]) + 1 > budget_chars:
                 break
-            lines.append(line)
-            used += len(line) + 1
-        return SUMMARIES_HEADER + "\n" + "\n".join(lines) if lines else ""
+            kept.append(i)
+            used += len(lines[i]) + 1
+        return SUMMARIES_HEADER + "\n" + "\n".join(lines[i] for i in sorted(kept)) if kept else ""
 
 
 def compose_system_prompt(

@@ -7,6 +7,7 @@ dependencies = [
     "httpx>=0.27",
     "ddgs", "trafilatura", "psutil",  # the web and the desktop
     "numpy", "faster-whisper", "kokoro-onnx", "sherpa-onnx",  # listening and speaking
+    "onnxruntime", "tokenizers", "huggingface-hub",  # finding memories by meaning (faster-whisper needs these too)
 ]
 
 [project.optional-dependencies]

@@ -521,10 +521,10 @@ class LlamaServer:
         loop = asyncio.get_running_loop()
         state = _TurnState(sent=loop.time())
         try:
-            tools = self.tools if self.tools and self.tool_runner else None
             steps, same, before = 0, 0, None
             while True:
-                async for piece in self._round(state, tools):
+                # Looked up each time: a tool may have loaded more of them.
+                async for piece in self._round(state, self.tools if self.tools and self.tool_runner else None):
                     yield piece
                 if state.cut and self.cfg.max_tokens is None and any(not c.whole for c in state.calls):
                     # The context filled up while it wrote a call: make room and let it try again.

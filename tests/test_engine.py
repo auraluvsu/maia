@@ -416,6 +416,20 @@ def with_tools(eng, answer="hello from the tool"):
     return calls
 
 
+async def test_tools_loaded_during_a_turn_are_offered_at_once(env):
+    eng = env.engine
+    with_tools(eng)
+    more = [*SPECS, {"type": "function", "function": {"name": "search_mail", "parameters": {}}}]
+
+    async def runner(call):
+        eng.tools = more
+        return Outcome("loaded")
+    eng.tool_runner = runner
+    await eng.start()
+    [p async for p in eng.ask("tool run_command {}")]
+    assert [body["tools"] for _, body in env.requests() if body.get("stream")] == [SPECS, more]
+
+
 async def test_a_tool_call_is_run_and_the_model_continues(env):
     eng = env.engine
     calls = with_tools(eng)

@@ -2,7 +2,7 @@
 
 **M**odular **A**utonomous **I**ntelligent **A**ssistant: a local AI in a holographic window: talk or type to it, watch it think, and let it do things.
 The model, the speech and the graphics all run on this computer. Only web searches, web pages
-and the weather go online, and Whisper once, to download itself. So do two things you choose to use:
+and the weather go online, and Whisper and a small model for [memory](#what-she-remembers) once, to download themselves. So do two things you choose to use:
 [GitHub and Google accounts](#connect-your-accounts), and [`/claude`](#hand-a-job-to-claude), which sends
 code to Anthropic.
 
@@ -215,6 +215,25 @@ permission to send mail, and events she adds invite nobody.
 What she reads stays on this computer, and becomes part of the saved chat. Your Google sign-in is kept in
 `~/.local/share/maia/accounts.json`, readable only by you. Disconnect deletes it and ends it at Google.
 
+### Tools that load when needed
+
+The tools for GitHub, mail and the calendar take about 1900 tokens of the model's memory together. She gets them only
+once a chat needs them: at once when a message mentions, say, a pull request or your inbox, and otherwise
+when the model asks for them. They stay until you start a new chat.
+
+The model has to read everything again when its tools change. With Qwen3.6 35B on an 8 GB card that takes 2 to 6
+seconds, once per kind and chat, or about 10 in the middle of a long chat. If you would rather give up the memory than
+wait, set `tool_groups = false` in `config.toml`.
+
+## What she remembers
+
+When the remembered facts don't all fit in the prompt, she picks those closest in meaning to what you talk about, so
+"what should I feed my pet?" finds "Has a cat". The same goes for summaries of past chats: the latest one, then those
+about the same thing, then the newest. The choice is made at a chat's first message.
+
+This uses a small model (bge-small, 34 MB) on the CPU, no VRAM. It downloads itself from Hugging Face once, to
+`~/.local/share/maia/embed`. Nothing you write is sent there. Without it, shared words decide.
+
 ## Add an ability
 
 Add a function to `maia/abilities/__init__.py`. That is all; the model sees it next start.
@@ -251,6 +270,7 @@ at start:
 | `models` | `{}` | Names for models, and flags for one model only, below |
 | `model_dirs` | `[]` | More folders to look for models in, besides the Hugging Face and llama.cpp caches |
 | `tool_timeout` | `30` | Seconds a command may run |
+| `tool_groups` | `true` | Give the model the GitHub, mail and calendar tools only in [chats that need them](#tools-that-load-when-needed) |
 | `max_tool_steps` | `40` | Most tool steps for one message; then she stops and asks whether to carry on |
 | `memory`, `memory_budget_chars` | `true`, `1200` | Remembered facts, and the most they may add to the prompt |
 | `chat_summaries`, `summary_budget_chars` | `true`, `800` | Summaries of past chats, likewise |
@@ -290,7 +310,7 @@ processes, messages, approvals, voice and security, and where to change what.
     maia/qwen.py        the natural voices, in a process of their own
     maia/listen.py      the open microphone: her name, when you are done, when you interrupt
     maia/nudges.py      the daily briefing, and notes before a meeting
-    maia/memory.py, chats.py, history.py, relevance.py   what it remembers
+    maia/memory.py, chats.py, history.py, relevance.py, embed.py   what it remembers
     maia/config.py      the settings file
 
 What it saves is in `~/.local/share/maia`: chats, memories, tasks, ideas and artifacts are

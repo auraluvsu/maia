@@ -170,6 +170,7 @@ async def test_events_are_listed(a, world):
 
 
 async def test_tools_show_only_while_connected(a, world):
+    a.groups = set(online.GROUPS)
     shown = lambda: {s["function"]["name"] for s in a.specs()} & {*online.GITHUB, *online.GOOGLE}
     assert shown() == {*online.GITHUB, *online.GOOGLE}
     await a.accounts.disconnect("google")
@@ -178,6 +179,46 @@ async def test_tools_show_only_while_connected(a, world):
     r = await use(a, "search_mail", query="x")
     assert not r.ok and "not connected" in r.output
     assert "Gmail" not in online.prompt(a.accounts.view()) and online.prompt({}) == ""
+
+
+def names(a):
+    return {s["function"]["name"] for s in a.specs()}
+
+
+@pytest.mark.parametrize("text, groups", [
+    ("Do I have any open pull requests?", {"github"}), ("Any new e-mails from Anna?", {"mail"}), ("Am I free on Friday?", {"calendar"}),
+    ("Mail Sam about the meeting", {"mail", "calendar"}), ("Skip this song", set()), ("What is the capital of Peru?", set()),
+    ("Print the report, promise", set())])
+def test_a_message_loads_the_tools_it_is_about(a, text, groups):
+    assert a.load_for(text) is bool(groups) and a.groups == groups
+    assert not a.load_for(text)  # nothing new
+    got = {n for g in groups for n in online.GROUPS[g].tools}
+    assert names(a) & {*online.GITHUB, *online.GOOGLE} == got
+    more = next(s["function"] for s in a.specs() if s["function"]["name"] == "more_tools")
+    assert set(more["parameters"]["properties"]["group"]["enum"]) == set(online.GROUPS) - groups
+
+
+async def test_the_model_can_ask_for_tools(a):
+    told = []
+    a.regrouped = lambda: told.append(names(a))
+    r = await use(a, "more_tools", group="mail")
+    assert r.ok and "search_mail" in r.output and "search_mail" in told[0]
+    assert (await use(a, "more_tools", group="mail")).ok and len(told) == 1
+    assert not (await use(a, "more_tools", group="nope")).ok
+    a.groups = set(online.GROUPS)
+    assert "more_tools" not in names(a)
+    a.mode, a.groups = "read", set()
+    assert "draft_mail" not in (await use(a, "more_tools", group="mail")).output and "draft_mail" not in names(a)
+    await a.accounts.disconnect("google")
+    assert not (await use(a, "more_tools", group="calendar")).ok
+
+
+async def test_when_nothing_is_held_back(a):
+    a.grouped = False
+    assert "more_tools" not in names(a) and {*online.GITHUB, *online.GOOGLE} <= names(a)
+    a.accounts.data.clear()
+    a.grouped = True
+    assert "more_tools" not in names(a) and not a.load_for("any mail?")
 
 
 async def test_google_asks_again_when_its_sign_in_ended(a, world):
