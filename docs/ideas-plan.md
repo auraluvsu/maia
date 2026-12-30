@@ -8,7 +8,7 @@
 | 2 | [Memory that keeps itself up to date](#2-memory-that-keeps-itself-up-to-date-idea-5) (built) | 5 | Large | #81 |
 | 3 | [Looking at any window or workspace](#3-looking-at-any-window-or-workspace-idea-4) (built) | 4 | Small | |
 | 4 | [Focus guard](#4-focus-guard-idea-4) (built) | 4 | Medium | #80, PR 1 |
-| 5 | [Staged briefing and workspace prep](#5-staged-briefing-and-workspace-prep-idea-4) | 4 | Medium | #80 |
+| 5 | [Staged briefing and workspace prep](#5-staged-briefing-and-workspace-prep-idea-4) (built) | 4 | Medium | #80 |
 | 6 | [Linking ideas](#6-linking-ideas-idea-5) | 5 | Small | #81 |
 
 Each PR leaves Maia working. Idea 4 is three PRs and idea 5 two, because their parts don't depend on each other.
@@ -116,9 +116,9 @@ are merged. If not, *By itself* waits until they do; *Ask me* is safe either way
 
 **Workspace prep.** #80 collects notes 10 minutes before a meeting. Added to that:
 - Links from the event (the video call, documents) as buttons on the notice. They open on a click, never by themselves, since whoever sent the invitation chose them.
-- If the event's title names a project in the project folder, one card: "Open website for Design sync?" On approval, it runs `alacritty -e nvim <project folder>/website`.
+- If the event's title names a project in the project folder, a button on the notice: "Open website". On a click, it runs `alacritty -e nvim <project folder>/website`.
   The command is a setting, `editor = ["alacritty", "-e", "nvim"]` in `config.toml`. It is started without a shell, with the folder that was found, never with text from the event.
-- Choose the notes by meaning, with #81, instead of by shared words. At least 0.53 (`CLOSE`), or a weak match is worse than none.
+- The notes are still chosen by shared words. Choosing by meaning, as first planned, found no more and added wrong ones.
 
 ## 6. Linking ideas (idea 5)
 

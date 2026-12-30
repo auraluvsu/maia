@@ -159,11 +159,13 @@ Each of these shows in the window and as a desktop notification, and is spoken w
 only while Maia is open.
 
 - **The daily briefing**, at 09:00. If Maia is closed or the screen is locked then, it comes as soon as you are
-  back. It covers the rest of today's calendar, unread mail that Gmail marks as important, open GitHub work, tasks that
+  back. She writes it ten minutes ahead, so it is there at once. It covers the rest of today's calendar, unread mail that Gmail marks as important, open GitHub work, tasks that
   are due, reminders and the weather, as far as they are connected or set. Settings, Daily briefing changes the
   time, or turns it off when empty. `/briefing` gives one at any time.
 - **Before a meeting:** ten minutes ahead, she looks for past chats, remembered facts, tasks, ideas and open
-  GitHub items that share words with its title, description or guests, and puts what she finds in Artifacts.
+  GitHub items that share words with its title, description or guests, and puts what she finds in Artifacts, with the
+  event's links. When its title names a project in the project folder, the notice has a button that opens it in your editor. Nothing opens before
+  you click.
 - **Builds and tests** that ran for over 30 seconds in the project folder, in any terminal: she says that they ended
   and how long they took. Only the shell knows whether they passed. `cargo`, `make`, `npm`, `pytest` and others
   are known; add more in `_PROGRAMS` in `maia/abilities/watch.py`.
@@ -303,6 +305,7 @@ at start:
 | `model_dirs` | `[]` | More folders to look for models in, besides the Hugging Face and llama.cpp caches |
 | `tool_timeout` | `30` | Seconds a command may run |
 | `tool_groups` | `true` | Give the model the GitHub, mail and calendar tools only in [chats that need them](#tools-that-load-when-needed) |
+| `editor` | `["alacritty", "-e", "nvim"]` | How to open a project from a meeting's notice; its folder is added at the end |
 | `max_tool_steps` | `40` | Most tool steps for one message; then she stops and asks whether to carry on |
 | `memory`, `memory_budget_chars` | `true`, `1200` | Remembered facts, and the most they may add to the prompt |
 | `chat_summaries`, `summary_budget_chars` | `true`, `800` | Summaries of past chats, likewise |

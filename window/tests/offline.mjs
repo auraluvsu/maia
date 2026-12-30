@@ -204,6 +204,8 @@ try {
   await page.click('#focus'); check('what was held is told on a click', (await said('Reminder: tea')) && (await page.textContent('#focus')) === 'Focus')
   await page.screenshot({ path: `${data}/focus.png` })
   await run('/focus off'); check('/focus off', (await setting('focus', 'off')) && (await page.locator('#focus').isHidden()))
+  await page.evaluate(() => { document.querySelector('#notices').replaceChildren(); jarvis.on.notice({ level: '', text: 'Design sync starts at 10:00.', stay: true, actions: [{ name: 'Open nothing', project: 'nothing' }] }) })
+  await page.click('.notice .btn'); check('a notice can open a project, and says when it is not there', await said('There is no git project nothing'))
   await run('/tools read'); check('/tools read', await setting('tools', 'read'))
   await run('/tools maybe'); check('/tools refuses nonsense', (await said('/tools can be')) && (await setting('tools', 'read')))
   await run('/tools all'); await setting('tools', 'all')
