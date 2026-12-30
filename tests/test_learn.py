@@ -8,7 +8,7 @@ import pytest
 import maia.core as module
 from maia import learn
 from maia.memory import HEADER, WARM, FactsSource, MemoryStore
-from test_core import core, events, until  # noqa: F401 (core is a fixture)
+from test_core import core, events, queued, until  # noqa: F401 (core is a fixture)
 
 
 @pytest.mark.parametrize("message, own", [
@@ -35,6 +35,11 @@ def test_reading_a_decision(answer, got):
 
 def test_a_vaguer_fact_replaces_nothing():
     assert learn.parse_decision("Has a cat", "replaces 1", ["Has a cat called Miso"]) == ("same", "Has a cat called Miso")
+
+
+def test_what_is_over_is_no_fact():
+    said = "- Lives in York\n- Previously lived in Leeds\n- Used to play the cello"
+    assert learn.parse_facts(said, []) == ["Lives in York"] and learn.parse_facts("- No longer eats meat", []) == ["No longer eats meat"]
 
 
 def test_what_is_near():
@@ -123,6 +128,14 @@ async def test_a_found_fact_waits_for_your_answer(quiet):
     assert len(events(quiet, "learned")) == 1  # it doesn't ask again
 
 
+async def test_a_fact_is_replaced_only_once(quiet):
+    quiet.answers += ["- Lives in York\n- Left Leeds in May", "replaces 1", "replaces 1"]
+    quiet.meaning.closeness = lambda texts, _: [0.9 for _ in texts]
+    await say(quiet, "I moved from Leeds to York")
+    await until(lambda: events(quiet, "learned"))
+    assert [i["fact"] for i in events(quiet, "learned")[0]["items"]] == ["Lives in York"]
+
+
 async def test_saving_by_itself(quiet):
     quiet.settings["learn"] = "self"
     quiet.answers += ["- Likes tea"]
@@ -152,3 +165,48 @@ async def test_what_is_not_learned_from(quiet):
     await say(quiet, "Translate this: I like tea")
     await until(lambda: not quiet._unread)
     assert not quiet.jobs_asked and not events(quiet, "notice")
+
+
+# ---- the idea board ------------------------------------------------------------------------------------------------
+NAPS = "I slept after lunch and felt sharp"
+
+
+@pytest.fixture
+def board(core):
+    core.naps = core.can.ideas.add(title="Naps work", kind="theory", summary="They help focus", notes="", status="open")
+    core.meaning.closeness = lambda texts, query: [0.7 if "Naps" in t and ("slept" in query or "Sleep" in query) else 0.4 for t in texts]
+    core.engine.script = ["Fine."]
+    return core
+
+
+async def test_an_idea_is_pointed_out_once_a_chat(board):
+    await say(board, "What is the weather like tomorrow?")
+    await say(board, "slept badly")  # too short to tell
+    await say(board, f"{NAPS}, does Naps work say so?")  # you named it yourself
+    await say(board, NAPS)
+    await until(lambda: events(board, "idea_near"))
+    await say(board, NAPS)
+    await asyncio.sleep(0.05)
+    assert [e["title"] for e in events(board, "idea_near")] == ["Naps work"] and not queued(board)
+    assert await board.do_link_idea(board.naps["id"]) and not await board.do_link_idea(board.naps["id"])
+    assert f"“{NAPS}”" in board.can.ideas.get(board.naps["id"])["notes"]
+    await board.do_new_chat()
+    await say(board, NAPS)
+    await until(lambda: len(events(board, "idea_near")) == 2)
+
+
+async def test_an_idea_saved_just_now_is_linked_with_the_old_one(board):
+    from maia.engine import ToolCall
+    board.engine.script = [ToolCall("1", "save_idea", '{"title": "Sleep log", "kind": "project", "summary": "Notes how long I slept"}'), "Saved."]
+    await say(board, "I have an idea for a new project, save it")
+    await until(lambda: events(board, "idea_near"))
+    assert await board.do_link_idea(board.naps["id"])
+    old, new = board.can.ideas.all()
+    assert old["links"] == [new["id"]] and new["links"] == [old["id"]]
+
+
+async def test_no_guesses_without_the_embedding_model(board):
+    board.meaning.closeness = lambda *_: None
+    await say(board, NAPS)
+    await asyncio.sleep(0.05)
+    assert not events(board, "idea_near") and not events(board, "notice")
