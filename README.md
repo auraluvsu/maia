@@ -69,6 +69,7 @@ fills in, `Esc` closes. After a command and a space, the list shows what can fol
 | `/model [name\|path]` | Switch model, by name or to any `.gguf` file; `default` is the one in the config file |
 | `/reasoning [auto\|on\|off]` | Whether the model thinks first; `auto` leaves it to the model |
 | `/tools [all\|read\|off]` | `all`: also change things, when you approve. `read`: only look things up. `off`: none |
+| `/auto [on\|off]` | Let her make changes [without asking each time](#auto-mode) |
 | `/voice [on\|off]` | Turn the voice [off](#turn-the-voice-off) to free memory, or on again. Alone: switch |
 | `/system [text]` | Show or replace your own system prompt. It is added to Maia's |
 | `/about` | Write what Maia should always know about you |
@@ -144,6 +145,21 @@ frame with no network and no access to the rest of the window. The last 30 earli
 She always knows which window you used last, by its app and title, so "what's wrong in this file?" works when an editor shows
 the file's name. That stays on this computer. It isn't shown or saved in the chat, though a reply can repeat it, and she
 isn't told while the screen is locked.
+
+### Auto mode
+
+`/auto on`, or Settings, Approve by itself. Off at first. "Auto mode" shows above the message box while it is on, and each thing she did is a
+step in the chat, as always.
+
+| Goes ahead | Goes ahead until the chat has read something by others | Always asks |
+|---|---|---|
+| Calendar events (they invite nobody) | Changing and creating files in the project folder | Commands that aren't read-only |
+| Mail drafts (they aren't sent) | GitHub: issues, comments, opening pull requests, boards | Merging a pull request |
+| | | Addresses she came up with, reading elsewhere, hidden files, remembering a fact, `/claude accept` |
+
+A web page, a mail or an issue can contain text that tries to give her orders. So once a chat has read one, or looked at your screen, changes to
+files and things others can see ask again, until you start a new chat. Before she changes a file by herself, the old one is copied to
+`~/.local/share/maia/before` (the last 200). In a conversation anyone in the room can ask for what goes ahead.
 
 An approved command runs as you, with everything you could do, so read it first. The project
 folder is in Settings. Risky commands (`rm -r` or `rm -f`, `sudo`, `git push` and the like) always
