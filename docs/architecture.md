@@ -333,7 +333,7 @@ RAM. On again, `Core._voice_back` reloads the model only if the voice goes on th
 
 `Core._system` builds the prompt from these parts, in order:
 
-1. The persona, then your `system_prompt`
+1. The persona, that the "maia" project is her own code (`ITSELF`), the model she runs on, then your `system_prompt`
 2. `about-me.md`, up to 6000 characters
 3. Remembered facts (`memory_budget_chars`)
 4. Summaries of past chats, newest first (`summary_budget_chars`)
