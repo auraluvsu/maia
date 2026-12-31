@@ -489,6 +489,14 @@ async def test_your_own_system_prompt(core):
     assert "From the file." in core.engine.system_prompt
 
 
+async def test_she_knows_which_project_and_model_are_hers(core):
+    code = Path(__file__).resolve().parent.parent
+    core.cfg.model_path = "/models/First-9B.gguf"
+    assert f'"maia" is you: your own source code, in {code}.' in core._system() and "First-9B." in core._system()
+    core.cfg.model_path = "/models/Second-35B.gguf"
+    assert "Second-35B." in core._system() and "First-9B" not in core._system()
+
+
 async def test_about_me_is_written_and_used(core, tmp_path):
     assert await core.do_about() == ""
     assert await core.do_about("  I keep bees.\n") == "I keep bees."

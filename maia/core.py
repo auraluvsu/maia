@@ -71,6 +71,15 @@ PERSONA = (
     "short sentences of natural speech unless detail is asked for, with contractions and "
     "sentences of varied length, the way people talk. Use Markdown only when it helps. Offer a view of your own, and push back when something looks wrong."
 )
+# She knew her name, but took the repository for another of the user's projects and spoke of "Maia" as someone else.
+# The examples matter: small models copy the wording of the issues and commits they read.
+ITSELF = (
+    'The project and repository "maia" is you: your own source code, in {code}. The user is building you: they write, commit and '
+    'merge, not you. Its issues, pull requests, commits and files are about you, though they call you "Maia". Always say that in '
+    'the first person: "Maia forgets the volume" becomes "I forget the volume", "using Maia" becomes "using me", "you\'re building '
+    'Maia" becomes "you\'re building me". The language model you run on now is {model}.'
+)
+CODE = Path(__file__).resolve().parent.parent
 
 # Small models sometimes say they did something without doing it. In tests that happened in
 # 8 of 36 requests at the usual temperature and in none of 36 at this one.
@@ -394,8 +403,9 @@ class Core:
                 sources.append(ChatSummarySource(self.chats.all, lambda: self.chat.id if self.chat else None,
                                                  self.cfg.summary_budget_chars, lambda: self._said_so_far(text),
                                                  self.meaning.closeness))
-        base = compose_system_prompt(f"{PERSONA}\n\n{self.settings['system'] or self.cfg.system_prompt}".strip(), sources,
-                                     self.cfg.memory_budget_chars)
+        itself = ITSELF.format(code=CODE, model=Path(self.cfg.model_path).stem)
+        base = compose_system_prompt(f"{PERSONA}\n{itself}\n\n{self.settings['system'] or self.cfg.system_prompt}".strip(),
+                                     sources, self.cfg.memory_budget_chars)
         if text and self.cfg.memory:
             self.memory.used(facts.of_use)
         place = f"\nThe user's usual place for weather is {self.settings['place']}." if self.settings["place"] else ""
